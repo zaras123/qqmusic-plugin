@@ -418,7 +418,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             plugin._log_warn(f"本地听歌统计写入失败（{type(exc).__name__}）")
     if not sent and not card_ok:
         await plugin._reply(event, "\n".join(x for x in [text, "音频未能投递，可在来源页面查看。", page] if x))
-    return {"ok": sent or card_ok, "downloaded": bool(files)}
+    return {"ok": sent or card_ok, "audioSent": sent, "cardSent": card_ok, "downloaded": bool(files)}
 
 
 async def deliver_video(

@@ -21,6 +21,18 @@
     "description": "点歌功能开关",
     "default": true
   },
+  "aiEnable": {
+    "type": "bool",
+    "description": "允许 AI 调用插件工具",
+    "default": true,
+    "hint": "复用 AstrBot 已配置且支持工具调用的模型。关闭后工具将拒绝执行，不影响普通点歌命令。"
+  },
+  "aiAllowPlay": {
+    "type": "bool",
+    "description": "允许 AI 发送歌曲与 MV",
+    "default": true,
+    "hint": "关闭后仍可查询信息，但 AI 不能发送歌曲、试听或 MV；只允许向发起请求的当前会话发送。"
+  },
   "enableResolve": {
     "type": "bool",
     "description": "QQ 音乐分享/链接自动解析开关",

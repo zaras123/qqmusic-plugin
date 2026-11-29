@@ -1,10 +1,11 @@
 name: astrbot_plugin_qqmusic
 display_name: "QQ音乐点歌/解析插件"
-short_desc: 多音源点歌、歌词、MV、演出票务，卡片主题与 Yunzai/Karin 一致。
+short_desc: AI 自然语言点歌与本地曲库 WebUI，支持多音源点歌、歌词、MV 与演出票务。
 desc: |
   对接 qqmusic-api-enhanced，支持多音源点歌、歌词、MV、音乐分享解析、演出票务和定时点歌。
+  提供 AstrBot 原生 AI 工具，复用框架已配置的模型查询信息、搜索歌曲和向当前会话点歌；不开放凭据与管理写操作。
   卡片与 Yunzai/Karin 共用四套 HTML 主题，浏览器缺失时回退本地绘图；语音、视频与文件按适配器能力投递。
-version: v2.1.25
+version: v2.1.26
 author: zaras123
 repo: https://github.com/zaras123/astrbot_plugin_qqmusic
 astrbot_version: ">=4.29.4,<5"

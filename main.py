@@ -22,6 +22,7 @@ from .quality import QUALITY_LABEL
 from .astrbot_transport import SHARE, inbound_segments, send_chain
 from .render import Renderer
 from .features import EXTRA_RE, FeatureCommands, external_ref
+from .ai_tools import QQMusicAI
 
 PLUGIN_DIR = str(Path(__file__).resolve().parent)
 
@@ -97,6 +98,7 @@ class QQMusicPlugin(FeatureCommands, Star):
         self._data_dir = Path(StarTools.get_data_dir("astrbot_plugin_qqmusic")).resolve()
         self._library_jobs = {}
         self._library_tasks = set()
+        self._ai = QQMusicAI(self)
         qqapi.set_config_getter(self._cfg)
         from .library_web import register_web_api
 
@@ -142,9 +144,14 @@ class QQMusicPlugin(FeatureCommands, Star):
     async def _session_get(self, event):
         scope = self._scope(event)
         own = f"{scope}:user:{self._user_key(event)}"
-        return await cardlib.SessionStore.get(self, own) or await cardlib.SessionStore.get(self, scope)
+        session = await cardlib.SessionStore.get(self, own)
+        if getattr(event, "qqmusic_ai", False):
+            return session
+        return session or await cardlib.SessionStore.get(self, scope)
 
     async def _session_set(self, event, session):
+        if getattr(event, "qqmusic_ai", False):
+            event.qqmusic_ai_session = session
         scope = self._scope(event)
         own = f"{scope}:user:{self._user_key(event)}"
         await cardlib.SessionStore.set(self, own, session)
@@ -226,6 +233,9 @@ class QQMusicPlugin(FeatureCommands, Star):
         format_text,
     ):
 
+        capture = getattr(event, "qqmusic_ai_capture", None)
+        if callable(capture):
+            capture(format_text(data))
         try:
             url = await self._render_card(event, data, tpl_name)
             if url:
@@ -3284,6 +3294,49 @@ class QQMusicPlugin(FeatureCommands, Star):
         ret = await get_update_log(PLUGIN_DIR)
         await self._reply(event, ret.get("message") or "暂无更新日志")
         event.stop_event()
+
+    @filter.llm_tool(name="qqmusic_capabilities")
+    async def ai_capabilities(self, event: AstrMessageEvent):
+        """查看 QQ 音乐插件已启用音源、AI 可用功能及限制；不返回凭据。"""
+        return await self._ai.capabilities(event)
+
+    @filter.llm_tool(name="qqmusic_search")
+    async def ai_search(self, event: AstrMessageEvent, keyword: str, source: str = "", limit: int = 10):
+        """搜索歌曲，返回标题、歌手、渠道、有效十分钟的 search_id 和序号。只检索，不发送音频。
+
+        Args:
+            keyword(string): 歌名、歌手或关键词。
+            source(string): 留空按插件偏好；local 为本地曲库，qq 为 QQ，其他值先查看 capabilities。
+            limit(number): 返回条数，1-20 的整数，默认 10。
+        """
+        return await self._ai.search(event, keyword, source, limit)
+
+    @filter.llm_tool(name="qqmusic_play")
+    async def ai_play(self, event: AstrMessageEvent, keyword: str = "", source: str = "", search_id: str = "", index: int = 1):
+        """应用户点歌要求向当前群/私聊发送歌曲卡片和配置开启的语音/文件。先搜索再按 search_id 选曲可避免错版本。
+        不可指定其他群或用户，不可把接口链接发到聊天；失败或超时不要擅自重试。
+
+        Args:
+            keyword(string): 直接点歌的关键词；与 search_id 二选一，按序号选曲时留空。
+            source(string): 直接搜歌时的音源；使用 search_id 时留空，保留搜索结果渠道。
+            search_id(string): 本人当前会话 qqmusic_search 或列表查询返回的编号；直接点歌时留空。
+            index(number): 从 1 开始的歌曲序号，默认 1，最大 20。
+        """
+        return await self._ai.play(event, keyword, source, search_id, index)
+
+    @filter.llm_tool(name="qqmusic_action")
+    async def ai_action(self, event: AstrMessageEvent, action: str, argument: str = ""):
+        """调用 QQ 音乐插件的信息查询与媒体功能，同时返回插件实际文本供模型总结。
+        action 可为 lyrics/artist/album/playlist/comments/charts/hot/new/recommend/radio/daily/favorites、
+        platforms/platform_status/tickets/stats/ranking/official_stats/badges/subscriptions/schedules、
+        poster/preview/mv_search/mv_play/mv_download/help。先用 capabilities 查看参数。
+        不支持任意命令、登录凭据、账号写操作、修改配置/任务及演出同步；不要编造查询或投递成功。
+
+        Args:
+            action(string): 上述功能英文名，不是原始聊天命令或 API 路径。
+            argument(string): 该功能的单行参数；不需要参数的功能填空字符串。
+        """
+        return await self._ai.action(event, action, argument)
 
     async def terminate(self):
         tasks = list(self._login_tasks) + list(self._library_tasks)

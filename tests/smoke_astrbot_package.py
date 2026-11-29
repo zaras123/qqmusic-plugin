@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -46,6 +47,20 @@ async def smoke():
         assert (plugin_dir / ".astrbot-plugin" / "i18n" / "zh-CN.json").is_file()
         handlers = star_handlers_registry.get_handlers_by_module_name(module)
         assert any(h.handler_name == "pick_song" for h in handlers)
+        from astrbot.core.star.register.star_handler import llm_tools
+        tool_names = {"qqmusic_capabilities", "qqmusic_search", "qqmusic_play", "qqmusic_action"}
+        for tool_name in tool_names:
+            tool = llm_tools.get_func(tool_name)
+            assert tool and tool.active and tool.handler_module_path == module, tool_name
+        class AIProbe:
+            pass
+        reply = json.loads(await llm_tools.get_func("qqmusic_capabilities").handler(AIProbe()))
+        assert reply["ok"] and "tickets" in reply["actions"]
+        first.config["aiEnable"] = False
+        reply = json.loads(await llm_tools.get_func("qqmusic_search").handler(AIProbe(), keyword="test"))
+        assert reply["code"] == "DISABLED"
+        first.config["aiEnable"] = True
+        print("AI tools registered, bound to plugin instance, disabled-switch invocation OK", flush=True)
         messages = []
 
         class HelpEvent:
@@ -70,7 +85,7 @@ async def smoke():
         with patch("asyncio.create_subprocess_exec", side_effect=AssertionError("changelog requires git")):
             await next(h for h in handlers if h.handler_name == "update_log").handler(event)
         text = "\n".join(getattr(c, "text", "") for c in messages)
-        assert loaded.version in text and "详情卡恢复本地曲库来源标识" in text
+        assert loaded.version in text and "AI 自然语言调用" in text
         print(f"Dashboard changelog + ZIP update command + short description OK | {loaded.version}", flush=True)
         if output := os.environ.get("QQMUSIC_SMOKE_PREVIEW"):
             from astrbot.api.message_components import Image
@@ -88,6 +103,13 @@ async def smoke():
         assert ok, error
         second = star_map[module].star_cls
         assert first._jobs.cancelled() and second is not first and not second._jobs.done()
+        reply = json.loads(await llm_tools.get_func("qqmusic_capabilities").handler(AIProbe()))
+        assert reply["ok"]
+        for tool_name in tool_names:
+            entries = [t for t in llm_tools.func_list if t.name == tool_name]
+            assert len(entries) == 1, (tool_name, len(entries))
+            assert entries[0].handler.args[0] is second
+        print("AI tools rebound after reload without duplicate or stale instance", flush=True)
         print(f"SDK {__version__} | ZIP load + help dispatch + reload OK | {len(handlers)} handlers", flush=True)
     finally:
         if module in star_map and star_map[module].star_cls:
