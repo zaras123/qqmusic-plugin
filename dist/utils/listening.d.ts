@@ -1,6 +1,6 @@
 import { request } from './api.js';
 export declare const RE_LISTENING: RegExp;
-export declare const LISTENING_TIP = "\u4F7F\u7528\u672C\u4EBA\u767B\u5F55\u69FD\u6216\u72EC\u7ACB Token \u7684\u7ED1\u5B9A\u8D26\u53F7\uFF1B\u5171\u4EAB Token \u4E0D\u652F\u6301\u65F6\u957F\u4EFB\u52A1\u3002\u5DF2\u63A5\u6536\u91CF\u4E0E\u5E73\u53F0\u7EDF\u8BA1\u589E\u91CF\u5206\u5F00\u663E\u793A\uFF1B\u540E\u53F0\u4E0D\u64AD\u653E\u97F3\u9891\uFF0C\u771F\u5B9E\u8D26\u53F7\u5165\u8D26\u4ECD\u672A\u5B8C\u6210\u9A8C\u6536\u3002";
+export declare const LISTENING_TIP = "\u4F7F\u7528\u672C\u4EBA\u767B\u5F55\u69FD\u6216\u72EC\u7ACB Token \u7684\u7ED1\u5B9A\u8D26\u53F7\uFF1B\u5171\u4EAB Token \u4E0D\u652F\u6301\u65F6\u957F\u4EFB\u52A1\u3002\u540E\u53F0\u4E0D\u64AD\u653E\u97F3\u9891\uFF1B\u5DF2\u63A5\u6536\u4E0E\u5DF2\u8BA1\u5165\u5206\u5F00\u663E\u793A\uFF0C\u7F51\u6613\u4E91\u7EDF\u8BA1\u7F3A\u5931\u6216\u5355\u4F4D\u4E0D\u660E\u786E\u65F6\u663E\u793A\u65E0\u6CD5\u6838\u5BF9\u3002\u771F\u5B9E\u8D26\u53F7\u5165\u8D26\u4ECD\u9700\u9A8C\u6536\u3002";
 export declare const LISTENING_HELP_SECTION: {
     title: string;
     tag: string;
@@ -17,36 +17,55 @@ export declare function parseListeningCommand(text?: string): {
     message: any;
 } | {
     action: string;
+    operation?: undefined;
+    platform?: undefined;
+    scheduleTime?: undefined;
+    mixsongid?: undefined;
+    confirmed?: undefined;
+} | {
+    action: string;
+    operation: any;
+    platform: any;
+    confirmed: boolean;
+    scheduleTime?: undefined;
+    mixsongid?: undefined;
+} | {
+    action: string;
+    operation: any;
+    confirmed: boolean;
+    platform?: undefined;
+    scheduleTime?: undefined;
+    mixsongid?: undefined;
+} | {
+    action: string;
+    operation: string;
+    platform: any;
+    scheduleTime?: undefined;
+    mixsongid?: undefined;
+    confirmed?: undefined;
+} | {
+    action: string;
+    operation: string;
+    platform: any;
+    scheduleTime: string;
+    mixsongid: string;
+    confirmed: true;
+} | {
+    platform?: undefined;
+    scheduleTime?: undefined;
+    action: string;
     operation: string;
     selector: string;
     confirmed: boolean;
-    id?: undefined;
     targetType?: undefined;
     roundSeconds?: undefined;
     repeat?: undefined;
     totalRounds?: undefined;
-    scheduleTime?: undefined;
-    platform?: undefined;
     minutes?: undefined;
     target?: undefined;
 } | {
-    selector?: undefined;
-    action: string;
-    operation: string;
-    id: string;
-    confirmed: boolean;
-    targetType?: undefined;
-    roundSeconds?: undefined;
-    repeat?: undefined;
-    totalRounds?: undefined;
-    scheduleTime?: undefined;
-    platform?: undefined;
-    minutes?: undefined;
-    target?: undefined;
-} | {
-    selector?: undefined;
     operation?: undefined;
-    id?: undefined;
+    selector?: undefined;
     action: string;
     platform: any;
     targetType: string;
@@ -58,56 +77,53 @@ export declare function parseListeningCommand(text?: string): {
     confirmed: boolean;
     minutes?: undefined;
 } | {
-    selector?: undefined;
     operation?: undefined;
-    id?: undefined;
+    scheduleTime?: undefined;
+    selector?: undefined;
     targetType?: undefined;
     roundSeconds?: undefined;
     repeat?: undefined;
     totalRounds?: undefined;
-    scheduleTime?: undefined;
     action: string;
     platform: any;
     confirmed?: boolean;
     minutes?: undefined;
     target?: undefined;
 } | {
-    selector?: undefined;
     operation?: undefined;
+    platform?: undefined;
+    scheduleTime?: undefined;
+    selector?: undefined;
     targetType?: undefined;
     roundSeconds?: undefined;
     repeat?: undefined;
     totalRounds?: undefined;
-    scheduleTime?: undefined;
     action: string;
     id: string;
     confirmed?: boolean;
-    platform?: undefined;
     minutes?: undefined;
     target?: undefined;
 } | {
-    selector?: undefined;
     operation?: undefined;
-    id?: undefined;
+    platform?: undefined;
+    scheduleTime?: undefined;
+    selector?: undefined;
     targetType?: undefined;
     roundSeconds?: undefined;
     repeat?: undefined;
     totalRounds?: undefined;
-    scheduleTime?: undefined;
     action: string;
     confirmed?: boolean;
-    platform?: undefined;
     minutes?: undefined;
     target?: undefined;
 } | {
-    selector?: undefined;
     operation?: undefined;
-    id?: undefined;
+    scheduleTime?: undefined;
+    selector?: undefined;
     targetType?: undefined;
     roundSeconds?: undefined;
     repeat?: undefined;
     totalRounds?: undefined;
-    scheduleTime?: undefined;
     action: string;
     platform: any;
     minutes: number;

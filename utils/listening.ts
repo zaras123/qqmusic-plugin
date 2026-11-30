@@ -1,12 +1,13 @@
 /** Platform task client. Tasks live in the API; no bot-side background timer. */
 import { createHash, randomUUID } from 'node:crypto'
 import { request } from './api.js'
+import { parsePlatformTaskCommand, executePlatformTask, PLATFORM_TASK_HELP } from './platform-tasks.js'
 
-export const RE_LISTENING = /^#?(?:[qQ]{2}[mM]|[qQ]{2}音乐)刷歌[\s\S]*$/
+export const RE_LISTENING = /^#?(?:[qQ]{2}[mM]|[qQ]{2}音乐)(?:刷歌|平台任务)[\s\S]*$/
 const PREFIX = /^#?(?:[qQ]{2}[mM]|[qQ]{2}音乐)刷歌/
 const MID = /^[A-Za-z0-9]{10,32}$/
 const TASK_ID = /^[A-Za-z0-9_.-]{1,80}$/
-const PLATFORM = { qq: 'qq', qq音乐: 'qq', 酷狗: 'kugou', kugou: 'kugou', kg: 'kugou' }
+const PLATFORM = { qq: 'qq', qq音乐: 'qq', 网易云: 'netease', 网易: 'netease', netease: 'netease', ne: 'netease', 酷狗: 'kugou', kugou: 'kugou', kg: 'kugou' }
 const platformOf = name => Object.prototype.hasOwnProperty.call(PLATFORM, String(name).toLowerCase()) ? PLATFORM[String(name).toLowerCase()] : undefined
 const ACTIVE = new Set(['queued', 'running', 'verifying', 'stopping'])
 const STATUS = { queued: '排队中', running: '提交中', verifying: '核对平台统计', stopping: '停止中', stopped: '已停止',
@@ -16,8 +17,9 @@ const REASONS = { 'statistics-not-increasing': '连续查询未看到统计增�
   'restart-no-replay': 'API 重启后中断，旧批次不会重放', 'service-shutdown': '服务关闭，任务已中断',
   'acknowledgement-uncertain': '提交结果不确定，旧批次不会自动重试', 'daily-limit': '目标超出今日上限',
   'playback-key-unavailable': '未取得 QQ 官方播放凭证', 'upstream-error': '平台响应或网络异常',
-  'upstream-http-error': '平台返回非成功 HTTP 状态', 'invalid-statistics': '平台没有返回有效统计' }
-export const LISTENING_TIP = '使用本人登录槽或独立 Token 的绑定账号；共享 Token 不支持时长任务。已接收量与平台统计增量分开显示；后台不播放音频，真实账号入账仍未完成验收。'
+  'upstream-http-error': '平台返回非成功 HTTP 状态', 'invalid-statistics': '平台没有返回有效统计',
+  'statistics-unavailable': '平台暂未提供可核对的时长统计；已接收不代表已计入' }
+export const LISTENING_TIP = '使用本人登录槽或独立 Token 的绑定账号；共享 Token 不支持时长任务。后台不播放音频；已接收与已计入分开显示，网易云统计缺失或单位不明确时显示无法核对。真实账号入账仍需验收。'
 export const LISTENING_HELP_SECTION = {
   title: '平台时长任务', tag: '主人', master: true,
   items: [
@@ -35,6 +37,9 @@ export const LISTENING_HELP_SECTION = {
     { name: '继续计划', desc: '继续已保存的计划，无需重填歌手和时间', example: '#qqm刷歌继续 确认' },
     { name: '计划列表', desc: '查看轮次、状态与下次运行时间', example: '#qqm刷歌计划列表' },
     { name: '暂停计划', desc: '暂停 / 继续 / 立即 / 删除；多计划加目标名或ID', example: '#qqm刷歌暂停 确认' },
+    { name: '网易云时长任务', desc: '分钟数 + 歌名或数字歌曲编号，需本人网易云登录态', example: '#qqm刷歌 网易云 10 晴天 确认' },
+    { name: '网易云每日计划', desc: '支持歌曲、专辑、歌手；只有明确统计才继续补齐', example: '#qqm刷歌每天 网易云 周杰伦 确认' },
+    ...PLATFORM_TASK_HELP,
     { name: '任务帮助', desc: '查看任务用法及状态说明', example: '#qqm刷歌帮助' },
   ],
 }
@@ -45,6 +50,8 @@ const fault = code => Object.assign(new Error(code), { listeningCode: code })
 export function parseListeningCommand(text = '') {
   const raw = String(text || '').trim()
   if (!RE_LISTENING.test(raw)) return null
+  const platformTasks = /^#?(?:[qQ]{2}[mM]|[qQ]{2}音乐)平台任务([\s\S]*)$/.exec(raw)
+  if (platformTasks) return parsePlatformTaskCommand(platformTasks[1])
   let tail = raw.replace(PREFIX, '').trim()
   if (!tail || tail === '帮助') return { action: 'help' }
   // 短命令只补全默认参数，再交给同一套完整命令校验，不另起一套任务逻辑。
@@ -62,14 +69,14 @@ export function parseListeningCommand(text = '') {
       content = (leadingDuration ? content.slice(durationMatch[0].length) : content.slice(0, durationMatch.index)).trim()
     }
     if (/\s+-?[\d.]+(?:分钟|分|小时|h|次)$/i.test(content)) return bad('时长和轮数必须为正整数，可选参数顺序为：30分 20次 08:30')
-    const platformOnly = /^(QQ|酷狗|kg)$/i.exec(content)
+    const platformOnly = /^(QQ|网易云|网易|netease|ne|酷狗|kg)$/i.exec(content)
     if (platformOnly) {
       const platform = platformOf(platformOnly[1])
       if (platform !== 'kugou') return bad('QQ 每日计划需要歌手、专辑或歌曲名，例如 #qqm刷歌每天 周杰伦 确认')
       minutes ||= '1440'
       return parseListeningCommand('#qqm刷歌计划 酷狗 歌曲 累计时长 ' + minutes + ' ' + rounds + ' ' + time + ' 确认')
     }
-    const targetMatch = /^(?:(QQ|酷狗|kg)\s+)?(?:(歌曲|专辑|歌手)\s+)?([\s\S]+)$/i.exec(content)
+    const targetMatch = /^(?:(QQ|网易云|网易|netease|ne|酷狗|kg)\s+)?(?:(歌曲|专辑|歌手)\s+)?([\s\S]+)$/i.exec(content)
     if (!targetMatch) return bad('请填写歌手、专辑或歌曲名；酷狗可直接发送 #qqm刷歌每天 酷狗 确认')
     minutes ||= '60'
     return parseListeningCommand('#qqm刷歌计划 ' + (targetMatch[1] || 'QQ') + ' ' + (targetMatch[2] || '歌手') + ' ' + targetMatch[3] + ' ' + minutes + ' ' + rounds + ' ' + time + ' 确认')
@@ -82,7 +89,7 @@ export function parseListeningCommand(text = '') {
   if (tail === '计划列表') return { action: 'plan-list' }
   const planAction = /^计划(暂停|继续|立即|删除)\s+(\S+)\s+(?:确认|confirm)$/i.exec(tail)
   if (planAction) return { action: 'plan-action', operation: { 暂停:'pause',继续:'resume',立即:'run',删除:'remove' }[planAction[1]], id: planAction[2], confirmed: true }
-  const plan = /^计划\s+(?:(QQ|酷狗|kg)\s+)?(歌曲|专辑|歌手)\s+(.+?)\s+(\d+)\s+(一直|每天|(\d+)次)(?:\s+(\d{2}:\d{2}))?\s+(确认|confirm)$/i.exec(tail)
+  const plan = /^计划\s+(?:(QQ|网易云|网易|netease|ne|酷狗|kg)\s+)?(歌曲|专辑|歌手)\s+(.+?)\s+(\d+)\s+(一直|每天|(\d+)次)(?:\s+(\d{2}:\d{2}))?\s+(确认|confirm)$/i.exec(tail)
   if (plan) {
     const platform = platformOf(plan[1] || 'QQ') || 'qq'
     const targetType = { 歌曲:'song',专辑:'album',歌手:'singer' }[plan[2]]
@@ -108,8 +115,8 @@ export function parseListeningCommand(text = '') {
     }
     if (action === 'list' && rest) return bad('查看记录请使用 #qqm刷歌记录')
     const platform = platformOf(rest)
-    if (action === 'profile') return !rest || platform ? { action, platform: platform || 'qq' } : bad('平台只支持 QQ 或酷狗')
-    if (rest && !platform && !TASK_ID.test(rest)) return bad('请填写 QQ、酷狗或完整任务ID')
+    if (action === 'profile') return !rest || platform ? { action, platform: platform || 'qq' } : bad('平台只支持 QQ、网易云或酷狗')
+    if (rest && !platform && !TASK_ID.test(rest)) return bad('请填写 QQ、网易云、酷狗或完整任务ID')
     return { action, ...(platform ? { platform } : rest ? { id: rest } : {}), ...(action === 'stop' ? { confirmed } : {}) }
   }
   const confirmed = /\s+(?:确认|confirm)$/i.test(tail)
@@ -120,9 +127,10 @@ export function parseListeningCommand(text = '') {
   if (platform) args.shift()
   else platform = 'qq'
   const minutesText = args.shift() || '', minutes = Number(minutesText)
-  if (!/^\d+$/.test(minutesText) || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1440) return bad('新增时长应为 1～1440 分钟，平台只支持 QQ 或酷狗')
+  if (!/^\d+$/.test(minutesText) || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1440) return bad('新增时长应为 1～1440 分钟，平台只支持 QQ、网易云或酷狗')
   const target = args.join(' ').trim()
   if (platform === 'qq' && (!target || target.length > 200)) return bad('QQ 任务需要歌名或 songmid，例如 #qqm刷歌 QQ 10 晴天 确认')
+  if (platform === 'netease' && (!target || target.length > 200)) return bad('网易云任务需要歌名或数字歌曲编号，例如 #qqm刷歌 网易云 10 晴天 确认')
   if (platform === 'kugou' && target) return bad('酷狗任务只需分钟数，例如 #qqm刷歌 酷狗 10 确认')
   return { action: 'start', platform, minutes, target, confirmed: true }
 }
@@ -132,14 +140,14 @@ function duration(value) {
   const hours = Math.floor(value / 3600), minutes = Math.floor(value % 3600 / 60), secs = value % 60
   return `${hours ? hours + '小时' : ''}${minutes ? minutes + '分' : ''}${secs || !hours && !minutes ? secs + '秒' : ''}`
 }
-const label = platform => platform === 'qq' ? 'QQ音乐' : '酷狗音乐'
+const label = platform => ({ qq: 'QQ音乐', netease: '网易云音乐', kugou: '酷狗音乐' })[platform] || '未知平台'
 export function formatListeningJob(job) {
   if (!job || !TASK_ID.test(job.id || '')) throw fault('invalid-response')
   const song = job.songTitle ? `歌曲：${job.songTitle}${job.songArtist ? ' - ' + job.songArtist : ''}` :
     job.songmid ? `歌曲ID：${job.songmid}` : job.platform === 'kugou' ? '歌曲：酷狗累计时长（平台不返回歌曲记录）' : '歌曲：正在匹配'
   const lines = [`${label(job.platform)} · ${STATUS[job.status] || '状态待核对'}`, `任务：${job.id}`, song,
     `请求新增：${duration(job.requestedSeconds)}`, `平台已确认接收：${duration(job.submittedSeconds)}`,
-    `平台统计增量：${duration(job.confirmedDelta)}`, `统计口径：${job.metric === 'today' ? '今日' : job.metric === 'total' ? '累计' : '尚未查询'}`]
+    `平台统计增量：${job.metric === 'unavailable' ? '无法核对' : duration(job.confirmedDelta)}`, `统计口径：${job.metric === 'today' ? '今日' : job.metric === 'total' ? '累计' : job.metric === 'unavailable' ? '平台暂未提供明确统计' : '尚未查询'}`]
   if (job.inFlightSeconds > 0) lines.push(`结果待核对批次：${duration(job.inFlightSeconds)}`)
   if (job.reason) lines.push(`说明：${REASONS[job.reason] || '平台响应或任务服务异常，请稍后核对'}`)
   if (job.status === 'partial') lines.push('可用 #qqm刷歌刷新 核对延迟计入；不会重发旧批次')
@@ -156,7 +164,11 @@ export function listeningError(error) {
     'token-scope-changed': 'Token 已停用、删除或更换绑定账号，计划已暂停，请检查 Token 管理器',
     'unsupported-api': 'API 尚未提供时长任务接口，请更新 API 后重试', 'invalid-response': 'API 返回的数据不完整，请更新 API 并核对任务状态',
     'song-not-found': '未找到匹配的 QQ 官方歌曲，请补充歌手名或直接填写 songmid',
-    'login-required': '请先绑定发送者自己的 QQ音乐或酷狗账号，再启动任务',
+    'login-required': '请先绑定发送者自己的 QQ音乐、网易云或酷狗账号，再启动任务',
+    'no-platform-task': '当前账号没有平台任务记录，请先 #qqm平台任务 帮助',
+    'platform-task-store-invalid': '平台任务记录异常，原文件已保留，请检查 API',
+    'invalid-task-selection': '请选择平台支持的自动任务，不要重复选择',
+    'task-ledger-full': '平台任务历史记录已满，请保留原文件并检查 API',
     'account-busy': '该平台账号已有任务，请先查看 #qqm刷歌状态', 'task-service-busy': '时长任务服务正被另一进程占用，请检查 API 是否多开',
     'request-id-conflict': '这条消息已用于其他参数，请重新发送命令', 'not-found': '任务不存在或无权访问',
     'task-store-invalid': '任务记录异常，服务已保留原文件，请检查 API',
@@ -169,7 +181,7 @@ export function listeningError(error) {
 }
 
 export function formatListeningPlan(plan) {
-  return `${plan.platform === 'qq' ? 'QQ音乐' : '酷狗'} · ${plan.statusLabel}\n计划：${plan.id}\n${plan.targetType === 'album' ? '专辑' : plan.targetType === 'singer' ? '歌手' : '歌曲'}：${plan.target}\n每轮：${duration(plan.roundSeconds)}\n每天：${plan.scheduleTime} 起补到24小时\n轮次：${plan.roundDisplay || (plan.repeat === 'continuous' ? '持续' : '')}${plan.currentJob ? `\n当前任务：${plan.currentJob}` : ''}${plan.lastError ? `\n说明：${listeningError({ payload: { code: plan.lastError } })}` : ''}`
+  return `${label(plan.platform)} · ${plan.statusLabel}\n计划：${plan.id}\n${plan.targetType === 'album' ? '专辑' : plan.targetType === 'singer' ? '歌手' : '歌曲'}：${plan.target}\n每轮：${duration(plan.roundSeconds)}\n每天：${plan.scheduleTime} 起补到24小时\n轮次：${plan.roundDisplay || (plan.repeat === 'continuous' ? '持续' : '')}${plan.currentJob ? `\n当前任务：${plan.currentJob}` : ''}${plan.lastError ? `\n说明：${listeningError({ payload: { code: plan.lastError } })}` : ''}`
 }
 
 export function buildListeningStatusCard(job, plans = []) {
@@ -179,7 +191,7 @@ export function buildListeningStatusCard(job, plans = []) {
     status: job ? STATUS[job.status] || '待核对' : activePlan ? activePlan.statusLabel : '空闲',
     song: job?.songTitle || (job?.songmid || '') || (job?.platform === 'kugou' ? '酷狗累计时长（平台不返回歌曲记录）' : '暂无执行歌曲'),
     artist: job?.songArtist || '', platform: job?.platform || activePlan?.platform || 'qq',
-    requested: duration(job?.requestedSeconds), submitted: duration(job?.submittedSeconds), confirmed: duration(job?.confirmedDelta),
+    requested: duration(job?.requestedSeconds), submitted: duration(job?.submittedSeconds), confirmed: job?.metric === 'unavailable' ? '无法核对' : duration(job?.confirmedDelta),
     planText: plans.slice(0, 4).map(formatListeningPlan).join('\n\n'), tip: LISTENING_TIP }
 }
 
@@ -211,8 +223,8 @@ export function createListeningClient({ call = request } = {}) {
     if (isMaster === true && bound && scope.tokenShared !== true && scope.tokenId === scope.userKey) return scope.userKey
     throw fault('bound-account-mismatch')
   }
-  async function ownKugou(userKey) {
-    const account = await invoke('/kugou/status', {}, 'get', userKey)
+  async function ownPlatform(userKey, platform = 'kugou') {
+    const account = await invoke('/' + platform + '/status', {}, 'get', userKey)
     if (account?.loggedIn !== true || account.hasOwn !== true || account.source !== 'user') throw fault('login-required')
   }
   async function select(command, userKey) {
@@ -232,10 +244,11 @@ export function createListeningClient({ call = request } = {}) {
     if (command.action === 'help') return LISTENING_USAGE
     if (command.action === 'invalid') return command.message
     if (!userKey) throw fault('missing-user')
+    if (command.action === 'platform-tasks') return executePlatformTask(command, { userKey, messageId, selfId }, invoke)
     if (command.action === 'plan-add') {
       if (command.confirmed !== true) throw fault('invalid-response')
 
-      if (command.platform === 'kugou') await ownKugou(userKey)
+      if (['kugou', 'netease'].includes(command.platform)) await ownPlatform(userKey, command.platform)
       const plan = await invoke('/listening/plan/add', { ...command, confirm: 1 }, 'post', userKey)
       return `刷歌计划已创建\n${formatListeningPlan(plan)}`
     }
@@ -262,7 +275,7 @@ export function createListeningClient({ call = request } = {}) {
       starting.add(userKey)
       try {
 
-        if (command.platform === 'kugou') await ownKugou(userKey)
+        if (['kugou', 'netease'].includes(command.platform)) await ownPlatform(userKey, command.platform)
         let id = '', chosen = ''
         if (command.platform === 'qq') {
           const direct = command.target.replace(/^mid:/i, '')
@@ -277,6 +290,13 @@ export function createListeningClient({ call = request } = {}) {
             command.artist = Array.isArray(song.singer) ? song.singer.map(s => s?.name).filter(Boolean).join(' / ') : String(song.singer || song.artist || '')
           }
         }
+        if (command.platform === 'netease') {
+          const tracks = await invoke('/listening/target', { platform: 'netease', targetType: 'song', target: command.target }, 'get', userKey)
+          const track = Array.isArray(tracks) ? tracks[0] : null
+          if (!track || !/^[1-9]\d{0,15}$/.test(String(track.songmid)) || !Number.isSafeInteger(Number(track.songmid))) throw fault('target-not-found')
+          id = String(track.songmid); command.title = String(track.title || '').slice(0, 300); command.artist = String(track.artist || '').slice(0, 500)
+          chosen = `网易云匹配：${command.title || id}\n`
+        }
         const requestId = 'bot-listen-' + createHash('sha256').update(JSON.stringify([selfId, userKey, messageId || randomUUID(), command.platform, command.minutes, command.target])).digest('hex')
         const job = await invoke('/listening/start', { platform: command.platform, minutes: command.minutes, ...(id ? { id } : {}),
           title: command.title || (command.platform === 'qq' ? command.target : ''), artist: command.artist || '', confirm: 1, requestId }, 'post', userKey)
@@ -285,8 +305,9 @@ export function createListeningClient({ call = request } = {}) {
     }
 
     if (command.action === 'profile') {
-      if (command.platform === 'kugou') await ownKugou(userKey)
+      if (['kugou', 'netease'].includes(command.platform)) await ownPlatform(userKey, command.platform)
       const profile = await invoke('/listening/profile', { platform: command.platform }, 'get', userKey)
+      if (command.platform === 'netease' && profile?.metric === 'unavailable' && profile.seconds === null) return '网易云未返回单位明确的收听统计，当前无法核对时长；不会显示为零秒或宣称已计入。'
       if (!['today', 'total'].includes(profile?.metric) || !Number.isSafeInteger(profile.seconds) || profile.seconds < 0) throw fault('invalid-response')
       return `${label(command.platform)} · ${profile.metric === 'today' ? '今日' : '累计'}听歌时长：${duration(profile.seconds)}`
     }
