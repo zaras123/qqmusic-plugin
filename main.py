@@ -23,6 +23,7 @@ from .astrbot_transport import SHARE, inbound_segments, send_chain
 from .render import Renderer
 from .features import EXTRA_RE, FeatureCommands, external_ref
 from .ai_tools import QQMusicAI
+from .listening import COMMAND_RE as LISTENING_RE, ListeningClient, error_text as listening_error_text, parse_command as parse_listening_command
 
 PLUGIN_DIR = str(Path(__file__).resolve().parent)
 
@@ -99,6 +100,7 @@ class QQMusicPlugin(FeatureCommands, Star):
         self._library_jobs = {}
         self._library_tasks = set()
         self._ai = QQMusicAI(self)
+        self._listening = ListeningClient()
         qqapi.set_config_getter(self._cfg)
         from .library_web import register_web_api
 
@@ -157,8 +159,35 @@ class QQMusicPlugin(FeatureCommands, Star):
         await cardlib.SessionStore.set(self, own, session)
         await cardlib.SessionStore.set(self, scope, session)
 
+    @filter.regex(LISTENING_RE, priority=6)
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    async def listening_commands(self, event: AstrMessageEvent):
+        if not self._cfg().get("enable", True):
+            return
+        # Keep this check even when called directly, outside AstrBot's filter pipeline.
+        if not event.is_admin():
+            await self._reply(event, "平台听歌和每日任务仅限管理员使用。")
+            event.stop_event()
+            return
+        command = parse_listening_command(event.message_str)
+        if command is None:
+            return
+        try:
+            text = await self._listening.execute(
+                command, user_key=self._user_key(event), is_admin=True,
+                message_id=str(getattr(event.message_obj, "message_id", "") or ""),
+                self_id=str(event.get_self_id()),
+            )
+        except Exception as exc:
+            # API payloads can include credentials; never interpolate the exception.
+            text = listening_error_text(exc)
+        await self._reply(event, text)
+        event.stop_event()
+
     @filter.regex(EXTRA_RE, priority=5)
     async def migrated_commands(self, event: AstrMessageEvent):
+        if LISTENING_RE.fullmatch(str(event.message_str or "").strip()):
+            return
         await self._dispatch_extra(event)
 
     @filter.regex(r"^#?点歌\s*.+$")
@@ -632,6 +661,11 @@ class QQMusicPlugin(FeatureCommands, Star):
                 {"name": "个人统计", "desc": "本地投递统计、勋章只读查询", "example": "#qqm听歌 / #qqm勋章"},
                 {"name": "账号操作", "desc": "管理员私聊并确认写入", "example": "#qqm账号操作"},
             ]})
+            if event.is_admin():
+                data["sections"].append({"title": "平台听歌与任务", "tag": "管理员", "items": [
+                    {"name": "时长与每日计划", "desc": "QQ、网易云、酷狗；已接收与已计入分开显示", "example": "#qqm刷歌帮助"},
+                    {"name": "平台每日任务", "desc": "本人账号签到与已达标奖励领取，默认不自动触发", "example": "#qqm平台任务 帮助"},
+                ]})
             url = await self._render_card(event, data, "qqmusic-help")
             if url:
                 await self._send_chain(event, Image.fromFileSystem(url))
@@ -660,6 +694,7 @@ class QQMusicPlugin(FeatureCommands, Star):
                     "— AstrBot 扩展 —",
                     "#qqm平台 / #qqm演出帮助 / #qqm订阅列表 / #qqm定时列表",
                     "#qqm试听1 / #qqm海报1 / #qqm听歌 / #qqm账号操作",
+                    *(["#qqm刷歌帮助 / #qqm平台任务 帮助（管理员）"] if event.is_admin() else []),
                     f"API: {'已配置' if cfg.get('apiBase') else '未配置'}",
                 ]
             ),
