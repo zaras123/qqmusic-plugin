@@ -90,7 +90,7 @@ pnpm build
 群列表按「适配器 · 账号」分组，支持 ICQQ / OneBotv11（NapCat、Lagrange、LLOneBot）/ QQBot / Milky / Satori 等已加载适配器；手动目标可写 `适配器:账号|群号`，例如 `onebot:10001|123456789`。
 
 
-## 全局主提供商（未发布）
+## 全局主提供商（2.1.28）
 
 主人发送 `#qqm源 QQ音乐 / 网易云 / 酷狗 / Navidrome`（任选其一），所有群聊、私聊与 MCP 的默认搜歌、直接播放和关键词歌词检索跟随该平台。QQ/网易云/酷狗榜单同源；自建库使用专辑、随机或收藏，不伪造公共榜单。无参数查看状态；网易云需先启用多平台音源。
 
@@ -112,7 +112,7 @@ pnpm build
 
 **不是仅填 MCP 地址就能使用。** AI 插件必须在真实消息事件钩子内调用 `utils/mcp-bridge.js` 导出的 `mcpArguments(e, toolName, modelArguments)`，再发起标准 MCP 调用；本插件不自动安装、接管其他 AI 插件，也不让模型自己填写群号或用户身份。
 
-完整安装、JSON 配置、30 个工具、私聊/群聊权限及排错见 [MCP 接入指南](docs/mcp/README.md)。当前为未发布改动；近期记录见 [更新日志](CHANGELOG.md)，不要假定已发布 npm 包或远端仓库包含此功能。
+完整安装、JSON 配置、39 个工具、私聊/群聊权限及排错见 [MCP 接入指南](docs/mcp/README.md)。2.1.28 起提供此功能；近期记录见 [更新日志](CHANGELOG.md)。
 
 
 ## 帮助卡片
