@@ -8,6 +8,9 @@
  * setSession 会自动按 session.user_id 同步写一份用户级，各调用方无需改动；
  * 读取统一走 pickSession(scope, userId, has)。
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+export const sessionNamespace = new AsyncLocalStorage();
+const scoped = scope => sessionNamespace.getStore() ? JSON.stringify([sessionNamespace.getStore(), scope]) : scope;
 const mem = new Map();
 const TTL_DEFAULT = 600;
 let writes = 0;
@@ -28,10 +31,10 @@ async function getRedis() {
     return redisPromise;
 }
 function key(scope) {
-    return `qqmusic-plugin:song:${scope}`;
+    return `qqmusic-plugin:song:${scoped(scope)}`;
 }
 function userKey(scope, userId) {
-    return `qqmusic-plugin:song:${scope}:u${userId}`;
+    return `qqmusic-plugin:song:${scoped(scope)}:u${userId}`;
 }
 /** 内存兜底也按 TTL 过期（原实现永不过期，千人群里会越堆越多） */
 function sweep() {

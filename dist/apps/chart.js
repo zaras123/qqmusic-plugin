@@ -12,6 +12,7 @@ import { getCfg, replyCardOrText, replyListCardOrText } from '../utils/common.js
 import { logError } from '../utils/log.js';
 import { formatSongList } from '../utils/format.js';
 import { replySafe } from '../utils/async.js';
+import { RE_CHART, effectiveProvider, PROVIDER_LABELS } from '../utils/primary-provider.js';
 import { ensureSegment } from '../utils/adapter.js';
 export class qqmusicChart extends (await loadPluginBase()) {
     constructor() {
@@ -21,7 +22,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
             event: 'message',
             priority: 500,
             rule: [
-                { reg: /^#?(qq|QQ)m\s*排行\s*(.*)$/, fnc: 'chart' },
+                { reg: RE_CHART, fnc: 'chart' },
                 { reg: /^#?(qq|QQ)m\s*推荐$/, fnc: 'recommend' },
                 { reg: /^#?(qq|QQ)m\s*推荐听\s*([1-9][0-9]?)$/, fnc: 'recommendListen' },
                 { reg: /^#?(qq|QQ)m\s*(来首歌|随机|放一首|来一首)$/, fnc: 'randomSong' },
@@ -38,20 +39,32 @@ export class qqmusicChart extends (await loadPluginBase()) {
         const cfg = this.cfg();
         if (!cfg.enable)
             return false;
-        const m = String(e.msg || '').trim().match(/^#?(qq|QQ)m\s*排行\s*(.*)$/);
+        const m = String(e.msg || '').trim().match(RE_CHART);
         const keyword = (m?.[2] || '').trim();
+        let source;
+        try {
+            source = await effectiveProvider(e, cfg, m?.[1] || '');
+            if (source === 'subsonic')
+                throw new Error('自建音乐服务器没有统一公共排行榜；请用 #qqm自建 专辑 / 随机 / 收藏');
+            if (!PROVIDER_LABELS[source])
+                throw new Error('该音源暂不支持排行榜；请显式选择 QQ音乐或网易云');
+        }
+        catch (err) {
+            await e.reply(err.message);
+            return true;
+        }
         const scope = e.group_id || e.user_id;
         const userKey = String(e.user_id || '');
         if (!keyword) {
             try {
-                const groups = await topCategory(userKey);
+                const groups = await topCategory(userKey, source);
                 if (!groups.length) {
                     await e.reply('获取排行榜失败');
                     return true;
                 }
                 const allTops = groups.flatMap(g => (g.list || []).map(t => ({ ...t, group: g.title })));
                 await setSession(scope, { type: 'topCategory', data: allTops, user_id: e.user_id });
-                const lines = ['♫ QQ音乐排行榜'];
+                const lines = [`♫ ${PROVIDER_LABELS[source]}排行榜`];
                 for (const g of groups) {
                     lines.push(`【${g.title}】`);
                     for (const t of g.list || [])
@@ -67,7 +80,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
             return true;
         }
         try {
-            const groups = await topCategory(userKey);
+            const groups = await topCategory(userKey, source);
             const allTops = groups.flatMap(g => (g.list || []).map(t => ({ ...t, group: g.title })));
             const match = allTops.find(t => t.label && t.label.includes(keyword)) ||
                 allTops.find(t => keyword.includes(t.label)) ||
@@ -78,7 +91,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
                 return true;
             }
             await e.reply(`正在获取 ${match.label}...`);
-            const detail = await topDetail(match.topId, { userKey });
+            const detail = await topDetail(match.topId, { userKey, source });
             const songs = (detail.list || detail.data?.list || []).map((item, idx) => normalizeSearchItem(item, idx)).filter(Boolean);
             if (!songs.length) {
                 await e.reply('该榜单暂无数据');

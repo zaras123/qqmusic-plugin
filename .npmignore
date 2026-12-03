@@ -34,3 +34,11 @@ scripts/test-*.mjs
 scripts/preview-*.mjs
 scripts/check-*.mjs
 resources/img/help.png
+
+# Python MCP runtime caches and local archives never belong in a release.
+__pycache__/
+*.py[cod]
+*.tgz
+docs/superpowers/
+.env
+.env.*

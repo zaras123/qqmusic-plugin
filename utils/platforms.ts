@@ -57,6 +57,11 @@ export const PLATFORMS = Object.freeze([
     auth: { mode: 'qr', qr: { app: 'QQ音乐 App' }, deeplink: true },
   },
   {
+    id: 'subsonic', prefix: 'ss_', label: '自建音乐', aliases: ['自建', '自建音乐', 'Navidrome', 'navidrome', 'OpenSubsonic', 'opensubsonic', 'subsonic'],
+    short: '自建', icon: '', color: '#36a3a8', quality: '原文件', auth: { mode: 'none' },
+    qualities: [{ value: 'auto', label: '原文件（不转码）' }],
+  },
+  {
     id: 'netease',
     prefix: 'ne_', // 与 API provider 的 PREFIX 一致（识别"这首是外源曲"）
     label: '网易云',

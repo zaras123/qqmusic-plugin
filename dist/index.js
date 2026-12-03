@@ -14,6 +14,7 @@ import { setTempPath } from './utils/path.js';
 import { setLogger, logInfo } from './utils/log.js';
 import { startScheduler } from './utils/scheduler.js';
 import Config from './components/Config.js';
+import { startMcpBridge } from './utils/mcp-bridge.js';
 let runtimeReady = false;
 /**
  * 宿主初始化：注入 Karin 的 logger / tempPath，生成配置，拉起调度器。
@@ -36,6 +37,7 @@ async function initRuntime() {
     Config.init();
     // 定时调度器（定时点歌触发 + 歌手新歌订阅扫描）：30s 一跳、幂等、防重入
     startScheduler();
+    await startMcpBridge();
 }
 /**
  * Karin 生命周期入口（package.json.main 的具名导出）。

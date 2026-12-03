@@ -329,10 +329,11 @@ export declare function parseQQMusicCard(msg: any): {
 export declare function coverUrl(albummid: any, size?: number): string;
 /** 歌手头像：无专辑图时的兜底（翻唱/上传/UGC 条目常没有专辑 mid，但有歌手 mid） */
 export declare function singerCoverUrl(singermid: any, size?: number): string;
-export declare function topCategory(userKey?: string): Promise<any>;
-export declare function topDetail(id: any, { pageNo, pageSize, period, userKey }?: {
+export declare function topCategory(userKey?: string, source?: string): Promise<any>;
+export declare function topDetail(id: any, { pageNo, pageSize, period, userKey, source }?: {
     pageNo?: number;
     pageSize?: number;
+    source?: string;
     userKey?: string;
 }): Promise<any>;
 export declare function recommendHot(userKey?: string): Promise<any>;

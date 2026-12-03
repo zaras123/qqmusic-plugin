@@ -14,6 +14,7 @@ import { setTempPath } from './utils/path.js'
 import { setLogger, logInfo } from './utils/log.js'
 import { startScheduler } from './utils/scheduler.js'
 import Config from './components/Config.js'
+import { startMcpBridge } from './utils/mcp-bridge.js'
 
 let runtimeReady = false
 
@@ -39,6 +40,7 @@ async function initRuntime() {
 
   // 定时调度器（定时点歌触发 + 歌手新歌订阅扫描）：30s 一跳、幂等、防重入
   startScheduler()
+  await startMcpBridge()
 }
 
 /**

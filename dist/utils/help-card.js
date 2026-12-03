@@ -282,7 +282,7 @@ export function buildGuideCardData(e, { currentSource = '', full = false } = {})
                     // 给**最短写法**：动词可以省（平台名 + 空格 + 关键词）
                     example: `#qqm${p.short || p.label} 关键词`,
                 })),
-                { name: '当前音源', desc: '设一次就好：之后 #qqm点歌 默认走它（切回 QQ：#qqm源 默认）', example: '#qqm源 网易' },
+                { name: '全局音源', desc: '仅主人切换，全部群私聊共用；支持QQ/网易/酷狗/自建', example: '#qqm源 酷狗 / Navidrome' },
                 { name: '平台清单', desc: '列出现在开着的平台与最短写法', example: '#qqm平台' },
                 { name: '平台登录状态', desc: '各家配没配、什么来源、下一步该做什么（一张卡看全）', example: '#qqm平台状态' },
             ]

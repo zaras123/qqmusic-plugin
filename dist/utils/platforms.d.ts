@@ -77,6 +77,29 @@ export declare const PLATFORMS: readonly ({
     auth: {
         deeplink?: undefined;
         mode: string;
+        qr?: undefined;
+        cookie?: undefined;
+        note?: undefined;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    needsCredential?: undefined;
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    icon: string;
+    color: string;
+    quality: string;
+    auth: {
+        deeplink?: undefined;
+        mode: string;
         qr: {
             app: string;
         };
@@ -313,6 +336,29 @@ export declare const PLATFORM_MAP: Readonly<{
         short?: undefined;
         needsCredential?: undefined;
         prefix?: undefined;
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        icon: string;
+        color: string;
+        quality: string;
+        auth: {
+            deeplink?: undefined;
+            mode: string;
+            qr?: undefined;
+            cookie?: undefined;
+            note?: undefined;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        needsCredential?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
@@ -577,6 +623,29 @@ export declare const VISIBLE_PLATFORMS: readonly ({
     auth: {
         deeplink?: undefined;
         mode: string;
+        qr?: undefined;
+        cookie?: undefined;
+        note?: undefined;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    needsCredential?: undefined;
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    icon: string;
+    color: string;
+    quality: string;
+    auth: {
+        deeplink?: undefined;
+        mode: string;
         qr: {
             app: string;
         };
@@ -812,6 +881,29 @@ export declare const SEARCH_PLATFORMS: readonly ({
     short?: undefined;
     needsCredential?: undefined;
     prefix?: undefined;
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    icon: string;
+    color: string;
+    quality: string;
+    auth: {
+        deeplink?: undefined;
+        mode: string;
+        qr?: undefined;
+        cookie?: undefined;
+        note?: undefined;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    needsCredential?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
@@ -1077,6 +1169,29 @@ export declare function platformOf(name?: string): {
     auth: {
         deeplink?: undefined;
         mode: string;
+        qr?: undefined;
+        cookie?: undefined;
+        note?: undefined;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    needsCredential?: undefined;
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    icon: string;
+    color: string;
+    quality: string;
+    auth: {
+        deeplink?: undefined;
+        mode: string;
         qr: {
             app: string;
         };
@@ -1318,6 +1433,29 @@ export declare function platformOfMid(songmid?: string): {
     short?: undefined;
     needsCredential?: undefined;
     prefix?: undefined;
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    icon: string;
+    color: string;
+    quality: string;
+    auth: {
+        deeplink?: undefined;
+        mode: string;
+        qr?: undefined;
+        cookie?: undefined;
+        note?: undefined;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    needsCredential?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
@@ -1698,6 +1836,29 @@ export declare function qrPlatforms(): ({
     auth: {
         deeplink?: undefined;
         mode: string;
+        qr?: undefined;
+        cookie?: undefined;
+        note?: undefined;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    needsCredential?: undefined;
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    icon: string;
+    color: string;
+    quality: string;
+    auth: {
+        deeplink?: undefined;
+        mode: string;
         qr: {
             app: string;
         };
@@ -1933,6 +2094,29 @@ export declare function cookiePlatforms(): ({
     short?: undefined;
     needsCredential?: undefined;
     prefix?: undefined;
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    icon: string;
+    color: string;
+    quality: string;
+    auth: {
+        deeplink?: undefined;
+        mode: string;
+        qr?: undefined;
+        cookie?: undefined;
+        note?: undefined;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    needsCredential?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
@@ -2217,6 +2401,29 @@ declare const _default: {
         auth: {
             deeplink?: undefined;
             mode: string;
+            qr?: undefined;
+            cookie?: undefined;
+            note?: undefined;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        needsCredential?: undefined;
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        icon: string;
+        color: string;
+        quality: string;
+        auth: {
+            deeplink?: undefined;
+            mode: string;
             qr: {
                 app: string;
             };
@@ -2452,6 +2659,29 @@ declare const _default: {
             short?: undefined;
             needsCredential?: undefined;
             prefix?: undefined;
+            hidden?: undefined;
+        } | {
+            own?: undefined;
+            id: string;
+            prefix: string;
+            label: string;
+            aliases: string[];
+            short: string;
+            icon: string;
+            color: string;
+            quality: string;
+            auth: {
+                deeplink?: undefined;
+                mode: string;
+                qr?: undefined;
+                cookie?: undefined;
+                note?: undefined;
+            };
+            qualities: {
+                value: string;
+                label: string;
+            }[];
+            needsCredential?: undefined;
             hidden?: undefined;
         } | {
             own?: undefined;
@@ -2715,6 +2945,29 @@ declare const _default: {
         auth: {
             deeplink?: undefined;
             mode: string;
+            qr?: undefined;
+            cookie?: undefined;
+            note?: undefined;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        needsCredential?: undefined;
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        icon: string;
+        color: string;
+        quality: string;
+        auth: {
+            deeplink?: undefined;
+            mode: string;
             qr: {
                 app: string;
             };
@@ -2949,6 +3202,29 @@ declare const _default: {
         short?: undefined;
         needsCredential?: undefined;
         prefix?: undefined;
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        icon: string;
+        color: string;
+        quality: string;
+        auth: {
+            deeplink?: undefined;
+            mode: string;
+            qr?: undefined;
+            cookie?: undefined;
+            note?: undefined;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        needsCredential?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;

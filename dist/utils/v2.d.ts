@@ -90,6 +90,29 @@ export declare function enabledPlatforms(cfg: any): ({
     auth: {
         deeplink?: undefined;
         mode: string;
+        qr?: undefined;
+        cookie?: undefined;
+        note?: undefined;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    needsCredential?: undefined;
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    icon: string;
+    color: string;
+    quality: string;
+    auth: {
+        deeplink?: undefined;
+        mode: string;
         qr: {
             app: string;
         };

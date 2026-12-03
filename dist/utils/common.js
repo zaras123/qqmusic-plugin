@@ -18,6 +18,18 @@ export function isPluginCommandMsg(msg = '') {
  * @returns {Promise<boolean>} 是否已成功回复（图或文）
  */
 export async function replyCardOrText(e, { render, data, formatText, onFallback, tag = '卡片' }) {
+    if (typeof e?.qqmusicMcpCapture === 'function' && typeof formatText === 'function') {
+        try {
+            e.qqmusicMcpCapture(formatText(data));
+        }
+        catch { /* capture must not break delivery */ }
+    }
+    else if (typeof e?.qqmusicMcpFallback === 'function' && typeof onFallback === 'function') {
+        try {
+            await e.qqmusicMcpFallback(onFallback);
+        }
+        catch { /* capture must not break delivery */ }
+    }
     try {
         if (typeof render === 'function' && data) {
             const img = await render(e, data);

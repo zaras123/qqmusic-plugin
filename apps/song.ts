@@ -39,6 +39,8 @@ import { platformOf, platformShort, platformCanQrLogin, platformAliasPattern } f
 //    加载器就会把"第一个函数导出"当成插件类，整个模块失效
 import { RE_SONG_CMD, RE_PICK_PLAIN, RE_LYRIC_CMD, RE_PLATFORM_STATUS, parseSongCmd, parseLyricCmd, parsePlatformStatusCmd } from '../utils/command.js'
 import { getPref, setPref, clearPref } from '../utils/pref.js'
+import { currentSourceOf, primaryProviderCommand } from '../utils/primary-provider.js'
+import Config from '../components/Config.js'
 import {
   isV2Unlocked,
   platformEnabled,
@@ -145,25 +147,7 @@ function prefScopesToRead(e) {
  *   没设 / 设的平台后来被关掉 → null（就当没设，别拿一个关掉的音源去搜）
  *   只有 2.0 解锁后才看这个偏好 —— 关着时预置无效，与 1.9 完全一致。
  */
-async function currentSourceOf(e, cfg) {
-  if (!isV2Unlocked(cfg)) return null
-  const groupKey = String(e?.group_id || '')
-  try {
-    for (const scope of prefScopesToRead(e)) {
-      // eslint-disable-next-line no-await-in-loop
-      const pref = await getPref(scope)
-      const id = String(pref?.source || '').trim()
-      if (!id) continue
-      const p = platformOf(id)
-      if (!p || p.own) continue
-      if (!platformEnabled(cfg, p.id)) continue
-      return { p, scope, own: scope !== groupKey }
-    }
-    return null
-  } catch {
-    return null
-  }
-}
+
 
 async function resolvePlay(song, cfg, userKey = '', preferLocal = false) {
   /**
@@ -254,11 +238,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
           reg: RE_PLATFORM_STATUS,
           fnc: 'platformStatusCard',
         },
-        {
-          // 2.0：查看/切换当前音源（未解锁时不响应）—— 省掉每次重复打平台名
-          reg: RE_SOURCE,
-          fnc: 'sourceCmd',
-        },
+
         {
           // 帮助：`#qqm帮助`（精简版：每段最多 8 条）/ `#qqm帮助 全部`（完整清单）
           reg: '^#?(qq|QQ)m\\s*帮助(\\s*(全部|完整|all|full))?$|^#?(qq|QQ)音乐帮助$|^#?(qq|QQ)m\\s*help(\\s*(all|full|全部))?$|^#qm帮助(全部)?$',
@@ -368,14 +348,14 @@ export class qqmusicSong extends (await loadPluginBase()) {
         pageSize: Math.min(Number(cfg.maxList) || 10, 20),
         userKey,
         // 补充曲：默认开启，Karin WebUI 里显式关掉才不补（老配置没有该键 → 视为开）
-        fill: cfg.extraSources !== false,
+        fill: !cfg.primaryProvider && cfg.extraSources !== false,
         // 2.0：只补"参与了跨平台补歌"的那几家（未解锁时传 null = 不过滤，与 1.x 一致）
         fillSources: isV2Unlocked(cfg) ? fillSourceIds(cfg) : null,
         local: cfg.localLibrary !== false,
       })
       if (!list.length) {
         // QQ 一条没有：别急着说"没有搜到"——其它平台的免费曲还能顶上列表
-        if (standaloneSourceIds(cfg).length) {
+        if (!cfg.primaryProvider && standaloneSourceIds(cfg).length) {
           return await this.pickAcrossPlatforms(e, { keyword, cfg, userKey, reason: 'qq-empty' })
         }
         await e.reply('没有搜到相关歌曲')
@@ -389,7 +369,8 @@ export class qqmusicSong extends (await loadPluginBase()) {
        * 开了外部平台的话，直接用它们的免费曲出列表 ——
        * 这正是"QQ 不是主营"的落地：QQ 挂了，点歌这件事不能跟着一起挂。
        */
-      if (standaloneSourceIds(cfg).length) {
+      if (cfg.primaryProvider) { await e.reply(`主提供商请求失败：${err.message}；不会切换到其他提供商`); return true }
+      if (!cfg.primaryProvider && standaloneSourceIds(cfg).length) {
         logWarn(`QQ 侧搜索失败（${err.message}），改用外部平台兜底`)
         return await this.pickAcrossPlatforms(e, { keyword, cfg, userKey, reason: 'qq-error', qqError: err.message })
       }
@@ -617,60 +598,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
    * 未解锁时**不响应**（这条命令在 1.9 里不存在）。
    */
   async sourceCmd(e) {
-    const cfg = this.cfg()
-    if (!isV2Unlocked(cfg)) return false
-    const scope = ownPrefScopeOf(e)
-    if (!scope) return false
-    const isMaster = e?.isMaster === true
-    const scopeWord = String(e?.group_id || '') && !isMaster ? '你自己的' : '本群'
-
-    const arg = String(String(e.msg || '').match(RE_SOURCE)?.groups?.arg || '').trim()
-    const cur = await currentSourceOf(e, cfg)
-
-    // 不带参数 = 只看当前
-    if (!arg) {
-      const list = enabledPlatforms(cfg)
-      await e.reply(
-        [
-          `当前音源：${cur ? `${cur.p.label}（${cur.own ? '你自己设的' : '主人给全群设的'}）` : qqSourceEnabled(cfg) ? 'QQ 曲库' : '未设置（QQ 音源已关）'}`,
-          list.length
-            ? `可切换：${list.map((p) => `#qqm源 ${platformShort(p.id)}`).join('　')}`
-            : '（还没有可用平台：Karin WebUI → 「？？？」打开后选几家）',
-          isMaster ? '你设的是**全群默认**；成员自己设的只影响他自己' : '你设的只影响你自己（不影响群里其他人）',
-          '切回 QQ：#qqm源 默认',
-        ].join('\n')
-      )
-      return true
-    }
-
-    // 切回 QQ
-    if (/^(qq|qq音乐|默认|恢复|重置|none)$/i.test(arg)) {
-      await clearPref(scope, 'source')
-      const back = await currentSourceOf(e, cfg)
-      await e.reply(
-        back
-          ? `已清掉${scopeWord}音源设置；当前回落到${back.own ? '你自己' : '全群默认'}的 ${back.p.label}`
-          : `已切回 QQ 曲库：#qqm点歌 现在是 QQ 的曲库（其它平台仍可 #qqm源 <平台> 切回来）`
-      )
-      return true
-    }
-
-    const p = platformOf(arg)
-    if (!p || p.own) {
-      await e.reply(`认不出这个平台：「${arg}」\n可用写法见 #qqm平台`)
-      return true
-    }
-    if (!platformEnabled(cfg, p.id)) {
-      await e.reply(`${p.label} 音源已被关闭（Karin WebUI → 音源平台）`)
-      return true
-    }
-    await setPref(scope, { source: p.id })
-    await e.reply(
-      `已把${scopeWord}音源切到 ${p.label}：#qqm点歌 关键词 直接用这家（免登录 ${p.quality}）\n` +
-        (isMaster ? '（全群默认；成员自己设过的仍优先他自己的）\n' : '（只对你生效，不影响群里其他人）\n') +
-        '想切回 QQ：#qqm源 默认'
-    )
-    return true
+    return primaryProviderCommand(e, this.cfg(), patch => Config.mergeConfig('qqmusic', patch))
   }
 
   /**

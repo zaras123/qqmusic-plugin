@@ -1,0 +1,1325 @@
+[
+  {
+    "name": "qqmusic_capabilities",
+    "description": "查看插件启用音源、可用工具与限制；不返回凭据。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "capabilities"
+  },
+  {
+    "name": "qqmusic_search",
+    "description": "搜索歌曲并返回十分钟有效的当前用户会话 search_id；只检索，不发送媒体。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "keyword": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "minLength": 1,
+          "description": "歌名或歌手"
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "local/qq/已启用平台；留空由框架适配层使用默认音源"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 10
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [
+        "keyword"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "search"
+  },
+  {
+    "name": "qqmusic_play",
+    "description": "仅向发起请求的当前私聊或群聊投递歌曲。keyword 与 search_id 二选一；失败/超时不要自动重试。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "keyword": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": ""
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "local/qq/已启用平台；留空由框架适配层使用默认音源"
+        },
+        "search_id": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": ""
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 1
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "play"
+  },
+  {
+    "name": "qqmusic_lyrics",
+    "description": "歌词：歌名或本人最近列表序号。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "歌名或本人最近列表序号"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "lyrics"
+  },
+  {
+    "name": "qqmusic_artist",
+    "description": "歌手：歌手名。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "歌手名"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "artist"
+  },
+  {
+    "name": "qqmusic_album",
+    "description": "专辑：专辑名。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "专辑名"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "album"
+  },
+  {
+    "name": "qqmusic_playlist",
+    "description": "歌单：歌单关键词。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "歌单关键词"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "playlist"
+  },
+  {
+    "name": "qqmusic_comments",
+    "description": "评论：歌名。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "歌名"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "comments"
+  },
+  {
+    "name": "qqmusic_charts",
+    "description": "排行：榜单名，留空列出榜单。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "榜单名，留空列出榜单"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "charts"
+  },
+  {
+    "name": "qqmusic_hot",
+    "description": "热搜：留空。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "hot"
+  },
+  {
+    "name": "qqmusic_new",
+    "description": "新歌：地区或留空。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "地区或留空"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "new"
+  },
+  {
+    "name": "qqmusic_recommend",
+    "description": "推荐：留空，返回推荐歌单。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空，返回推荐歌单"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "recommend"
+  },
+  {
+    "name": "qqmusic_radio",
+    "description": "电台：留空。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "radio"
+  },
+  {
+    "name": "qqmusic_daily",
+    "description": "日推：留空，需要本人登录。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空，需要本人登录"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "daily"
+  },
+  {
+    "name": "qqmusic_favorites",
+    "description": "收藏：留空，需要本人登录。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空，需要本人登录"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "favorites"
+  },
+  {
+    "name": "qqmusic_platforms",
+    "description": "平台：留空。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "platforms"
+  },
+  {
+    "name": "qqmusic_platform_status",
+    "description": "平台状态：留空。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "platform_status"
+  },
+  {
+    "name": "qqmusic_tickets",
+    "description": "演出：城市=北京 艺人=歌手，或详情1/下一页/城市/分类；不支持同步。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "城市=北京 艺人=歌手，或详情1/下一页/城市/分类；不支持同步"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "tickets"
+  },
+  {
+    "name": "qqmusic_stats",
+    "description": "听歌：留空。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "stats"
+  },
+  {
+    "name": "qqmusic_ranking",
+    "description": "听歌榜：今日、本周或留空。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "今日、本周或留空"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "ranking"
+  },
+  {
+    "name": "qqmusic_official_stats",
+    "description": "听歌状态：留空，只读本人账号。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空，只读本人账号"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "official_stats"
+  },
+  {
+    "name": "qqmusic_badges",
+    "description": "勋章：留空，只读本人账号。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空，只读本人账号"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "badges"
+  },
+  {
+    "name": "qqmusic_subscriptions",
+    "description": "订阅列表：留空，只读当前群。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空，只读当前群"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "subscriptions"
+  },
+  {
+    "name": "qqmusic_schedules",
+    "description": "定时列表：留空，只读当前群。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空，只读当前群"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "schedules"
+  },
+  {
+    "name": "qqmusic_poster",
+    "description": "海报：歌名或本人最近列表序号。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "歌名或本人最近列表序号"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "poster"
+  },
+  {
+    "name": "qqmusic_preview",
+    "description": "试听：歌名或本人最近列表序号。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "歌名或本人最近列表序号"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "preview"
+  },
+  {
+    "name": "qqmusic_mv_search",
+    "description": "MV 搜索：关键词。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "关键词"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "mv_search"
+  },
+  {
+    "name": "qqmusic_mv_play",
+    "description": "MV 播放：本人 MV 列表序号或视频编号。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "本人 MV 列表序号或视频编号"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "mv_play"
+  },
+  {
+    "name": "qqmusic_mv_download",
+    "description": "MV 下载：本人 MV 列表序号或视频编号。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "本人 MV 列表序号或视频编号"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "mv_download"
+  },
+  {
+    "name": "qqmusic_help",
+    "description": "帮助：留空。返回真实响应，完成调用不等于媒体成功。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "argument": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "留空"
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "action",
+    "action": "help"
+  },
+  {
+    "name": "qqmusic_source",
+    "description": "查询全局音源；仅当前真实事件的主人明确要求时可切换QQ/网易云/酷狗/自建，切换必须confirm=true，影响所有群私聊。不接受凭据或服务器URL。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "enum": [
+            "",
+            "qq",
+            "netease",
+            "kugou",
+            "subsonic",
+            "legacy"
+          ]
+        },
+        "confirm": {
+          "type": "boolean",
+          "default": false
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "operation": "source"
+  },
+  {
+    "name": "qqmusic_subsonic_status",
+    "description": "查询自建音乐服务器是否配置及可连接，不返回地址或凭据",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "subsonic",
+    "action": "status"
+  },
+  {
+    "name": "qqmusic_subsonic_artists",
+    "description": "只读查询Navidrome/OpenSubsonic歌手",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": ""
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "subsonic",
+    "action": "artists"
+  },
+  {
+    "name": "qqmusic_subsonic_albums",
+    "description": "只读查询自建专辑，可按歌手ID、关键词或最新/最常播放等专辑列表",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": ""
+        },
+        "artist_id": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": ""
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "newest",
+          "enum": [
+            "newest",
+            "alphabeticalByName",
+            "alphabeticalByArtist",
+            "frequent",
+            "recent",
+            "random"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "subsonic",
+    "action": "albums"
+  },
+  {
+    "name": "qqmusic_subsonic_album",
+    "description": "读取自建专辑歌曲，生成当前用户会话的search_id供qqmusic_play选曲",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^ssa_[A-Za-z0-9_-]+$",
+          "default": "",
+          "minLength": 1
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "subsonic",
+    "action": "album"
+  },
+  {
+    "name": "qqmusic_subsonic_playlists",
+    "description": "只读列举自建歌单，不开放创建或修改",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": ""
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "subsonic",
+    "action": "playlists"
+  },
+  {
+    "name": "qqmusic_subsonic_playlist",
+    "description": "只读展开自建歌单歌曲，生成当前用户会话search_id",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^ssp_[A-Za-z0-9_-]+$",
+          "default": "",
+          "minLength": 1
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "subsonic",
+    "action": "playlist"
+  },
+  {
+    "name": "qqmusic_subsonic_random",
+    "description": "随机选取自建歌曲但不发送音频，返回search_id用于当前会话点歌",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "subsonic",
+    "action": "random"
+  },
+  {
+    "name": "qqmusic_subsonic_favorites",
+    "description": "只读查询配置的自建服务器账号收藏，返回search_id，不执行star/unstar",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "subsonic",
+    "action": "favorites"
+  }
+]

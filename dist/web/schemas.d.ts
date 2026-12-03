@@ -59,6 +59,46 @@ export declare function buildSchemas(): ({
     required?: undefined;
     field: string;
     label: string;
+    component: string;
+    bottomHelpMessage: string;
+    componentProps: {
+        options: {
+            label: string;
+            value: string;
+        }[];
+        height?: undefined;
+        disabled?: undefined;
+        placeholder?: undefined;
+        step?: undefined;
+        min?: undefined;
+        max?: undefined;
+    };
+} | {
+    required?: undefined;
+    field: string;
+    label: string;
+    component: string;
+    bottomHelpMessage: string;
+    componentProps?: undefined;
+} | {
+    required?: undefined;
+    field: string;
+    label: string;
+    component: string;
+    componentProps: {
+        min: number;
+        max: number;
+        height?: undefined;
+        disabled?: undefined;
+        placeholder?: undefined;
+        step?: undefined;
+        options?: undefined;
+    };
+    bottomHelpMessage: string;
+} | {
+    required?: undefined;
+    field: string;
+    label: string;
     bottomHelpMessage: string;
     component: string;
     componentProps: {
@@ -85,13 +125,6 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
-} | {
-    required?: undefined;
-    field: string;
-    label: string;
-    bottomHelpMessage: string;
-    component: string;
-    componentProps?: undefined;
 } | {
     required?: undefined;
     field: string;
@@ -164,21 +197,6 @@ export declare function buildSchemas(): ({
         step?: undefined;
         min?: undefined;
         max?: undefined;
-    };
-} | {
-    required?: undefined;
-    field: string;
-    label: string;
-    bottomHelpMessage: string;
-    component: string;
-    componentProps: {
-        height?: undefined;
-        disabled?: undefined;
-        min: number;
-        max: number;
-        placeholder?: undefined;
-        step?: undefined;
-        options?: undefined;
     };
 } | {
     required?: undefined;
