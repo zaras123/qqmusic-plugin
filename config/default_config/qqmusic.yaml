@@ -152,3 +152,12 @@ medalEnable: true
 # 留空 = 不查活动任务，改用「播放页任务」只读兜底（不需要 actID）。怎么拿：进
 # QQ 音乐 App 的勋章活动页，从请求里抓 actID（这是活动参数，不是账号凭据，不涉密）。
 medalActID: ""
+
+# 可选 MCP 事件桥：仅绑定 127.0.0.1；见 docs/mcp/README.md
+mcpEnable: false
+mcpToken: "" # 独立随机 Token，至少32字符，不要复用API Token
+mcpPort: 37891
+mcpAllowPlay: true
+
+# 全局主提供商：空值兼容旧偏好；qq/netease 覆盖旧群/个人音源默认
+primaryProvider: ""

@@ -138,6 +138,27 @@ export function buildSchemas() {
     },
   },
   {
+    field: 'primaryProvider', label: '全局音源（#qqm源）', component: 'Select',
+    bottomHelpMessage: '所有群聊/私聊/MCP默认搜歌、点歌和排行榜共用；显式平台命令优先。网易云需先启用多平台音源。',
+    componentProps: { options: [ { label: '兼容旧音源偏好（默认QQ）', value: '' }, { label: 'QQ音乐', value: 'qq' }, { label: '网易云音乐', value: 'netease' }, { label: '酷狗音乐', value: 'kugou' }, { label: '自建音乐（Navidrome/OpenSubsonic）', value: 'subsonic' } ] },
+  },
+  {
+    field: 'mcpEnable', label: '启用 MCP 事件桥', component: 'Switch',
+    bottomHelpMessage: '默认关闭；仅回环地址，配置后重载插件。见 docs/mcp/README.md。',
+  },
+  {
+    field: 'mcpToken', label: 'MCP 独立 Token', component: 'InputPassword',
+    bottomHelpMessage: '至少32字符的独立随机值；不要复用API Token，不要发到聊天中。',
+  },
+  {
+    field: 'mcpPort', label: 'MCP 桥端口', component: 'InputNumber',
+    componentProps: { min: 1, max: 65535 }, bottomHelpMessage: '默认37891；多实例使用不同端口，修改后重载。',
+  },
+  {
+    field: 'mcpAllowPlay', label: '允许 MCP 发送歌曲与 MV', component: 'Switch',
+    bottomHelpMessage: '关闭仍可查询；只允许发到真实事件所在的当前私聊/群聊。',
+  },
+  {
     field: 'pullLoginMeta',
     label: '从 API 查询登录态',
     bottomHelpMessage: '打开并保存：查询 API 当前登录的 uin/昵称回填到下方备注',

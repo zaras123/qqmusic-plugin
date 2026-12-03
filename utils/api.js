@@ -404,8 +404,10 @@ export async function searchPlatformSongs(keyword, platform, { pageSize = 8, use
     return { ...out, error: msg }
   }
 
+  if (id === 'subsonic' && body?.source !== 'subsonic') return { ...out, error: 'API未返回自建来源标记，请更新配套API' }
   const data = body?.data || {}
   const list = (data.list || []).map((item, idx) => normalizeSearchItem(item, idx)).filter(Boolean)
+  if (id === 'subsonic' && list.some(s => s.source !== 'subsonic' || !String(s.songmid || '').startsWith('ss_'))) return { ...out, error: 'API返回了不匹配的自建来源' }
   return {
     ...out,
     list,
@@ -942,13 +944,15 @@ export function singerCoverUrl(singermid, size = 300) {
 
 // ──────────── 排行榜 ────────────
 
-export async function topCategory(userKey = '') {
-  const body = await request('/top/category', {}, 'get', userKey)
+export async function topCategory(userKey = '', source = 'qq') {
+  const body = await request('/top/category', source === 'qq' ? {} : { source }, 'get', userKey)
+  if (source !== 'qq' && body?.source !== source) throw new Error('API 未返回请求的榜单来源，请同步更新后端；不会改用QQ排行榜')
   return body?.data || []
 }
 
-export async function topDetail(id, { pageNo = 1, pageSize = 100, period, userKey = '' } = {}) {
-  const body = await request('/top', { id, pageNo, pageSize, ...(period ? { period } : {}) }, 'get', userKey)
+export async function topDetail(id, { pageNo = 1, pageSize = 100, period, userKey = '', source = 'qq' } = {}) {
+  const body = await request('/top', { id, pageNo, pageSize, ...(period ? { period } : {}), ...(source !== 'qq' ? { source } : {}) }, 'get', userKey)
+  if (source !== 'qq' && body?.source !== source) throw new Error('API 未返回请求的榜单来源，请同步更新后端；不会改用QQ排行榜')
   return body?.data || body
 }
 

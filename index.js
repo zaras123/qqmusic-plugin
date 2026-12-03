@@ -10,6 +10,7 @@ import { ensureSegment } from './utils/adapter.js'
 import { hardenPlugin } from './utils/async.js'
 import { startScheduler } from './utils/scheduler.js'
 import Config from './components/Config.js'
+import { startMcpBridge } from './utils/mcp-bridge.js'
 
 const log = global.logger || console
 
@@ -50,5 +51,6 @@ else console.log(msg)
 
 // 定时调度器（定时点歌触发 + 歌手新歌订阅扫描）：30s 一跳、幂等、防重入
 startScheduler()
+await startMcpBridge()
 
 export { apps }
