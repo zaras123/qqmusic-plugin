@@ -22,7 +22,9 @@ from .quality import QUALITY_LABEL
 from .astrbot_transport import SHARE, inbound_segments, send_chain
 from .render import Renderer
 from .features import EXTRA_RE, FeatureCommands, external_ref
-from .ai_tools import QQMusicAI
+from .plugin_tools import QQMusicTools
+from .mcp_bridge import MCPBridge
+from . import primary_provider, subsonic
 from .listening import COMMAND_RE as LISTENING_RE, ListeningClient, error_text as listening_error_text, parse_command as parse_listening_command
 
 PLUGIN_DIR = str(Path(__file__).resolve().parent)
@@ -99,7 +101,8 @@ class QQMusicPlugin(FeatureCommands, Star):
         self._data_dir = Path(StarTools.get_data_dir("astrbot_plugin_qqmusic")).resolve()
         self._library_jobs = {}
         self._library_tasks = set()
-        self._ai = QQMusicAI(self)
+        self._tools = QQMusicTools(self)
+        self._mcp = MCPBridge(self)
         self._listening = ListeningClient()
         qqapi.set_config_getter(self._cfg)
         from .library_web import register_web_api
@@ -109,6 +112,10 @@ class QQMusicPlugin(FeatureCommands, Star):
     async def initialize(self):
         self._data_dir.mkdir(parents=True, exist_ok=True)
         await qqapi.open_client()
+        try:
+            await self._mcp.start()
+        except Exception as exc:
+            self._log_warn(f"MCP 桥启动失败（{type(exc).__name__}），普通指令不受影响")
         self._jobs = asyncio.create_task(self._job_loop())
 
     # ──────────── 辅助 ────────────
@@ -147,17 +154,18 @@ class QQMusicPlugin(FeatureCommands, Star):
         scope = self._scope(event)
         own = f"{scope}:user:{self._user_key(event)}"
         session = await cardlib.SessionStore.get(self, own)
-        if getattr(event, "qqmusic_ai", False):
+        if getattr(event, "qqmusic_mcp", False):
             return session
         return session or await cardlib.SessionStore.get(self, scope)
 
     async def _session_set(self, event, session):
-        if getattr(event, "qqmusic_ai", False):
-            event.qqmusic_ai_session = session
+        if getattr(event, "qqmusic_mcp", False):
+            event.qqmusic_mcp_session = session
         scope = self._scope(event)
         own = f"{scope}:user:{self._user_key(event)}"
         await cardlib.SessionStore.set(self, own, session)
-        await cardlib.SessionStore.set(self, scope, session)
+        if not getattr(event, "qqmusic_mcp", False):
+            await cardlib.SessionStore.set(self, scope, session)
 
     @filter.regex(LISTENING_RE, priority=6)
     @filter.permission_type(filter.PermissionType.ADMIN)
@@ -262,7 +270,7 @@ class QQMusicPlugin(FeatureCommands, Star):
         format_text,
     ):
 
-        capture = getattr(event, "qqmusic_ai_capture", None)
+        capture = getattr(event, "qqmusic_mcp_capture", None)
         if callable(capture):
             capture(format_text(data))
         try:
@@ -394,7 +402,9 @@ class QQMusicPlugin(FeatureCommands, Star):
             )
         await self._send_detail_card(event, song, play, source="点歌", mv_vid=mv_vid)
         if not play.get("url"):
-            if cfg.get("sendNativeCard") and song.get("songid"):
+            if (cfg.get("sendNativeCard") and song.get("songid")
+                    and (song.get("source") or "qq") == "qq"
+                    and not (song.get("external") or song.get("local") or song.get("libraryId"))):
                 await send_native_music_card(event, "qq", song["songid"])
             event.stop_event()
             return
@@ -491,7 +501,9 @@ class QQMusicPlugin(FeatureCommands, Star):
                 event, song, play, source="播放", mv_vid=play.get("mvVid") or ""
             )
             if not play.get("url"):
-                if cfg.get("sendNativeCard") and song.get("songid"):
+                if (cfg.get("sendNativeCard") and song.get("songid")
+                    and (song.get("source") or "qq") == "qq"
+                    and not (song.get("external") or song.get("local") or song.get("libraryId"))):
                     await send_native_music_card(event, "qq", song["songid"])
                 event.stop_event()
                 return
@@ -654,7 +666,7 @@ class QQMusicPlugin(FeatureCommands, Star):
             version = get_local_version(PLUGIN_DIR)
             data = cardlib.build_help_card_data(cfg=self._cfg(), version=version)
             data["sections"].append({"title": "AstrBot 扩展", "tag": "扩展", "items": [
-                {"name": "平台音源", "desc": "查看、设置当前音源", "example": "#qqm平台 / #qqm源 网易"},
+                {"name": "平台音源", "desc": "查看全局音源，仅主人可切换", "example": "#qqm源 酷狗 / #qqm自建 状态"},
                 {"name": "试听与歌词海报", "desc": "按当前列表序号选取", "example": "#qqm试听1 / #qqm海报1"},
                 {"name": "演出票务", "desc": "查询、分页和详情", "example": "#qqm演出帮助"},
                 {"name": "订阅与定时", "desc": "在群组中设置主动推送", "example": "#qqm订阅列表 / #qqm定时列表"},
@@ -703,28 +715,32 @@ class QQMusicPlugin(FeatureCommands, Star):
 
     # ══════════════════ 排行/推荐/电台/日推/收藏 ══════════════════
 
-    @filter.regex(r"^#?(qq|QQ)m\s*排行\s*(.*)$")
+    @filter.regex(primary_provider.CHART)
     async def chart(self, event: AstrMessageEvent):
 
 
         cfg = self._cfg()
         if not cfg.get("enable", True):
             return
-        m = re.match(
-            r"^#?(?:qq|QQ)m\s*排行\s*(.*)$", event.message_str.strip(), re.IGNORECASE
-        )
-        keyword = (m.group(1) if m else "").strip()
+        m = re.match(primary_provider.CHART, event.message_str.strip(), re.IGNORECASE)
+        keyword = (m.group("keyword") if m else "").strip()
+        try:
+            source = await primary_provider.chart_source(self, event, m.group("provider") or "" if m else "")
+        except qqapi.ApiError as exc:
+            await self._reply(event, str(exc))
+            event.stop_event()
+            return
         scope = self._scope(event)
         user_key = self._user_key(event)
         if not keyword:
             try:
-                groups = await qqapi.top_category(user_key)
+                groups = await qqapi.top_category(user_key, source=source)
                 if not groups:
                     await self._reply(event, "获取排行榜失败")
                     event.stop_event()
                     return
                 all_tops = []
-                lines = ["♫ QQ音乐排行榜"]
+                lines = [f"♫ {primary_provider.LABELS[source]}排行榜"]
                 for g in groups:
                     lines.append(f"【{g.get('title', '')}】")
                     for t in g.get("list") or []:
@@ -747,7 +763,7 @@ class QQMusicPlugin(FeatureCommands, Star):
             event.stop_event()
             return
         try:
-            groups = await qqapi.top_category(user_key)
+            groups = await qqapi.top_category(user_key, source=source)
             all_tops = [t for g in groups for t in (g.get("list") or [])]
             match = (
                 next(
@@ -775,7 +791,7 @@ class QQMusicPlugin(FeatureCommands, Star):
                 event.stop_event()
                 return
             await self._reply(event, f"正在获取 {match.get('label')}...")
-            detail = await qqapi.top_detail(match["topId"], user_key=user_key)
+            detail = await qqapi.top_detail(match["topId"], user_key=user_key, source=source)
             # 对应 JS chart.js: detail.list || detail.data?.list || []（避免非 dict 时 .get 抛错）
             if isinstance(detail, dict):
                 songs_raw = (
@@ -783,7 +799,7 @@ class QQMusicPlugin(FeatureCommands, Star):
                 )
             else:
                 songs_raw = []
-            songs = [self._normalize_song(s, i) for i, s in enumerate(songs_raw or [])]
+            songs = [qqapi._normalize_search_item(s, i) for i, s in enumerate(songs_raw or [])]
             songs = [s for s in songs if s]
             if not songs:
                 await self._reply(event, "该榜单暂无数据")
@@ -3330,50 +3346,21 @@ class QQMusicPlugin(FeatureCommands, Star):
         await self._reply(event, ret.get("message") or "暂无更新日志")
         event.stop_event()
 
-    @filter.llm_tool(name="qqmusic_capabilities")
-    async def ai_capabilities(self, event: AstrMessageEvent):
-        """查看 QQ 音乐插件已启用音源、AI 可用功能及限制；不返回凭据。"""
-        return await self._ai.capabilities(event)
+    @filter.regex(primary_provider.COMMAND, priority=5)
+    async def primary_provider_command(self, event: AstrMessageEvent):
+        await primary_provider.command(self, event)
 
-    @filter.llm_tool(name="qqmusic_search")
-    async def ai_search(self, event: AstrMessageEvent, keyword: str, source: str = "", limit: int = 10):
-        """搜索歌曲，返回标题、歌手、渠道、有效十分钟的 search_id 和序号。只检索，不发送音频。
+    @filter.regex(subsonic.COMMAND, priority=5)
+    async def subsonic_command(self, event: AstrMessageEvent):
+        await subsonic.command(self, event)
 
-        Args:
-            keyword(string): 歌名、歌手或关键词。
-            source(string): 留空按插件偏好；local 为本地曲库，qq 为 QQ，其他值先查看 capabilities。
-            limit(number): 返回条数，1-20 的整数，默认 10。
-        """
-        return await self._ai.search(event, keyword, source, limit)
-
-    @filter.llm_tool(name="qqmusic_play")
-    async def ai_play(self, event: AstrMessageEvent, keyword: str = "", source: str = "", search_id: str = "", index: int = 1):
-        """应用户点歌要求向当前群/私聊发送歌曲卡片和配置开启的语音/文件。先搜索再按 search_id 选曲可避免错版本。
-        不可指定其他群或用户，不可把接口链接发到聊天；失败或超时不要擅自重试。
-
-        Args:
-            keyword(string): 直接点歌的关键词；与 search_id 二选一，按序号选曲时留空。
-            source(string): 直接搜歌时的音源；使用 search_id 时留空，保留搜索结果渠道。
-            search_id(string): 本人当前会话 qqmusic_search 或列表查询返回的编号；直接点歌时留空。
-            index(number): 从 1 开始的歌曲序号，默认 1，最大 20。
-        """
-        return await self._ai.play(event, keyword, source, search_id, index)
-
-    @filter.llm_tool(name="qqmusic_action")
-    async def ai_action(self, event: AstrMessageEvent, action: str, argument: str = ""):
-        """调用 QQ 音乐插件的信息查询与媒体功能，同时返回插件实际文本供模型总结。
-        action 可为 lyrics/artist/album/playlist/comments/charts/hot/new/recommend/radio/daily/favorites、
-        platforms/platform_status/tickets/stats/ranking/official_stats/badges/subscriptions/schedules、
-        poster/preview/mv_search/mv_play/mv_download/help。先用 capabilities 查看参数。
-        不支持任意命令、登录凭据、账号写操作、修改配置/任务及演出同步；不要编造查询或投递成功。
-
-        Args:
-            action(string): 上述功能英文名，不是原始聊天命令或 API 路径。
-            argument(string): 该功能的单行参数；不需要参数的功能填空字符串。
-        """
-        return await self._ai.action(event, action, argument)
+    @filter.on_using_llm_tool()
+    async def mcp_context(self, event: AstrMessageEvent, tool, tool_args):
+        """Only inject current-event authority into this plugin MCP service."""
+        self._mcp.inject_context(event, tool, tool_args)
 
     async def terminate(self):
+        await self._mcp.close()
         tasks = list(self._login_tasks) + list(self._library_tasks)
         for uid in list(self._active_logins):
             self._stop_poll(uid)

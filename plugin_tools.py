@@ -100,10 +100,10 @@ class ToolInputError(ValueError):
         self.code = code
 
 
-class AIEvent:
+class ToolEvent:
     """Proxy text/stop only; identity, permissions and adapter remain unchanged."""
 
-    qqmusic_ai = True
+    qqmusic_mcp = True
 
     def __init__(self, original, command, scrub):
         self.original = original
@@ -119,7 +119,7 @@ class AIEvent:
         # Stopping a command must not stop the enclosing model's tool loop.
         pass
 
-    def qqmusic_ai_capture(self, text):
+    def qqmusic_mcp_capture(self, text):
         text = self.scrub(str(text))[:8000]
         if text and text not in self.texts and len(self.texts) < 24:
             self.texts.append(text)
@@ -129,7 +129,7 @@ class AIEvent:
         for part in chain.chain:
             if isinstance(part, Plain):
                 text = self.scrub(part.text)
-                self.qqmusic_ai_capture(text)
+                self.qqmusic_mcp_capture(text)
                 parts.append(Plain(text=text))
             else:
                 parts.append(part)
@@ -139,7 +139,7 @@ class AIEvent:
         return result
 
 
-class QQMusicAI:
+class QQMusicTools:
     TTL = 600
     MAX_SEARCHES = 128
 
@@ -149,17 +149,19 @@ class QQMusicAI:
 
     def _scrub(self, value):
         text = str(value)
-        for key, secret in self.plugin._cfg().items():
-            if (
-                re.search(
-                    r"token|cookie|password|secret|credential|apiBase",
-                    key,
-                    re.IGNORECASE,
-                )
-                and isinstance(secret, str)
-                and secret
-            ):
-                text = text.replace(secret, "[已隐藏]")
+        def secrets_in(value, sensitive=False):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    yield from secrets_in(item, sensitive or bool(re.search(
+                        r"token|cookie|password|secret|credential|apiBase|^ck$|vkey|ekey", str(key), re.IGNORECASE)))
+            elif isinstance(value, list):
+                for item in value:
+                    yield from secrets_in(item, sensitive)
+            elif sensitive and isinstance(value, str) and value:
+                yield value
+
+        for secret in secrets_in(self.plugin._cfg()):
+            text = text.replace(secret, "[已隐藏]")
         token = api._get_token()
         if token:
             text = text.replace(token, "[已隐藏]")
@@ -206,11 +208,11 @@ class QQMusicAI:
 
     def _guard(self, *, song=False, media=False):
         cfg = self.plugin._cfg()
-        if cfg.get("enable", True) is False or cfg.get("aiEnable", True) is False:
+        if cfg.get("enable", True) is False or cfg.get("mcpEnable", False) is False:
             raise ToolInputError("DISABLED", "插件或 AI 工具开关已关闭。")
         if song and cfg.get("enableSongRequest", True) is False:
             raise ToolInputError("SONG_DISABLED", "点歌功能已关闭。")
-        if media and cfg.get("aiAllowPlay", True) is False:
+        if media and (cfg.get("mcpAllowPlay", True) and cfg.get("aiAllowPlay", True)) is False:
             raise ToolInputError("PLAY_DISABLED", "AI 媒体发送已关闭；仍可查询信息。")
         return cfg
 
@@ -359,13 +361,14 @@ class QQMusicAI:
                 sources.insert(0, "local")
             return {
                 "ok": True,
+                "primary_provider": cfg.get("primaryProvider") or "legacy",
                 "sources": sources,
                 "local_requires_token": True,
-                "can_play": cfg.get("aiAllowPlay", True)
+                "can_play": (cfg.get("mcpAllowPlay", True) and cfg.get("aiAllowPlay", True))
                 and cfg.get("enableSongRequest", True),
                 "actions": {k: v[2] for k, v in ACTIONS.items()},
                 "workflow": "搜索返回 search_id 和歌曲序号；播放只能向发起请求的当前会话发送。不要编造成功；以工具结果为准。",
-                "restricted": "不开放登录/凭据、配置、更新、账号写操作、任务修改、演出同步及跨会话发送。",
+                "restricted": "仅主人明确确认可用qqmusic_source切换全局源；其他配置、凭据、账号写入、更新、任务修改及跨会话发送不开放。",
                 "notice": _NOTICE,
             }
 
@@ -386,7 +389,7 @@ class QQMusicAI:
                     "message": "没有找到相关歌曲。",
                 }
             key = self._remember(event, songs)
-            await self.plugin._session_set(event, {"keyword": term, "data": songs})
+            await self.plugin._session_set(ToolEvent(event, "", self._scrub), {"keyword": term, "data": songs})
             return {
                 "ok": True,
                 "search_id": key,
@@ -435,7 +438,7 @@ class QQMusicAI:
             else:
                 self._source(song.get("source") or "qq")
             cfg = self.plugin._cfg()
-            proxy = AIEvent(event, "", self._scrub)
+            proxy = ToolEvent(event, "", self._scrub)
             play = await self.plugin._resolve_play(
                 song, cfg, self.plugin._user_key(event)
             )
@@ -491,7 +494,7 @@ class QQMusicAI:
                 )
             handler, prefix, _ = ACTIONS[name]
             text = (prefix + " " + arg).strip()
-            proxy = AIEvent(event, "#qqm" + text, self._scrub)
+            proxy = ToolEvent(event, "#qqm" + text, self._scrub)
             if handler.startswith("_"):
                 await getattr(self.plugin, handler)(proxy, text)
             else:
@@ -504,7 +507,7 @@ class QQMusicAI:
                 "message": "以下为插件实际响应，可能含无结果或失败提示；不要将调用完成当作媒体发送成功。",
             }
             if name in _LIST_ACTIONS:
-                session = getattr(proxy, "qqmusic_ai_session", None)
+                session = getattr(proxy, "qqmusic_mcp_session", None)
                 songs = (session or {}).get("data") or []
                 if (session or {}).get("type") not in {
                     "topCategory",
@@ -523,4 +526,27 @@ class QQMusicAI:
                         )
             return response
 
+        return await self._run(run)
+
+
+    async def source(self, event, provider="", confirm=False):
+        async def run():
+            self._guard()
+            from .primary_provider import switch
+            return await switch(self.plugin, event, provider, confirm)
+        return await self._run(run)
+
+    async def subsonic(self, event, action, **args):
+        async def run():
+            self._guard(song=action in {"album", "playlist", "random", "favorites"})
+            from .subsonic import query
+            data = await query(self.plugin, event, action, **args)
+            songs = [api._normalize_search_item(s, i) for i, s in enumerate(data.get("songs") or [])]
+            songs = [s for s in songs if s]
+            result = {"ok": True, "data": {k: v for k, v in data.items() if k != "songs"}, "notice": _NOTICE}
+            if songs:
+                result.update(search_id=self._remember(event, songs), expires_in=self.TTL,
+                              songs=[self._public(s, i) for i, s in enumerate(songs, 1)])
+                await self.plugin._session_set(ToolEvent(event, "", self._scrub), {"data": songs, "keyword": "自建音乐"})
+            return result
         return await self._run(run)

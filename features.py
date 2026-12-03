@@ -16,10 +16,12 @@ from astrbot.api.event import MessageChain
 from astrbot.api.message_components import Image, Plain
 
 from . import api, cards
+from .primary_provider import configured as configured_primary
 
 
 PLATFORMS = {
     "qq": ("QQ音乐", "qq"),
+    "subsonic": ("自建音乐", "自建", "Navidrome", "navidrome", "OpenSubsonic", "opensubsonic", "subsonic"),
     "netease": ("网易云音乐", "网易云", "网易", "网抑云", "netease", "163"),
     "kuwo": ("酷我", "kuwo"),
     "bilibili": ("B站", "哔哩哔哩", "哔哩", "bilibili"),
@@ -68,7 +70,7 @@ WRITE_NAMES = (
     "私信设置|私信全部已读|私信卡片操作"
 )
 EXTRA_RE = re.compile(
-    rf"^#?qqm\s*(?:{TICKET}|(?:源|平台状态|音源状态|平台(?!任务)|海报|试听|界面|主题|ui|默认点歌|补充曲|"
+    rf"^#?qqm\s*(?:{TICKET}|(?:平台状态|音源状态|平台(?!任务)|海报|试听|界面|主题|ui|默认点歌|补充曲|"
     r"一起听|订阅列表|订阅|退订|定时列表|定时|取消定时|听歌榜|听歌状态|官方时长|听歌|"
     rf"勋章|成就进度|账号操作|登录帮助|{WRITE_NAMES})(?:\s*[\s\S]*)|"
     rf"(?:{PREFIX})(?:点歌|播放|歌词|状态|登录|登陆|清ck|ck|cookie|\s)[\s\S]*|(?:{PREFIX}))$",
@@ -255,6 +257,9 @@ class FeatureCommands:
         event.stop_event()
 
     async def _source_for(self, event):
+        primary = configured_primary(self._cfg())
+        if primary:
+            return primary
         uid = self._user_key(event)
         scope = self._scope(event)
         return await self._store(f"source:{scope}:{uid}", "") or await self._store(f"source:{scope}", "")
@@ -262,7 +267,7 @@ class FeatureCommands:
     async def _search(self, event, keyword, size=10, source="", fill=False):
         cfg = self._cfg()
         uid = self._user_key(event)
-        chosen = source or (await self._source_for(event) if cfg.get("unlockV2") else "")
+        chosen = source or (await self._source_for(event) if cfg.get("unlockV2") or cfg.get("primaryProvider") else "")
         if chosen and chosen != "qq" and not cfg.get("unlockV2"):
             raise api.ApiError("请先在 AstrBot 配置开启多平台音源")
         enabled = self._enabled_sources()
@@ -283,20 +288,8 @@ class FeatureCommands:
 
     async def _source_command(self, event, text):
         if text.startswith("源"):
-            value = text[1:].strip().casefold()
-            scope = self._scope(event)
-            key = f"source:{scope}" if event.is_admin() else f"source:{scope}:{self._user_key(event)}"
-            if not value:
-                source = await self._source_for(event)
-                return await self._reply(event, f"当前音源：{PLATFORMS.get(source, PLATFORMS['qq'])[0]}")
-            source = ALIAS.get(value)
-            if value in ("默认", "default", "清除"):
-                await self.put_kv_data(key, "")
-                return await self._reply(event, "已清除音源偏好")
-            if source != "qq" and source not in self._enabled_sources():
-                return await self._reply(event, "音源不可用，请先在 AstrBot 插件配置启用。")
-            await self.put_kv_data(key, source)
-            return await self._reply(event, f"当前音源已改为 {PLATFORMS[source][0]}")
+            from .primary_provider import command
+            return await command(self, event)
         if "状态" in text:
             status = api.unwrap_data(await api.request("/platforms", user_key=self._user_key(event)))
             rows = []

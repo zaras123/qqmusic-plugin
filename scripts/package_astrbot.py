@@ -7,14 +7,14 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "astrbot_plugin_qqmusic"
 FILES = """__init__.py main.py api.py astrbot_transport.py cards.py delivery.py
-features.py ai_tools.py quality.py render.py updater.py library_web.py listening.py _conf_schema.json
-metadata.yaml requirements.txt logo.png LICENSE README.md CHANGELOG.md""".split()
+features.py primary_provider.py subsonic.py plugin_tools.py mcp_bridge.py quality.py render.py updater.py library_web.py listening.py _conf_schema.json
+metadata.yaml requirements.txt logo.png LICENSE README.md CHANGELOG.md docs/primary-provider.md docs/self-hosted-music.md""".split()
 ASSETS = """astrbot_assets/LICENSE-WBNDM astrbot_assets/fonts/LICENSE-NotoSansSC.txt
 astrbot_assets/fonts/QQM-CJK-Regular.otf
 .astrbot-plugin/i18n/zh-CN.json .astrbot-plugin/i18n/en-US.json""".split()
 # WebUI 与卡片主题必须整目录打包：缺 bridge/settings/logo 会让 AstrBot 页面退回旧版，
 # 缺 resources/ 会让 Chromium 卡片模板与 Yunzai/Karin 不一致，只能落回 Pillow。
-ASSET_DIRS = ("views/library", "resources")
+ASSET_DIRS = ("views/library", "resources", "mcp_service", "docs/mcp")
 
 
 def collect_assets():

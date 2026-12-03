@@ -21,18 +21,6 @@
     "description": "点歌功能开关",
     "default": true
   },
-  "aiEnable": {
-    "type": "bool",
-    "description": "允许 AI 调用插件工具",
-    "default": true,
-    "hint": "复用 AstrBot 已配置且支持工具调用的模型。关闭后工具将拒绝执行，不影响普通点歌命令。"
-  },
-  "aiAllowPlay": {
-    "type": "bool",
-    "description": "允许 AI 发送歌曲与 MV",
-    "default": true,
-    "hint": "关闭后仍可查询信息，但 AI 不能发送歌曲、试听或 MV；只允许向发起请求的当前会话发送。"
-  },
   "enableResolve": {
     "type": "bool",
     "description": "QQ 音乐分享/链接自动解析开关",
@@ -167,7 +155,7 @@
     "type": "list",
     "description": "第三方音源 ID（须同时开启第三方音源）",
     "default": [],
-    "hint": "可选：netease、kuwo、bilibili、kugou、qishui、migu、youtube、apple、jiosaavn、audius"
+    "hint": "可选：netease、kuwo、bilibili、kugou、qishui、migu、youtube、apple、jiosaavn、audius、subsonic（Navidrome/OpenSubsonic）"
   },
   "defaultPickSong": {
     "type": "bool",
@@ -393,5 +381,40 @@
     "type": "bool",
     "description": "卡片从指定公开 CDN 加载封面（默认完全离线）",
     "default": false
+  },
+  "mcpEnable": {
+    "type": "bool",
+    "description": "启用 MCP 事件桥（仅回环地址）",
+    "default": false,
+    "hint": "先配置独立 MCP Token，再重载插件；工具通过框架 MCP 客户端连接。"
+  },
+  "mcpToken": {
+    "type": "string",
+    "description": "MCP 独立桥 Token（至少32字符）",
+    "default": "",
+    "secret": true
+  },
+  "mcpPort": {
+    "type": "int",
+    "description": "MCP 事件桥端口",
+    "default": 37891
+  },
+  "mcpAllowPlay": {
+    "type": "bool",
+    "description": "允许 MCP 发送歌曲与 MV",
+    "default": true
+  },
+  "primaryProvider": {
+    "type": "string",
+    "description": "全局主提供商（主人设置，私聊/群聊/MCP默认点歌与排行榜共用）",
+    "default": "",
+    "options": [
+      "",
+      "qq",
+      "netease",
+      "kugou",
+      "subsonic"
+    ],
+    "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/Navidrome。其他音源需多平台开关和enabledSources；服务器凭据仅在配套API配置。"
   }
 }

@@ -48,24 +48,19 @@ async def smoke():
         handlers = star_handlers_registry.get_handlers_by_module_name(module)
         assert any(h.handler_name == "pick_song" for h in handlers)
         from astrbot.core.star.register.star_handler import llm_tools
-        tool_names = {"qqmusic_capabilities", "qqmusic_search", "qqmusic_play", "qqmusic_action"}
-        for tool_name in tool_names:
-            tool = llm_tools.get_func(tool_name)
-            assert tool and tool.active and tool.handler_module_path == module, tool_name
-        class AIProbe:
-            pass
-        reply = json.loads(await llm_tools.get_func("qqmusic_capabilities").handler(AIProbe()))
-        assert reply["ok"] and "tickets" in reply["actions"]
-        first.config["aiEnable"] = False
-        reply = json.loads(await llm_tools.get_func("qqmusic_search").handler(AIProbe(), keyword="test"))
-        assert reply["code"] == "DISABLED"
-        first.config["aiEnable"] = True
-        print("AI tools registered, bound to plugin instance, disabled-switch invocation OK", flush=True)
+        for name in ("qqmusic_search", "qqmusic_play", "qqmusic_action", "qqmusic_capabilities"):
+            assert llm_tools.get_func(name) is None
+        assert (plugin_dir / "mcp_service/server.py").is_file()
+        assert first._mcp.runner is None  # disabled by default
+        print("MCP service packaged; legacy native tools removed", flush=True)
         messages = []
 
         class HelpEvent:
             message_str = "#qqm帮助"
             unified_msg_origin = "webchat:FriendMessage:smoke"
+
+            def is_admin(self):
+                return False
 
             def get_platform_name(self):
                 return "webchat"
@@ -85,8 +80,12 @@ async def smoke():
         with patch("asyncio.create_subprocess_exec", side_effect=AssertionError("changelog requires git")):
             await next(h for h in handlers if h.handler_name == "update_log").handler(event)
         text = "\n".join(getattr(c, "text", "") for c in messages)
-        assert loaded.version in text and "AI 自然语言调用" in text
+        assert loaded.version in text
         print(f"Dashboard changelog + ZIP update command + short description OK | {loaded.version}", flush=True)
+        first.config.update(mcpEnable=True, mcpToken="package-smoke-token-" * 3, mcpPort=0)
+        await first._mcp.start()
+        assert first._mcp.runner is not None
+        first._mcp.issue_context(SimpleNamespace(get_sender_id=lambda: "smoke", unified_msg_origin="webchat:FriendMessage:smoke"), "qqmusic_search")
         if output := os.environ.get("QQMUSIC_SMOKE_PREVIEW"):
             from astrbot.api.message_components import Image
 
@@ -103,13 +102,10 @@ async def smoke():
         assert ok, error
         second = star_map[module].star_cls
         assert first._jobs.cancelled() and second is not first and not second._jobs.done()
-        reply = json.loads(await llm_tools.get_func("qqmusic_capabilities").handler(AIProbe()))
-        assert reply["ok"]
-        for tool_name in tool_names:
-            entries = [t for t in llm_tools.func_list if t.name == tool_name]
-            assert len(entries) == 1, (tool_name, len(entries))
-            assert entries[0].handler.args[0] is second
-        print("AI tools rebound after reload without duplicate or stale instance", flush=True)
+        assert first._mcp.runner is None and not first._mcp.contexts
+        assert second._mcp is not first._mcp
+        assert llm_tools.get_func("qqmusic_search") is None
+        print("MCP resources isolated across plugin reload", flush=True)
         print(f"SDK {__version__} | ZIP load + help dispatch + reload OK | {len(handlers)} handlers", flush=True)
     finally:
         if module in star_map and star_map[module].star_cls:

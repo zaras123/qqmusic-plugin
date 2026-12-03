@@ -302,12 +302,19 @@ async def search_songs(
         user_key,
         shared=source != "apple",
     )
+    if source == "subsonic" and (body or {}).get("source") != "subsonic":
+        raise ApiError("API未返回自建来源标记，请更新配套API")
     raw_list = (((body or {}).get("data") or {}).get("list")) or []
     out = []
     for idx, item in enumerate(raw_list):
         norm = _normalize_search_item(item, idx)
         if norm:
             out.append(norm)
+    if source == "subsonic" and any(
+        s.get("source") != "subsonic" or not str(s.get("songmid", "")).startswith("ss_")
+        for s in out
+    ):
+        raise ApiError("API返回了不匹配的自建来源")
     return out
 
 
@@ -353,7 +360,7 @@ def _normalize_search_item(item: dict, idx: int = 0) -> dict | None:
         or raw.get("title")
         or "",
         "singerName": singer,
-        "albumName": raw.get("albumname") or album.get("name") or "",
+        "albumName": raw.get("albumname") or raw.get("albumName") or album.get("name") or "",
         "albummid": albummid,
         "cover": cover,
         "duration": duration,
@@ -516,8 +523,10 @@ async def hot_keys(user_key: str = "") -> list:
 # ──────────── 排行榜 ────────────
 
 
-async def top_category(user_key: str = "") -> list:
-    body = await request("/top/category", {}, "get", user_key)
+async def top_category(user_key: str = "", *, source: str = "qq") -> list:
+    body = await request("/top/category", {"source": source} if source != "qq" else {}, "get", user_key)
+    if source != "qq" and body.get("source") != source:
+        raise ApiError("API 未返回请求的榜单来源，请同步更新后端；不会改用 QQ 排行榜")
     return (body or {}).get("data") or []
 
 
@@ -528,11 +537,16 @@ async def top_detail(
     page_size: int = 100,
     period: str = "",
     user_key: str = "",
+    source: str = "qq",
 ) -> Any:
     params = {"id": top_id, "pageNo": page_no, "pageSize": page_size}
+    if source != "qq":
+        params["source"] = source
     if period:
         params["period"] = period
     body = await request("/top", params, "get", user_key)
+    if source != "qq" and body.get("source") != source:
+        raise ApiError("API 未返回请求的榜单来源，请同步更新后端；不会改用 QQ 排行榜")
     return (body or {}).get("data") or body
 
 
