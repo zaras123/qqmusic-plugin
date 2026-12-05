@@ -73,7 +73,8 @@ async def smoke():
 
         first.config["renderListCard"] = False
         await next(h for h in handlers if h.handler_name == "help").handler(HelpEvent())
-        assert any("QQ音乐插件帮助" in getattr(c, "text", "") for c in messages)
+        assert any("QQ音乐总帮助" in getattr(c, "text", "") for c in messages)
+        assert any("#qqmAI帮助" in getattr(c, "text", "") for c in messages)
         messages.clear()
         event = HelpEvent()
         event.message_str = "#qqm更新日志"

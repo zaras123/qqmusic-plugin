@@ -24,6 +24,8 @@ from .render import Renderer
 from .features import EXTRA_RE, FeatureCommands, external_ref
 from .plugin_tools import QQMusicTools
 from .mcp_bridge import MCPBridge
+from .mcp_host import MCPHost
+from .help_navigation import HELP_RE, handle as help_center
 from . import primary_provider, subsonic
 from .listening import COMMAND_RE as LISTENING_RE, ListeningClient, error_text as listening_error_text, parse_command as parse_listening_command
 
@@ -103,6 +105,7 @@ class QQMusicPlugin(FeatureCommands, Star):
         self._library_tasks = set()
         self._tools = QQMusicTools(self)
         self._mcp = MCPBridge(self)
+        self._mcp_host = MCPHost(self)
         self._listening = ListeningClient()
         qqapi.set_config_getter(self._cfg)
         from .library_web import register_web_api
@@ -113,7 +116,7 @@ class QQMusicPlugin(FeatureCommands, Star):
         self._data_dir.mkdir(parents=True, exist_ok=True)
         await qqapi.open_client()
         try:
-            await self._mcp.start()
+            await self._mcp_host.start()
         except Exception as exc:
             self._log_warn(f"MCP 桥启动失败（{type(exc).__name__}），普通指令不受影响")
         self._jobs = asyncio.create_task(self._job_loop())
@@ -653,65 +656,9 @@ class QQMusicPlugin(FeatureCommands, Star):
             await self._reply(event, f"热搜失败：{err}")
         event.stop_event()
 
-    @filter.regex(
-        re.compile(r"^#?qqm\s*(?:help|帮助)(?:\s*(?:全部|完整|all|full))?$|^#?qq音乐帮助$|^#?qm帮助$", re.I)
-    )
+    @filter.regex(HELP_RE, priority=4)
     async def help(self, event: AstrMessageEvent):
-
-
-        cfg = self._cfg()
-        try:
-            from .updater import get_local_version
-
-            version = get_local_version(PLUGIN_DIR)
-            data = cardlib.build_help_card_data(cfg=self._cfg(), version=version)
-            data["sections"].append({"title": "AstrBot 扩展", "tag": "扩展", "items": [
-                {"name": "平台音源", "desc": "查看全局音源，仅主人可切换", "example": "#qqm源 酷狗 / #qqm自建 状态"},
-                {"name": "试听与歌词海报", "desc": "按当前列表序号选取", "example": "#qqm试听1 / #qqm海报1"},
-                {"name": "演出票务", "desc": "查询、分页和详情", "example": "#qqm演出帮助"},
-                {"name": "订阅与定时", "desc": "在群组中设置主动推送", "example": "#qqm订阅列表 / #qqm定时列表"},
-                {"name": "个人统计", "desc": "本地投递统计、勋章只读查询", "example": "#qqm听歌 / #qqm勋章"},
-                {"name": "账号操作", "desc": "管理员私聊并确认写入", "example": "#qqm账号操作"},
-            ]})
-            if event.is_admin():
-                data["sections"].append({"title": "平台听歌与任务", "tag": "管理员", "items": [
-                    {"name": "时长与每日计划", "desc": "QQ、网易云、酷狗；已接收与已计入分开显示", "example": "#qqm刷歌帮助"},
-                    {"name": "平台每日任务", "desc": "本人账号签到与已达标奖励领取，默认不自动触发", "example": "#qqm平台任务 帮助"},
-                ]})
-            url = await self._render_card(event, data, "qqmusic-help")
-            if url:
-                await self._send_chain(event, Image.fromFileSystem(url))
-                event.stop_event()
-                return
-        except Exception as err:
-            self._log_warn(f"帮助图渲染失败: {err}")
-        await self._reply(
-            event,
-            "\n".join(
-                [
-                    "【QQ音乐插件帮助】",
-                    "— 点歌（均需 #qqm 前缀）—",
-                    "#qqm点歌 七里香  →  #qqm听1（会话内也可 #听1）",
-                    "#qqm播放 晴天",
-                    "#qqm歌词 七里香  /  #qqm热搜",
-                    "— MV —",
-                    "#qqmMV 搜索 周杰伦  →  #qqmMV 播放1 / 下载1",
-                    "#qqmMV（分类浏览）；点歌后再发 #qqmMV 播放/下载 = 本曲 MV",
-                    "— 状态 —",
-                    "#qqm登录 / #qqm登录微信 / #qqm登录qq / #qqm状态  /  #qms  /  #qqm登出",
-                    "— 管理（主人）—",
-                    "#qqm设置  /  #qqm 音质 flac  /  #qqm 测试",
-                    "— 解析 —",
-                    "分享 QQ 音乐卡片或 y.qq.com 链接自动解析",
-                    "— AstrBot 扩展 —",
-                    "#qqm平台 / #qqm演出帮助 / #qqm订阅列表 / #qqm定时列表",
-                    "#qqm试听1 / #qqm海报1 / #qqm听歌 / #qqm账号操作",
-                    *(["#qqm刷歌帮助 / #qqm平台任务 帮助（管理员）"] if event.is_admin() else []),
-                    f"API: {'已配置' if cfg.get('apiBase') else '未配置'}",
-                ]
-            ),
-        )
-        event.stop_event()
+        await help_center(self, event)
 
     # ══════════════════ 排行/推荐/电台/日推/收藏 ══════════════════
 
@@ -3357,9 +3304,19 @@ class QQMusicPlugin(FeatureCommands, Star):
     @filter.on_using_llm_tool()
     async def mcp_context(self, event: AstrMessageEvent, tool, tool_args):
         """Only inject current-event authority into this plugin MCP service."""
-        self._mcp.inject_context(event, tool, tool_args)
+        if not getattr(tool, "_qqmusic_bound", False):
+            self._mcp.inject_context(event, tool, tool_args)
+
+    @filter.on_llm_request()
+    async def mcp_request(self, event: AstrMessageEvent, req):
+        await self._mcp_host.attach(event, req)
+
+    @filter.regex(r"^#?qqm\s*[Mm][Cc][Pp](?:\s+(?:开启|关闭|状态|重连))?\s*$", priority=5)
+    async def mcp_manage(self, event: AstrMessageEvent):
+        await self._mcp_host.command(event)
 
     async def terminate(self):
+        await self._mcp_host.close()
         await self._mcp.close()
         tasks = list(self._login_tasks) + list(self._library_tasks)
         for uid in list(self._active_logins):

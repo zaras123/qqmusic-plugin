@@ -78,7 +78,7 @@ def describe(kind: str, data: dict) -> Card:
     """Normalize card payloads into bounded text, sections and safe optional cover."""
     kind = kind.removeprefix("qqmusic-")
     if kind == "help":
-        card = Card("使用指南", "QQ 音乐", _join(data.get("version"), data.get("statQuality"), data.get("statMode")))
+        card = Card("使用指南", _s(data.get("title")) or "QQ 音乐", _join(data.get("version"), data.get("statQuality"), data.get("statMode")))
         for section in _dicts(data.get("sections"), 10):
             card.rows.append(Row(_s(section.get("title")), badge=_s(section.get("tag")), section=True))
             card.rows.extend(Row(_s(item.get("name")), _join(item.get("example"), item.get("desc")))

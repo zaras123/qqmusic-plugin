@@ -4,6 +4,12 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 
 纯 Python 重构已完成，功能未与 Karin 版完全对齐。未迁移项见[迁移差异](#迁移差异)。
 
+## v2.1.29 更新
+
+补齐框架 AI 的真实工具调用流程：AS 自动绑定当前模型请求；云崽对接 ChatAI / agents-plugin，Karin 对接 Chaite。主人 `#qqmMCP 开启`，Node 再按已安装 AI 插件执行“对接”，并在该 AI 插件中启用工具。仅 MCP 就绪不代表模型一定已调用或发送成功。
+
+帮助新增总目录、分类和完整分页（`#qqm帮助 全部 2`），四个主题统一帮助卡布局。依赖、命令、权限及限制见 [AI 接入说明](docs/mcp/ai-adapters.md)。
+
 ## API 与用户群
 
 **插件开源，配套的 `qqmusic-api-enhanced` 后端 API 不开源。** 使用前请加入 [QQ 用户群](https://qm.qq.com/q/GKxEVvF8Ua)，申请 **API 地址和 Token**。群内提供使用反馈与更新通知。
@@ -156,3 +162,13 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 已在 Python 3.12.13、AstrBot 4.29.4 上通过本地回归。安装包解压后验证了真实框架加载、重载、帮助图片和后台更新日志。适配器测试使用模拟事件验证消息组件和降级，**未逐平台验收真实账号扫码和语音、视频、文件实发**。
 
 发版时，在 [CHANGELOG.md](CHANGELOG.md) 增加 `## vX.Y.Z` 版本标题和简要变更，并同步 [metadata.yaml](metadata.yaml) 的版本号与功能描述。运行 `python scripts/package_astrbot.py` 校验后生成安装包。
+
+## 框架AI自动调用修复（v2.1.29）
+
+安装本次修复版后，主人发送 `#qqmMCP 开启`，再用 `#qqmMCP 状态` 确认已连接、工具数39；之后直接发“点歌 北京欢迎你”。无需另填MCP JSON、Token或用户/群号。状态还会显示最近模型请求已注入的工具数量与调用尝试次数；连接就绪不等于模型已经选择执行工具。模型须支持工具调用，AS AI回答须已启用。详见 [MCP 接入指南](docs/mcp/README.md)。
+
+## 统一帮助与 AI 插件接入（v2.1.29）
+
+`#qqm帮助` 查看总目录；`#qqm帮助 全部 2` 翻阅完整手册；`#qqmAI帮助`、`#qqm自建帮助` 等展开分类。四个主题共享帮助卡布局，主人命令按权限过滤。
+
+AS 自动绑定当前模型请求；云崽支持对接已安装的 ChatAI / agents-plugin，Karin 支持 Chaite，均绑定当前私聊或群聊。开通命令、工具组设置、依赖和限制见 [接入说明](docs/mcp/ai-adapters.md)。

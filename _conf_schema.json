@@ -384,9 +384,9 @@
   },
   "mcpEnable": {
     "type": "bool",
-    "description": "启用 MCP 事件桥（仅回环地址）",
+    "description": "启用MCP及框架AI自然语言调用",
     "default": false,
-    "hint": "先配置独立 MCP Token，再重载插件；工具通过框架 MCP 客户端连接。"
+    "hint": "开启后AS默认自动连接内置标准MCP服务，自动生成独立Token，无需另填MCP JSON；也可主人发送 #qqmMCP 开启。"
   },
   "mcpToken": {
     "type": "string",
@@ -416,5 +416,11 @@
       "subsonic"
     ],
     "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/Navidrome。其他音源需多平台开关和enabledSources；服务器凭据仅在配套API配置。"
+  },
+  "mcpAutoConnect": {
+    "type": "bool",
+    "description": "AS自动接入框架AI工具",
+    "default": true,
+    "hint": "与mcpEnable共同生效。关闭后保留手工stdio接入模式，不会改动全局MCP或人格配置。"
   }
 }
