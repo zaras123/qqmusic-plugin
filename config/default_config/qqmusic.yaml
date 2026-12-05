@@ -161,3 +161,6 @@ mcpAllowPlay: true
 
 # 全局主提供商：空值兼容旧偏好；qq/netease 覆盖旧群/个人音源默认
 primaryProvider: ""
+
+# Managed official MCP SDK client; only started after owner enables MCP.
+mcpPython: "python"

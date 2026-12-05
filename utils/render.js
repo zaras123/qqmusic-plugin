@@ -740,7 +740,7 @@ export async function renderHelpCard(e, data) {
 
 /** 2.0 帮助卡（解锁后走这里；未解锁时老帮助卡一个字都不变） */
 export async function renderGuideCard(e, data) {
-  return renderHelpCardCached(e, data, 'qqmusic-guide')
+  return renderHelpCardCached(e, data, 'qqmusic-help')
 }
 
 /** 清帮助图缓存（改主题 / 热重载模板时调用） */

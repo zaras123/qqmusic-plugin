@@ -4,15 +4,19 @@
 
 > 从 2.1.28 起提供此 MCP 接入。请同时更新配套 API，并按本文启用和绑定真实消息事件。
 
-## 三个分支的区别
+## 框架 AI 自然语言接入（v2.1.29）
 
-| 分支 | 框架 | 当前会话如何绑定 |
-| --- | --- | --- |
-| `astrbot` | AstrBot 4.29.4 / Python 3.12+ | 插件 `on_using_llm_tool` 钩子识别本插件的 stdio 服务，自动注入真实消息事件。 |
-| `karin` | node-karin | AI 插件在真实事件钩子中调用 `dist/utils/mcp-bridge.js` 导出的 `mcpArguments`。修改 TS 源码后需构建。 |
-| `main` | Yunzai / TRSS-Yunzai | AI 插件在真实事件钩子中调用 `utils/mcp-bridge.js` 导出的 `mcpArguments`。 |
+先看 [AI 插件对接和统一帮助](ai-adapters.md)。主人 `#qqmMCP 开启` 后，AS 在当前模型请求自动加入 39 个事件绑定工具；Node 使用本插件托管的官方 SDK MCP 客户端，并用 `#qqmMCP 对接 chatai / agents / chaite` 对接已安装的对应 AI 插件。首次自动生成独立 Token，不需要把凭据发到聊天。
 
-**均支持当前私聊与当前群聊。** Karin、Yunzai 本身不是通用 AI/MCP 客户端：本插件不会自动安装、接管或替其他 AI 插件注册客户端。仅配置 MCP 进程、不对接真实事件，不能点歌。
+| 分支 | 默认接入方式 |
+| --- | --- |
+| AstrBot / 独立 AS 仓库 | 原生 `on_llm_request` 当前请求注入；开启框架 AI 和工具调用模型即可。 |
+| Yunzai / TRSS | ChatAI 自定义工具 `ctx.getEvent()`，或 agents-plugin 工具 `ctx.e`；写入后重载工具。 |
+| Karin | Chaite 公开 ToolManager API；在实际使用的预设/工具组中启用 qqmusic 工具。 |
+
+**均绑定当前私聊/群聊真实事件。** Node 不声称支持所有 AI 插件；客户端就绪不等于 AI 预设启用或媒体已发送。模型不支持工具、AI 消息未触发、工具未选择时，MCP 服务自身不能让它凭空执行。失败不自动重试或承诺稍后播放。
+
+下方为兼容已有标准 MCP 客户端的**手工接入**。AS 手工模式先设置 `mcpAutoConnect=false`，不要和自动模式重复注册；Node 已使用上述适配器时无需再手工配置。
 
 ## 配置插件
 
@@ -20,8 +24,9 @@ QQ 音乐后端的 `apiBase` / `apiToken` 仍按插件原有方式配置；MCP �
 
 | 配置 | 默认值 | 含义 |
 | --- | --- | --- |
-| `mcpEnable` | `false` | 是否启用回环业务桥；首次开启后重载/重启插件。关闭后立即拒绝新调用。 |
-| `mcpToken` | 空 | 独立随机 Token，至少 32 字符；不要复用 API Token。 |
+| `mcpEnable` | `false` | 是否启用 MCP。命令开启立即连接；手工修改配置后重载。关闭立即拒绝新调用。 |
+| `mcpToken` | 空 | 托管模式首次自动生成；手工模式用独立随机 Token，至少 32 字符。 |
+| `mcpPython`（Node） | `python` | 安装了 MCP 依赖的 Python 3.12+ 解释器路径。 |
 | `mcpPort` | `37891` | 业务桥端口，多实例必须分别设置。端口变更后重载/重启插件。 |
 | `mcpAllowPlay` | `true` | 是否允许 MCP 发送歌曲、试听和 MV；关闭后仍可查询信息。 |
 
@@ -66,7 +71,7 @@ AstrBot 可以复用框架的 Python 环境；Karin / Yunzai 只有启用 MCP �
 
 其他 Agent Runner 若不执行 `on_using_llm_tool` 钩子，会返回 `CONTEXT_REQUIRED`，不会猜测发送目标。
 
-### Karin / Yunzai 的 AI 插件对接
+### 其他 Karin / Yunzai AI 插件的手工事件对接
 
 以下代码放在 AI 插件现有的工具调用钩子中；`e` 必须来自框架当前真实消息事件，不能由模型或 HTTP 请求拼装。导入位置替换为实际插件路径：Karin 使用 `dist/utils/mcp-bridge.js`，Yunzai 使用 `utils/mcp-bridge.js`。
 

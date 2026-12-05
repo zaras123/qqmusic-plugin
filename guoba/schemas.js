@@ -150,7 +150,8 @@ export function buildSchemas() {
     field: 'mcpToken', label: 'MCP 独立 Token', component: 'InputPassword',
     bottomHelpMessage: '至少32字符的独立随机值；不要复用API Token，不要发到聊天中。',
   },
-  {
+  { field: 'mcpPython', label: 'MCP Python解释器', component: 'Input', componentProps: { placeholder: 'python 或已安装mcp的Python3.12+绝对路径' } },
+    {
     field: 'mcpPort', label: 'MCP 桥端口', component: 'InputNumber',
     componentProps: { min: 1, max: 65535 }, bottomHelpMessage: '默认37891；多实例使用不同端口，修改后重载。',
   },

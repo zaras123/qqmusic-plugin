@@ -84,7 +84,9 @@ const { qqmusicManage } = await import('./apps/manage.js')
 
 console.log('=== QQ音乐插件功能测试 ===\n')
 
+const { qqmusicPrimaryProvider } = await import('./apps/provider.js')
 const modules = [
+  { name: '全局音源', class: qqmusicPrimaryProvider },
   { name: '演出票务', class: qqmusicTicket },
   { name: '排行榜/推荐/电台', class: qqmusicChart },
   { name: '歌手/专辑/歌单/评论', class: qqmusicExplore },
@@ -221,9 +223,9 @@ const cases = [
   ['#qqm酷狗登录状态', 'platformStatusCard'],
   ['#qqmB站音源状态', 'platformStatusCard'],
   ['#qqm音源状态', 'platformsStatusCard'],
-  ['#qqm源', 'sourceCmd'],
-  ['#qqm源 网易', 'sourceCmd'],
-  ['#qqm源 默认', 'sourceCmd'],
+  ['#qqm源', 'provider'],
+  ['#qqm源 网易', 'provider'],
+  ['#qqm源 默认', 'provider'],
   // 一起听（全员两条 + 主人探测一条；全员必须排在 master 之前，见 apps/together.js 注释）
   ['#qqm一起听 1', 'togetherPick'],
   ['#qqm一起听5', 'togetherPick'],
@@ -1612,16 +1614,16 @@ function v2Check(name, got, want) {
         //    真机实测（54 条 / 7 段，容器 542px）：内容最宽 1572px，"粘贴 cookie"那条被推到
         //    卡片外 **1001px**，卡片上完全看不见 —— 用户截图里的"渲染不全"就是它。
         v2Check(
-          '主题：2.0 帮助卡的两列网格必须是 minmax(0,1fr)（写 1fr 会被长文案顶宽、整列被裁）',
-          /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/.test(guideHtml),
+          '主题：统一帮助为整行条目，长命令允许换行而不裁切',
+          /\.item\{/.test(guideHtml) && /white-space:normal/.test(guideHtml) && /overflow-wrap:anywhere/.test(guideHtml),
           true
         )
         // 长说明那一段要整行铺开、且允许换行（半列 269px 一句 50 字的话只露十几个字）
         v2Check(
-          '帮助卡：平台凭据段既标了 wide，模板也真的给整行 + 换行',
+          '帮助卡：凭据段保留且所有条目整行换行，不再截断',
           HC.buildGuideCardData({ isMaster: true }, { full: true }).sections.find((s) => s.title === '平台凭据')?.wide === true &&
-            /group-body--wide/.test(guideHtml) &&
-            /\{\{if !section\.wide\}\} truncate\{\{\/if\}\}/.test(guideHtml),
+            /\{\{each section\.items item\}\}/.test(guideHtml) &&
+            /white-space:normal/.test(guideHtml) && !/text-overflow:ellipsis/.test(guideHtml),
           true
         )
         // 预览夹具得跟真机同形：漏了 wide，预览会把"整行铺开"画成半列截断，评图看走眼
@@ -2065,7 +2067,7 @@ function v2Check(name, got, want) {
     {
       const txt = HC.formatGuideText({ isMaster: true })
       v2Check('文本兜底：教最短写法（#qqm网易 关键词）而不是长写法', /#qqm网易 关键词/.test(txt) && !/#qqm网易云点歌/.test(txt), true)
-      v2Check('文本兜底：提到当前音源 #qqm源', /#qqm源 网易/.test(txt), true)
+      v2Check('文本兜底：提到当前音源 #qqm源', /#qqm源/.test(txt), true)
       v2Check('文本兜底：不再写"QQ 音乐本体"（多平台后不是唯一主干）', !/QQ 音乐本体/.test(txt), true)
     }
     v2Check(
@@ -2152,7 +2154,7 @@ function v2Check(name, got, want) {
       )
       v2Check(
         '帮助缓存：两张帮助卡共用一套缓存',
-        /return renderHelpCardCached\(e, data, 'qqmusic-guide'\)/.test(rsrc),
+        /export async function renderGuideCard\(e, data\) \{\s*return renderHelpCardCached\(e, data, 'qqmusic-help'\)/.test(rsrc),
         true
       )
       // 键里必须带模板指纹：`#qqm更新` 拉了新模板而进程没重启时，光看配置是发现不了的

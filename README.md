@@ -17,11 +17,17 @@
   </a>
 </p>
 
+## v2.1.29 更新
+
+补齐框架 AI 的真实工具调用流程：AS 自动绑定当前模型请求；云崽对接 ChatAI / agents-plugin，Karin 对接 Chaite。主人 `#qqmMCP 开启`，Node 再按已安装 AI 插件执行“对接”，并在该 AI 插件中启用工具。仅 MCP 就绪不代表模型一定已调用或发送成功。
+
+帮助新增总目录、分类和完整分页（`#qqm帮助 全部 2`），四个主题统一帮助卡布局。依赖、命令、权限及限制见 [AI 接入说明](docs/mcp/ai-adapters.md)。
+
 ## API 与用户群
 
 **插件开源，配套的 `qqmusic-api-enhanced` 后端 API 不开源。** 使用前请加入 [QQ 用户群](https://qm.qq.com/q/GKxEVvF8Ua)，申请 **API 地址和 Token**。群内提供使用反馈与更新通知。
 
-## v2.1.28 更新
+### v2.1.28 更新（历史）
 
 - 标准 MCP 服务（39 个工具），支持当前群聊与私聊，保留真实事件鉴权和会话隔离。
 - 主人通过 `#qqm源` 切换全局 QQ音乐 / 网易云 / 酷狗 / Navidrome(OpenSubsonic)。
@@ -177,3 +183,9 @@ pnpm build
 ## License
 
 MIT
+
+## 统一帮助与 AI 插件接入（v2.1.29）
+
+`#qqm帮助` 查看总目录；`#qqm帮助 全部 2` 翻阅完整手册；`#qqmAI帮助`、`#qqm自建帮助` 等展开分类。四个主题共享帮助卡布局，主人命令按权限过滤。
+
+AS 自动绑定当前模型请求；云崽支持对接已安装的 ChatAI / agents-plugin，Karin 支持 Chaite，均绑定当前私聊或群聊。开通命令、工具组设置、依赖和限制见 [接入说明](docs/mcp/ai-adapters.md)。
