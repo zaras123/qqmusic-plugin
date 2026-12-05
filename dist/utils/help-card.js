@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { pluginPath } from './path.js';
 /**
  * 帮助卡数据（按发送者身份动态渲染）
  *
@@ -14,182 +17,32 @@ import { enabledPlatforms } from './v2.js';
 // 凭据通道（能扫码 / 只能粘贴）的事实来自注册表 —— 帮助卡里不许再手抄一份平台名单
 import { platformCanQrLogin, platformCanCookie, platformQrOf, platformCookieOf, platformAuthTag } from './platforms.js';
 import { QUALITY_LABEL } from './quality.js';
-import { LISTENING_HELP_SECTION, LISTENING_TIP } from './listening.js';
+import { LISTENING_TIP } from './listening.js';
 /** 全部帮助条目；master: true = 仅主人渲染（与 rule 的 permission: 'master' 对应） */
-const SECTIONS = [
-    {
-        title: '演出票务',
-        tag: '档案',
-        items: [
-            { name: '未来演唱会', desc: '本地缺失时自动补全实时演出并保存', example: '#qqm演唱会' },
-            { name: '近期开演', desc: '七天内开演的演唱会', example: '#qqm近期演唱会' },
-            { name: '历史演出', desc: '查询已收录的往期演出', example: '#qqm往期演唱会' },
-            { name: '筛选演出', desc: '直接写艺人、城市或关键词，逗号空格可叠加', example: '#qqm演唱会 宋雨琦' },
-            { name: '演出详情', desc: '艺人、地点、场次、票档和简介提及曲目', example: '#qqm演出详情1' },
-            { name: '演出翻页', desc: '保留当前筛选；序号按当前页选择', example: '#qqm演出下一页' },
-            { name: '票务帮助', desc: '查询写法、城市与分类入口', example: '#qqm演出帮助' },
-            { name: '同步档案', desc: '城市或艺人名都行：城市按城市收录，艺人名自动检索', example: '#qqm演出同步 北京', master: true },
-        ],
-    },
-    {
-        title: '点歌播放',
-        tag: '全员',
-        items: [
-            { name: '搜索点歌', desc: '按关键词搜索并展示列表', example: '#qqm点歌 七里香' },
-            { name: '渠道标识', desc: '列表同时保留本地库、QQ音乐官方和已启用的填充渠道', example: '#qqm点歌 晴天' },
-            { name: '选择曲目', desc: '播放当前列表第 N 首', example: '#qqm听1' },
-            { name: '直接播放', desc: '搜索并立即播放第一条', example: '#qqm播放 晴天' },
-            { name: '查看歌词', desc: '按歌名/mid 取歌词；点歌后 #qqm歌词1 取列表第 1 首歌词', example: '#qqm歌词 七里香' },
-            { name: '热搜榜', desc: '查看 QQ 音乐热搜', example: '#qqm热搜' },
-            { name: '副歌试听', desc: '只发副歌片段（30 秒左右），先听听好不好听', example: '#qqm试听 晴天' },
-            { name: '歌词海报', desc: '副歌几句 + 封面排成一张分享图；点歌后可用序号', example: '#qqm海报 晴天' },
-            { name: '一起听', desc: '把列表第 N 首加进群里的一起听（ICQQ / NapCat / SnowLuma）', example: '#qqm一起听 1' },
-            { name: '一起听状态', desc: '查看本群一起听房间当前曲目', example: '#qqm一起听 状态' },
-            { name: '我的本地点播统计', desc: '按成功发歌与歌曲时长估算，不代表实际收听或平台入账', example: '#qqm听歌' },
-            { name: '听歌状态 / 官方时长', desc: '分别查看本地点播记录、本人 QQ 音乐平台进度（只读，需本人登录）', example: '#qqm听歌状态' },
-            { name: '本群听歌榜', desc: '按成功发歌的估算时长排行，可加「今日 / 本周」', example: '#qqm听歌榜 本周' },
-            { name: '勋章进度', desc: '平台侧的听歌时长与勋章任务进度（只读，按本人账号）', example: '#qqm勋章' },
-        ],
-    },
-    {
-        title: '发现音乐',
-        tag: '探索',
-        items: [
-            { name: '排行榜', desc: '查看各大榜单歌曲', example: '#qqm排行 飙升' },
-            { name: '推荐歌单', desc: '热门推荐歌单列表', example: '#qqm推荐' },
-            { name: '打开推荐歌单', desc: '查看第 N 个推荐歌单的歌曲', example: '#qqm推荐听1' },
-            { name: '随机推荐', desc: '随机推荐一首歌并播放', example: '#qqm来首歌' },
-            { name: '个性电台', desc: '根据口味推荐 5 首', example: '#qqm电台' },
-            { name: '每日推荐', desc: '每日推荐歌曲（需登录）', example: '#qqm日推' },
-            { name: '我的收藏', desc: '查看收藏歌曲（需登录）', example: '#qqm收藏' },
-            { name: '歌手搜索', desc: '搜索歌手并展示热门歌曲', example: '#qqm歌手 周杰伦' },
-            { name: '专辑搜索', desc: '搜索专辑并展示曲目列表', example: '#qqm专辑 叶惠美' },
-            { name: '歌单搜索', desc: '搜索歌单并展示歌曲', example: '#qqm歌单 华语流行' },
-            { name: '歌曲评论', desc: '查看歌曲热门评论', example: '#qqm评论 晴天' },
-            { name: '新歌速递', desc: '最新热门歌曲（#qqm新歌 序号 选地区）', example: '#qqm新歌' },
-            { name: 'MV 搜索/播放/下载', desc: '点歌后 #qqmMV 播放/下载 直接播；#qqmMV 搜索 词 搜 MV', example: '#qqmMV' },
-        ],
-    },
-    {
-        title: '账号状态',
-        tag: '登录',
-        items: [
-            { name: '扫码登录', desc: '主人扫码登录（网页码）', example: '#qqm登录', master: true },
-            { name: '微信登录', desc: '用 QQ音乐 App 扫码，App 内用微信账号登录', example: '#qqm登录微信', master: true },
-            { name: 'App 扫码', desc: '用 QQ音乐 App 扫码（QQ 账号用）', example: '#qqm登录qq', master: true },
-            { name: '状态卡片', desc: '账号 / 会员 / 音质 可视化', example: '#qqm状态' },
-            { name: '快捷状态', desc: '状态卡短指令', example: '#qms' },
-            { name: '登出解绑', desc: '清除登录态（主人）', example: '#qqm登出', master: true },
-        ],
-    },
-    LISTENING_HELP_SECTION,
-    {
-        title: '账号操作',
-        tag: '主人',
-        master: true,
-        // 全部要带「确认」才执行 —— desc 里对用户明说，避免误触账号数据
-        items: [
-            { name: '新建 / 删除歌单', desc: '末尾带「确认」才执行', example: '#qqm歌单新建 我的歌单 确认' },
-            { name: '歌单加歌 / 删歌', desc: '歌曲用 songId:type，多首逗号分隔', example: '#qqm歌单加歌 123 456:1 确认' },
-            { name: '收藏 / 取消喜欢', desc: '收藏进「我喜欢」或移出', example: '#qqm喜欢歌曲 123:1 确认' },
-            { name: '收藏 / 取消收藏歌单', desc: '收藏外部歌单', example: '#qqm收藏歌单 7011264340 确认' },
-            { name: '收藏 / 取消收藏专辑', desc: '收藏外部专辑', example: '#qqm收藏专辑 9001 确认' },
-            { name: '不喜欢管理', desc: '歌曲 / 歌手 / 风格；可单项或清空', example: '#qqm不喜欢 歌曲 123 确认' },
-            { name: '发布 / 删除评论', desc: '支持歌曲 / 专辑 / 歌单 / 排行 / MV', example: '#qqm发评论 歌曲 123 好听 确认' },
-            { name: '音响力点赞 / 隐私', desc: '好友听歌榜点赞、取消与隐私开关', example: '#qqm音响力点赞 10001 确认' },
-            { name: '私信操作', desc: '发送、删除会话 / 消息、清空、设置、已读、卡片操作', example: '#qqm私信发送 10001 1 你好 确认' },
-            { name: '账号操作帮助', desc: '列出全部账号操作命令（仅主人）', example: '#qqm账号操作' },
-        ],
-    },
-    {
-        title: '订阅与定时',
-        tag: '计划',
-        // 添加/删除限主人（整群推送与整群定时，不能谁都能加）；查看对全员开放
-        items: [
-            { name: '歌手订阅', desc: '新歌进歌手歌曲列表时推到本群（约每 6 小时查一次）', example: '#qqm订阅 周杰伦', master: true },
-            { name: '订阅列表', desc: '查看本群订阅了哪些歌手', example: '#qqm订阅列表' },
-            { name: '退订', desc: '按序号或歌手名退订', example: '#qqm退订 1', master: true },
-            { name: '定时点歌', desc: '每天到点把这首歌发进群（认 8:30 / 8点30 / 8点半）', example: '#qqm定时 8:30 晴天', master: true },
-            { name: '定时列表', desc: '查看本群的定时点歌', example: '#qqm定时列表' },
-            { name: '取消定时', desc: '按序号删除一条定时', example: '#qqm取消定时 1', master: true },
-        ],
-    },
-    {
-        title: '主人管理',
-        tag: 'Master',
-        master: true,
-        items: [
-            { name: '查看配置', desc: 'API、开关、音质与发送方式', example: '#qqm设置' },
-            { name: '设置 API', desc: '修改接口地址', example: '#qqm api <地址>' },
-            { name: '切换音质', desc: '128 / 320 / flac / hires …', example: '#qqm 音质 flac' },
-            { name: '功能开关', desc: '开启或关闭点歌、解析', example: '#qqm 开启点歌' },
-            { name: '默认点歌', desc: '接管不加前缀的「#点歌」（默认关）', example: '#qqm 默认点歌 开' },
-            { name: '补充曲', desc: '其它平台免费曲补进列表（默认开）', example: '#qqm 补充曲 关' },
-            {
-                name: '一起听探测',
-                desc: '探测一起听参数；加「写入」= 主动开房探测（会在本群真的建房间，探到即自动写配置）',
-                example: '#qqm一起听 探测 写入',
-            },
-            { name: '切换界面', desc: '换一套卡片 UI / 深浅色 / 热重载模板', example: '#qqm界面' },
-            { name: '连通测试', desc: '探测 API 是否可用', example: '#qqm 测试' },
-            { name: '插件更新', desc: 'git / npm 更新到最新版本', example: '#qqm更新' },
-            { name: '强制更新', desc: 'git 丢弃本地改动；npm 更新 latest', example: '#qqm强制更新' },
-            { name: '更新日志', desc: '查看提交日志或 npm 版本状态', example: '#qqm更新日志' },
-        ],
-    },
-    {
-        title: '智能解析',
-        tag: '自动',
-        items: [
-            { name: '分享卡片', desc: '群内 QQ 音乐分享自动识别', example: '（发送音乐卡片）' },
-            { name: '链接解析', desc: 'QQ音乐、Spotify、Apple Music 链接自动匹配播放', example: '粘贴分享链接' },
-        ],
-    },
-];
+const HELP_CATALOG = JSON.parse(fs.readFileSync(path.join(pluginPath, 'help_catalog.json'), 'utf8'));
+const SECTIONS = HELP_CATALOG.sections;
 /** 按身份筛出可见的段与条目（老帮助卡与 2.0 帮助卡**共用**，避免两处各筛一遍走样） */
 function visibleSections(isMaster, base = SECTIONS) {
     return base
-        .filter((s) => isMaster || !s.master)
+        .filter((s) => (isMaster || !s.master) && (!s.frameworks || s.frameworks.includes('node')))
         .map(({ master, items, ...section }) => ({
         ...section,
         items: items
-            .filter((it) => isMaster || !it.master)
+            .filter((it) => (isMaster || !it.master) && (!it.frameworks || it.frameworks.includes('node')))
             .map(({ master: _m, ...item }) => item), // 不把内部标记带进模板
     }))
         .filter((s) => s.items.length > 0);
 }
 /** 主卡只列常用操作和分类入口；完整文案由各分类卡复用。 */
-const HELP_CATEGORIES = [
-    { key: '点歌', name: '点歌播放', desc: '选歌、歌词、试听与海报', titles: ['点歌播放'] },
-    { key: '发现', name: '发现音乐', desc: '榜单、推荐、歌手与歌单', titles: ['发现音乐'] },
-    { key: '平台', name: '平台音源', desc: '各平台点歌与音源切换', titles: ['多平台音源'] },
-    { key: '登录', name: '登录与状态', desc: '扫码、私聊凭据与账号状态', titles: ['账号状态', '平台凭据'] },
-    { key: '解析', name: '链接解析', desc: '音乐卡片与跨平台链接', titles: ['智能解析'] },
-    { key: '订阅', name: '订阅与定时', desc: '歌手新歌订阅、定时点歌', titles: ['订阅与定时'] },
-    { key: '演出', name: '演出票务', desc: '演唱会查询、筛选与详情', titles: ['演出票务'] },
-    { key: '统计', name: '听歌统计', desc: '本地听歌榜与平台勋章进度', titles: ['点歌播放'] },
-    { key: '一起听', name: '群里一起听', desc: '添加曲目与查看房间状态', titles: ['点歌播放'] },
-    { key: '刷歌', name: '刷歌与每日计划', desc: '单次任务、每日计划与状态', titles: [LISTENING_HELP_SECTION.title], master: true },
-    { key: '账号', name: '账号操作', desc: '歌单、收藏与评论管理', titles: ['账号操作'], master: true },
-    { key: '管理', name: '插件管理', desc: '音质、功能开关、界面与更新', titles: ['主人管理'], master: true },
-];
+const HELP_CATEGORIES = HELP_CATALOG.categories;
 // 已有专用处理器：刷歌、账号、演出；这里仅注册其余分类，避免同一条命令重复回复。
 export const RE_CATEGORY_HELP = /^#?(?:[qQ]{2}[mM]|[qQ]{2}音乐)\s*(点歌|发现|平台|登录|解析|订阅|统计|一起听|管理)帮助$/i;
 function primarySections(isMaster) {
-    const main = { title: '常用功能', tag: '快速开始', items: [
-            { name: '搜索点歌', desc: '搜索后按序号选歌', example: '#qqm点歌 晴天' },
-            { name: '选择曲目', desc: '播放自己最近一次列表第 1 首', example: '#qqm听1' },
-            { name: '直接播放', desc: '搜索并播放第一条', example: '#qqm播放 七里香' },
-            { name: '查看歌词', desc: '歌名或点歌列表序号', example: '#qqm歌词 晴天' },
-            { name: '音乐解析', desc: '分享卡片、QQ / Spotify / Apple 链接', example: '直接发送音乐分享链接' },
-            { name: '账号状态', desc: '查看登录、会员与音质', example: '#qqm状态' },
-        ] };
-    const entry = c => ({ name: c.name, desc: c.desc, example: '#qqm' + c.key + '帮助' });
-    return [main,
-        { title: '音乐与平台帮助', tag: '分类卡片', items: HELP_CATEGORIES.slice(0, 5).map(entry) },
-        { title: '更多功能帮助', tag: '按需查看', items: HELP_CATEGORIES.slice(5, 9).map(entry) },
-        ...(isMaster ? [{ title: '主人功能帮助', tag: '仅主人', items: HELP_CATEGORIES.slice(9).map(entry) }] : []),
-    ];
+    const available = HELP_CATEGORIES.filter(c => !c.master || isMaster);
+    const sections = [{ title: '快速开始', tag: '常用', items: visibleSections(isMaster).find(s => s.title === '点歌播放').items.slice(0, 4) }];
+    for (let i = 0; i < available.length; i += 5)
+        sections.push({ title: '分类帮助 ' + (i / 5 + 1), tag: '按需展开', items: available.slice(i, i + 5).map(c => ({ name: c.name, desc: c.desc, example: '#qqm' + c.key + '帮助' })) });
+    return sections;
 }
 export function formatHelpCardText(data) {
     return ['【' + (data.title || 'QQ音乐插件帮助') + '】', ...data.sections.flatMap(s => ['— ' + s.title + ' —', ...s.items.map(i => i.name + '：' + i.example + '\n' + i.desc)]), data.tip].filter(Boolean).join('\n\n');
@@ -201,6 +54,8 @@ export function buildCategoryHelpCardData(e, key) {
     const base = buildHelpCardData(e);
     const all = ['平台', '登录'].includes(key) ? buildGuideCardData(e, { full: true }).sections : visibleSections(e?.isMaster === true);
     let sections = category.master && !e?.isMaster ? [] : all.filter(s => category.titles.includes(s.title));
+    if (category.include || category.exclude)
+        sections = sections.map(s => ({ ...s, items: s.items.filter(i => (!category.include || new RegExp(category.include).test(i.name)) && (!category.exclude || !new RegExp(category.exclude).test(i.name))) })).filter(s => s.items.length);
     if (key === '统计')
         sections = sections.map(s => ({ ...s, title: '统计与进度', items: s.items.filter(i => /统计|听歌榜|勋章/.test(i.name)) }));
     if (key === '一起听')
@@ -415,7 +270,7 @@ export function buildManageCardData(e = null) {
  * ⚠️ 只在解锁后才会被调用 —— 未解锁走的是老的那段文本，别把两段混起来。
  */
 export function formatGuideText(e) {
-    return formatHelpCardText(buildGuideCardData(e));
+    return formatHelpCardText(buildGuideCardData(e)) + '\n当前默认音源：#qqm源；切换全局源仅主人可用。';
 }
 /** Shared help template, filtered to this task's commands. */
 export function buildListeningHelpCardData(e) {

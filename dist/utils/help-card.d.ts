@@ -3,16 +3,8 @@ export declare function formatHelpCardText(data: any): string;
 export declare function buildCategoryHelpCardData(e: any, key: any): {
     title: string;
     detail: boolean;
-    subtitle: string;
-    sections: {
-        title: string;
-        tag: string;
-        items: {
-            name: any;
-            desc: any;
-            example: string;
-        }[];
-    }[];
+    subtitle: any;
+    sections: any;
     statCommands: string;
     tip: string;
     version: string;
@@ -38,15 +30,7 @@ export declare function buildHelpCardData(e: any, { full }?: {
     apiHint: string;
     isMaster: boolean;
     tip: string;
-    sections: {
-        title: string;
-        tag: string;
-        items: {
-            name: any;
-            desc: any;
-            example: string;
-        }[];
-    }[];
+    sections: any;
 };
 /**
  * 2.0 帮助卡数据（**只在解锁时用**，见 apps/song.js 的 help）
@@ -97,15 +81,7 @@ export declare function buildGuideCardData(e: any, { currentSource, full }?: {
     apiHint: string;
     isMaster: boolean;
     tip: string;
-    sections: {
-        title: string;
-        tag: string;
-        items: {
-            name: any;
-            desc: any;
-            example: string;
-        }[];
-    }[];
+    sections: any[];
 };
 /**
  * 账号写操作专用卡片。
@@ -138,23 +114,7 @@ export declare function buildManageCardData(e?: any): {
     title: string;
     subtitle: string;
     sources: any[];
-    sections: ({
-        title: string;
-        tag: string;
-        items: {
-            name: string;
-            desc: string;
-            example: string;
-        }[];
-    } | {
-        title: string;
-        tag: string;
-        items: {
-            name: string;
-            desc: string;
-            example: string;
-        }[];
-    })[];
+    sections: any[];
     tip: string;
 };
 /**
@@ -167,16 +127,8 @@ export declare function formatGuideText(e: any): string;
 export declare function buildListeningHelpCardData(e: any): {
     title: string;
     detail: boolean;
-    subtitle: string;
-    sections: {
-        title: string;
-        tag: string;
-        items: {
-            name: any;
-            desc: any;
-            example: string;
-        }[];
-    }[];
+    subtitle: any;
+    sections: any;
     statCommands: string;
     tip: string;
     version: string;
