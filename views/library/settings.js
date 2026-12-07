@@ -76,6 +76,41 @@ async function saveConfig() {
   }
 }
 
+function showMcp(data) {
+  $("mcp-enable").checked = data.mcpEnable === true;
+  $("mcp-status").textContent = [data.message, data.status].filter(Boolean).join("\n");
+}
+
+async function loadMcp() {
+  if (typeof bridge.getMcpConfig !== "function" || typeof bridge.saveMcpConfig !== "function") return;
+  $("mcp-settings").hidden = false;
+  try {
+    showMcp(await bridge.getMcpConfig());
+    $("mcp-enable").disabled = false;
+    $("save-mcp").disabled = false;
+  } catch {
+    $("mcp-status").textContent = "MCP 状态读取失败，请刷新页面或检查插件版本；不会自动改动开关。";
+  }
+}
+
+async function saveMcp() {
+  $("save-mcp").disabled = true;
+  $("mcp-enable").disabled = true;
+  $("mcp-status").textContent = "正在保存并应用 MCP 开关…";
+  try {
+    showMcp(await bridge.saveMcpConfig({ mcpEnable: $("mcp-enable").checked }));
+  } catch {
+    // Restore the displayed switch from the actual server state; do not claim success.
+    try { showMcp(await bridge.getMcpConfig()); }
+    catch { $("save-mcp").dataset.reloadRequired = "1"; }
+    $("mcp-status").textContent = "MCP 保存未确认成功，请检查服务器状态或刷新页面，不要把未确认的设置当作已生效。";
+  } finally {
+    const blocked = $("save-mcp").dataset.reloadRequired === "1";
+    $("save-mcp").disabled = blocked;
+    $("mcp-enable").disabled = blocked;
+  }
+}
+
 function bind() {
   $("theme-toggle").addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
@@ -87,6 +122,7 @@ function bind() {
     else location.href = "./index.html";
   });
   $("save-settings").addEventListener("click", saveConfig);
+  $("save-mcp").addEventListener("click", saveMcp);
 }
 
 async function main() {
@@ -97,7 +133,7 @@ async function main() {
     $("settings-status").textContent = "当前框架的 WebUI bridge 未提供 API 配置接口。";
     return;
   }
-  await loadConfig();
+  await Promise.all([loadConfig(), loadMcp()]);
 }
 
 main().catch((error) => {

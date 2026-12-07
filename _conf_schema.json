@@ -422,5 +422,11 @@
     "description": "AS自动接入框架AI工具",
     "default": true,
     "hint": "与mcpEnable共同生效。关闭后保留手工stdio接入模式，不会改动全局MCP或人格配置。"
+  },
+  "mcpSemanticExecute": {
+    "type": "bool",
+    "description": "AI语义任务执行闭环",
+    "default": true,
+    "hint": "MCP开启后，复用当前会话的框架模型先规划音乐任务，再实际调用标准MCP并把结果交回聊天。普通闲聊返回空计划；每条非命令文本会多一次模型判定（最长15秒）。关闭后仅使用原生函数调用工具注入。全局源变更仍走原生确认流程。"
   }
 }

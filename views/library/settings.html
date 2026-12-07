@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>QQ音乐 API 设置</title>
+    <title>QQ音乐插件设置</title>
     <link rel="icon" type="image/png" href="./logo.png" />
     <link rel="stylesheet" href="./style.css" />
   </head>
@@ -14,7 +14,7 @@
           <span class="brand-mark"><img src="./logo.png" alt="QQ音乐" /></span>
           <span class="brand-word">QQM<em>studio</em></span>
         </div>
-        <div class="crumb">QQM / LOCAL LIBRARY / API SETTINGS</div>
+        <div class="crumb">QQM / LOCAL LIBRARY / PLUGIN SETTINGS</div>
         <div class="top-actions">
           <span id="status-pill" class="live">API 连接</span>
           <button id="theme-toggle" class="link-btn" type="button">DARK</button>
@@ -26,9 +26,9 @@
         <div class="settings-head">
           <div>
             <p class="kicker">API CONNECTION</p>
-            <h2>API 设置</h2>
+            <h2>插件设置</h2>
           </div>
-          <button id="save-settings" class="solid" type="button">保存</button>
+          <button id="save-settings" class="solid" type="button">保存 API 设置</button>
         </div>
         <p id="settings-status" class="muted">正在读取 API 配置…</p>
         <div class="settings-group">
@@ -47,6 +47,25 @@
               </span>
               <input id="api-token" class="setting-control" type="password" autocomplete="off" placeholder="API Token" />
             </label>
+          </div>
+        </div>
+        <div id="mcp-settings" class="settings-group" hidden>
+          <div class="settings-group-body">
+            <label class="setting-row setting-row-switch">
+              <span class="setting-copy">
+                <strong>MCP 总开关（AI 工具调用）</strong>
+                <small>开启后允许框架 AI 通过 MCP 执行音乐任务；关闭后停止新调用，不影响普通点歌命令。修改后点击下方按钮保存。</small>
+              </span>
+              <input id="mcp-enable" class="setting-control" type="checkbox" role="switch" aria-label="MCP 总开关" disabled />
+            </label>
+            <div class="setting-row">
+              <span class="setting-copy">
+                <strong>运行状态</strong>
+                <small id="mcp-status" role="status" aria-live="polite" style="white-space: pre-line">正在读取 MCP 状态…</small>
+                <small>客户端初始化不等于模型已执行任务；不在此页面显示 MCP Token。</small>
+              </span>
+              <button id="save-mcp" class="solid" type="button" disabled>保存 MCP 设置</button>
+            </div>
           </div>
         </div>
       </section>

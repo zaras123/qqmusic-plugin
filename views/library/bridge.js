@@ -60,6 +60,14 @@ window.QQMusicBridge = {
     if (!host) throw errorOf("AstrBot WebUI bridge 未加载");
     return await host.apiPost("library/api-config", payload || {});
   },
+  async getMcpConfig() {
+    if (!host) throw errorOf("AstrBot WebUI bridge 未加载");
+    return await host.apiGet("library/mcp-config");
+  },
+  async saveMcpConfig(payload) {
+    if (!host) throw errorOf("AstrBot WebUI bridge 未加载");
+    return await host.apiPost("library/mcp-config", payload);
+  },
   openSettings() {
     location.href = "./settings.html";
   },

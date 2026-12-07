@@ -34,10 +34,11 @@ def build(cfg, version, admin=False, text='#qqm帮助'):
     categories=[c for c in CATALOG['categories'] if (admin or not c.get('master')) and 'astrbot' in c.get('frameworks',['astrbot'])]
     if not key:
         quick=next(s for s in sections if s['title']=='点歌播放')
-        items=[{'name':c['name'],'desc':c['desc'],'example':'#qqm'+c['key']+'帮助'} for c in categories]
-        groups=[{'title':'快速开始','tag':'常用','items':quick['items'][:4]}]
-        for n in range(0,len(items),5):groups.append({'title':'分类帮助 '+str(n//5+1),'tag':'按需展开','items':items[n:n+5]})
-        data.update(sections=groups,tip='完整手册：#qqm帮助 全部；可带页码，如 #qqm帮助 全部 2。默认音源：#qqm源。分类卡可用 #qqm自建帮助、#qqmAI帮助。仅展示当前身份可用功能。')
+        entries=[c for c in categories if c['key'] in ('发现','平台','自建','AI')]
+        groups=[{'title':'常用命令','items':[{**i,'desc':''} for i in quick['items'][:4]]},
+                {'title':'更多功能','items':[{'name':c['key'],'desc':'','example':'#qqm'+c['key']+'帮助'} for c in entries]}]
+        if admin:groups.append({'title':'主人','items':[{'name':'管理','desc':'','example':'#qqm管理帮助'}]})
+        data.update(sections=groups,subtitle='点歌 · 搜索 · 更多功能',detail=False,tip='完整手册：#qqm帮助 全部（可加页码）')
     else:
         category=next((c for c in categories if c['key'].lower()==key.lower()),None)
         if key.lower() not in ('全部','完整','all','full'):

@@ -49,6 +49,7 @@ class LibraryWebTests(unittest.IsolatedAsyncioTestCase):
                 f"/{library_web.PLUGIN_NAME}/library/send",
                 f"/{library_web.PLUGIN_NAME}/library/job",
                 f"/{library_web.PLUGIN_NAME}/library/api-config",
+                f"/{library_web.PLUGIN_NAME}/library/mcp-config",
             ],
         )
 

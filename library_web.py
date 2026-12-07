@@ -481,6 +481,57 @@ async def _api_config_handler(plugin):
     })
 
 
+async def _mcp_config_handler(plugin):
+    """Dashboard-authenticated switch only; never return/change MCP credentials."""
+    changed = False
+    apply_failed = False
+    if str(getattr(request, "method", "GET")).upper() == "POST":
+        payload = await request.json(default={})
+        if not isinstance(payload, dict) or set(payload) != {"mcpEnable"} or type(payload["mcpEnable"]) is not bool:
+            return error_response("只接受布尔值 mcpEnable，不接受凭据或其他配置", status_code=400)
+        lock = getattr(plugin, "_mcp_webui_lock", None)
+        if lock is None:
+            lock = plugin._mcp_webui_lock = asyncio.Lock()
+        async with lock:
+            had_key = "mcpEnable" in plugin.config
+            old = plugin.config.get("mcpEnable", False)
+            plugin.config["mcpEnable"] = payload["mcpEnable"]
+            try:
+                plugin.config.save_config()
+            except Exception:
+                if had_key:
+                    plugin.config["mcpEnable"] = old
+                else:
+                    plugin.config.pop("mcpEnable", None)
+                return error_response("MCP配置保存失败，内存开关已恢复，请检查日志和存储", status_code=500)
+            changed = True
+            try:
+                if payload["mcpEnable"]:
+                    await plugin._mcp_host.start()
+                else:
+                    await plugin._mcp_host.close()
+                    await plugin._mcp.close()
+            except Exception:
+                # The saved switch and runtime readiness are distinct. Do not leak exception text.
+                apply_failed = True
+    cfg = plugin._cfg()
+    enabled = bool(cfg.get("mcpEnable", False))
+    connected = plugin._mcp_host.client is not None
+    message = "MCP设置已保存" if changed else "MCP当前状态"
+    if apply_failed or (enabled and cfg.get("mcpAutoConnect", True) and not connected):
+        message += "；客户端尚未就绪，请检查插件开关、依赖和日志"
+    elif changed and not enabled:
+        message += "；已停止新调用，不能撤销已经发出的消息"
+    return json_response({
+        "mcpEnable": enabled,
+        "connected": connected,
+        "autoConnect": bool(cfg.get("mcpAutoConnect", True)),
+        "bridgeRunning": plugin._mcp.runner is not None,
+        "status": plugin._mcp_host.status(),
+        "message": message,
+    })
+
+
 def register_web_api(plugin):
     register = getattr(plugin.context, "register_web_api", None)
     if not callable(register):
@@ -505,4 +556,8 @@ def register_web_api(plugin):
     register(
         f"{ROUTE}/api-config", lambda: _api_config_handler(plugin), ["GET", "POST"],
         "Read or save the API base and token",
+    )
+    register(
+        f"{ROUTE}/mcp-config", lambda: _mcp_config_handler(plugin), ["GET", "POST"],
+        "Read MCP runtime status or save its enable switch (no credentials)",
     )
