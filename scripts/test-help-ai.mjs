@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,7 +19,9 @@ test.after(()=>{Config.getConfig=old})
 const e=(group='',user='alice')=>({user_id:user,self_id:'bot1',group_id:group,isMaster:true,reply:async()=>true})
 test('help directory covers every category and full manual is complete and paginated',()=>{
  const event={...e(),msg:'#qqm帮助'};let d=navigationData(event,cfg)
- for(const key of ['AI','自建','平台','MV','曲库','管理'])assert.ok(d.sections.some(s=>s.items.some(i=>i.example==='#qqm'+key+'帮助')),key)
+ for(const key of ['AI','自建','平台','管理'])assert.ok(d.sections.some(s=>s.items.some(i=>i.example==='#qqm'+key+'帮助')),key)
+ assert.ok(d.sections.flatMap(s=>s.items).length<=9)
+ assert.ok(d.sections.flatMap(s=>s.items).every(i=>!i.desc))
  const full=buildGuideCardData(event,{full:true});let observed=0
  const total=full.sections.reduce((n,s)=>n+s.items.length,0)
  for(let page=1;page<=Math.ceil(total/12);page++){d=navigationData({...event,msg:'#qqm帮助 全部 '+page},cfg);const n=d.sections.reduce((n,s)=>n+s.items.length,0);assert.ok(n<=12);observed+=n}
@@ -35,12 +38,11 @@ test('member help has no master actions and text/card share the same complete ca
  assert.ok(buildCategoryHelpCardData(e(),'自建').sections.length)
  assert.ok(buildCategoryHelpCardData(e(),'AI').sections.length)
 })
-test('all four palettes and both help modes share identical layout without hidden/truncated items',()=>{
- const normalize=s=>s.replace(/:root\{[^}]+\}/,':root{PALETTE}')
- const all=[]
- for(const theme of ['classic','apple','nebula','multi'])for(const type of ['help','guide']){const s=fs.readFileSync(path.join(root,`resources/themes/${theme}/qqmusic-${type}.html`),'utf8');assert.ok(!s.includes('index < 8'));assert.ok(!s.includes('text-overflow:ellipsis'));all.push(normalize(s))}
- assert.equal(new Set(all).size,1)
+test('original theme designs preserved byte for byte',()=>{
+ const expected={"classic/help": "7e8b5171f73cc63ef0b08d18a9fc7763ddc6fea98cd1a145b7afe69cca98fc57", "classic/guide": "e1c4e755fd05a97c45ef3ba79e9d98bf1103ec24640dfeb14d8db8a08255271a", "apple/help": "f1723de8dcd491032b7772e45969652f5c6e32a573bb4f90a3659a0805c574fe", "apple/guide": "724303c45d78a2aa2cec3647d6f09ae98f59336ac92bd32b136d8b4aa508d836", "nebula/help": "d01e7035113796a48579b136cb2245505344886a7f3c87979838b7f8959364c7", "nebula/guide": "fb7e52897049720411c80c623448fb911ca422413624a287c5c1ebf97a6e5b5e", "multi/help": "63cca8c02483a2f74e2512194c90c77d011bfc55ffc9081355a061d5f476cece", "multi/guide": "3578a3dd52ef0b607fd07b0a255389a1477797ffdca6b971773f7510cc9f8c7c"}
+ for(const [key,digest] of Object.entries(expected)){const [theme,type]=key.split('/');assert.equal(createHash('sha256').update(fs.readFileSync(path.join(root,`resources/themes/${theme}/qqmusic-${type}.html`))).digest('hex'),digest)}
 })
+
 test('real official SDK managed MCP client binds private/group events and refuses injected identities',async()=>{
  let executions=0
  const bridge=createMcpBridge({config:()=>cfg,execute:async(event,tool,args)=>{executions++;return {ok:true,group:event.group_id,user:event.user_id,tool:tool.name,keyword:args.keyword}}})

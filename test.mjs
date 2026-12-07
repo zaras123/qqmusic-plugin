@@ -1614,16 +1614,16 @@ function v2Check(name, got, want) {
         //    真机实测（54 条 / 7 段，容器 542px）：内容最宽 1572px，"粘贴 cookie"那条被推到
         //    卡片外 **1001px**，卡片上完全看不见 —— 用户截图里的"渲染不全"就是它。
         v2Check(
-          '主题：统一帮助为整行条目，长命令允许换行而不裁切',
-          /\.item\{/.test(guideHtml) && /white-space:normal/.test(guideHtml) && /overflow-wrap:anywhere/.test(guideHtml),
+          '主题：保留 Apple 原双列布局并限制轨道最小宽度',
+          /grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/.test(guideHtml),
           true
         )
-        // 长说明那一段要整行铺开、且允许换行（半列 269px 一句 50 字的话只露十几个字）
+        // 平台凭据沿用原主题的 wide 行，不强迫所有主题改用统一布局。
         v2Check(
-          '帮助卡：凭据段保留且所有条目整行换行，不再截断',
+          '帮助卡：平台凭据保留且使用原主题的整行说明',
           HC.buildGuideCardData({ isMaster: true }, { full: true }).sections.find((s) => s.title === '平台凭据')?.wide === true &&
             /\{\{each section\.items item\}\}/.test(guideHtml) &&
-            /white-space:normal/.test(guideHtml) && !/text-overflow:ellipsis/.test(guideHtml),
+            /group-body--wide/.test(guideHtml) && /\{\{if !section\.wide\}\} truncate/.test(guideHtml),
           true
         )
         // 预览夹具得跟真机同形：漏了 wide，预览会把"整行铺开"画成半列截断，评图看走眼

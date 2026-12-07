@@ -15,7 +15,7 @@ export function navigationData(e,cfg){
  const m=HELP_RE.exec(String(e.msg||e.rawMessage||'').trim());if(!m)return null
  let key=m[1]||m[3]||'';const page=m[2]||m[4]||1
  if(/^mcp$/i.test(key))key='AI';if(key==='平台任务')key='刷歌'
- if(!key)return {...(isV2Unlocked(cfg)?buildGuideCardData(e):buildHelpCardData(e)),title:'QQ音乐总帮助',detail:true,tip:'完整手册：#qqm帮助 全部；可带页码。默认音源：#qqm源。分类用法：#qqm自建帮助 / #qqmAI帮助 / #qqm平台帮助。'}
+ if(!key)return {...buildHelpCardData(e),title:'QQ音乐帮助',detail:false,subtitle:'点歌 · 搜索 · 更多功能',tip:'完整手册：#qqm帮助 全部（可加页码）'}
  if(/^(全部|完整|all|full)$/i.test(key)){const data=isV2Unlocked(cfg)?buildGuideCardData(e,{full:true}):buildHelpCardData(e,{full:true});return paginateHelp({...data,title:'QQ音乐全部帮助'},page)}
  const category=categories.find(c=>c.key.toLowerCase()===key.toLowerCase());if(!category)return null
  return paginateHelp(buildCategoryHelpCardData(e,category.key),page,'#qqm'+category.key+'帮助')

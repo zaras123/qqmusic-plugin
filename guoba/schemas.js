@@ -143,8 +143,8 @@ export function buildSchemas() {
     componentProps: { options: [ { label: '兼容旧音源偏好（默认QQ）', value: '' }, { label: 'QQ音乐', value: 'qq' }, { label: '网易云音乐', value: 'netease' }, { label: '酷狗音乐', value: 'kugou' }, { label: '自建音乐（Navidrome/OpenSubsonic）', value: 'subsonic' } ] },
   },
   {
-    field: 'mcpEnable', label: '启用 MCP 事件桥', component: 'Switch',
-    bottomHelpMessage: '默认关闭；仅回环地址，配置后重载插件。见 docs/mcp/README.md。',
+    field: 'mcpEnable', label: 'MCP 总开关（AI 工具调用）', component: 'Switch',
+    bottomHelpMessage: '默认关闭；控制框架 AI 经 MCP 调用插件，关闭后停止新调用，不影响普通点歌命令。启用需对接对应 AI 插件；保存后重载以应用连接状态。',
   },
   {
     field: 'mcpToken', label: 'MCP 独立 Token', component: 'InputPassword',
