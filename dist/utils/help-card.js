@@ -38,10 +38,11 @@ const HELP_CATEGORIES = HELP_CATALOG.categories;
 // 已有专用处理器：刷歌、账号、演出；这里仅注册其余分类，避免同一条命令重复回复。
 export const RE_CATEGORY_HELP = /^#?(?:[qQ]{2}[mM]|[qQ]{2}音乐)\s*(点歌|发现|平台|登录|解析|订阅|统计|一起听|管理)帮助$/i;
 function primarySections(isMaster) {
-    const available = HELP_CATEGORIES.filter(c => !c.master || isMaster);
-    const sections = [{ title: '快速开始', tag: '常用', items: visibleSections(isMaster).find(s => s.title === '点歌播放').items.slice(0, 4) }];
-    for (let i = 0; i < available.length; i += 5)
-        sections.push({ title: '分类帮助 ' + (i / 5 + 1), tag: '按需展开', items: available.slice(i, i + 5).map(c => ({ name: c.name, desc: c.desc, example: '#qqm' + c.key + '帮助' })) });
+    const available = HELP_CATEGORIES.filter(c => (!c.master || isMaster) && ['发现', '平台', '自建', 'AI'].includes(c.key));
+    const sections = [{ title: '常用命令', items: visibleSections(isMaster).find(s => s.title === '点歌播放').items.slice(0, 4).map(i => ({ ...i, desc: '' })) },
+        { title: '更多功能', items: available.map(c => ({ name: c.key, desc: '', example: '#qqm' + c.key + '帮助' })) }];
+    if (isMaster)
+        sections.push({ title: '主人', items: [{ name: '管理', desc: '', example: '#qqm管理帮助' }] });
     return sections;
 }
 export function formatHelpCardText(data) {
