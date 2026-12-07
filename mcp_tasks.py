@@ -126,13 +126,35 @@ class SemanticTasks:
                     receipt.append(entry)
                     self.executed += 1
                     result = await EventMCPTool(self.host,event,tools[call['name']]).call(None,**call['arguments'])
-                    data = result.structuredContent
+                    data = getattr(result, 'structuredContent', None)
+                    if not isinstance(data, dict):
+                        # Older MCP SDKs may carry the same JSON result only as text.
+                        for part in getattr(result, 'content', []):
+                            if getattr(part, 'type', '') == 'text':
+                                try:
+                                    candidate = json.loads(part.text)
+                                    if isinstance(candidate, dict):
+                                        data = candidate
+                                        break
+                                except (ValueError, TypeError):
+                                    pass
                     if not isinstance(data,dict):
                         data = {'ok':False,'code':'UNCONFIRMED_NO_RETRY'}
+                    if result.isError and data.get('ok') is not False:
+                        data = {'ok': False, 'code': 'MCP_TOOL_ERROR'}
+                    elif type(data.get('ok')) is not bool:
+                        data = {'ok': False, 'code': 'INVALID_MCP_RESULT'}
                     entry['result'] = data
                     if result.isError or not data.get('ok'):
                         break
-                self.state = '已尝试MCP任务；结果已交回聊天'
+                failed = next((x['result'] for x in receipt if not x['result'].get('ok')), None)
+                if failed is None:
+                    self.state = 'MCP任务成功；结果已交回聊天'
+                else:
+                    code = failed.get('code')
+                    safe_codes = {'DISABLED', 'NOT_CONNECTED', 'INVALID_ARGUMENT', 'CONTEXT_BIND_FAILED',
+                                  'CALL_FAILED_NO_RETRY', 'UNCONFIRMED_NO_RETRY'}
+                    self.state = 'MCP任务失败：' + (code if isinstance(code, str) and code in safe_codes else 'BUSINESS_FAILED')
                 return receipt
             except asyncio.CancelledError:
                 self.state = '任务中断；不得重放' if key in self.cache and self.cache[key][1] is not None else '判定取消'

@@ -10,6 +10,37 @@ from astrbot.core.provider.entities import ProviderRequest
 module = importlib.import_module(f.NAME+'.mcp_tasks')
 
 class SemanticTaskTests(f.unittest.IsolatedAsyncioTestCase):
+    async def test_protocol_error_cannot_be_reported_as_success(self):
+        from mcp.types import CallToolResult, TextContent
+        await self.prepare([{'name':'qqmusic_capabilities','arguments':{}}])
+        result=CallToolResult(isError=True, structuredContent={'ok':True},content=[TextContent(type='text',text='{"ok":true}')])
+        with patch.object(self.star._mcp_host.client.session,'call_tool',AsyncMock(return_value=result)):
+            req=ProviderRequest(prompt='查看音乐能力')
+            await self.star.mcp_request(f.FakeEvent(req.prompt),req)
+        self.assertNotIn('MCP任务成功',self.star._mcp_host.tasks.state)
+        self.assertIn('"ok": false',req.extra_user_content_parts[-1].text)
+
+    async def test_context_failure_records_exact_pretransport_stage(self):
+        await self.prepare([{'name':'qqmusic_play','arguments':{'keyword':'北京欢迎你'}}])
+        req = ProviderRequest(prompt='点首歌 北京欢迎你')
+        with patch.object(self.star._mcp, 'issue_context', side_effect=ValueError('private-value')):
+            await self.star.mcp_request(f.FakeEvent(req.prompt), req)
+        self.assertEqual(self.star._mcp_host.call_count, 0)
+        self.assertIn('CONTEXT_BIND_FAILED', self.star._mcp_host.status())
+        self.assertIn('CONTEXT_BIND_FAILED', req.extra_user_content_parts[-1].text)
+        self.assertNotIn('private-value', self.star._mcp_host.status())
+        self.assertFalse(self.star._mcp_host.tasks.state.startswith('MCP任务成功'))
+
+    async def test_text_only_mcp_result_is_not_discarded(self):
+        from mcp.types import CallToolResult, TextContent
+        await self.prepare([{'name':'qqmusic_capabilities','arguments':{}}])
+        result = CallToolResult(content=[TextContent(type='text', text='{"ok":true,"message":"fixture"}')])
+        with patch.object(self.star._mcp_host.client.session,'call_tool',AsyncMock(return_value=result)):
+            req=ProviderRequest(prompt='查看音乐能力')
+            await self.star.mcp_request(f.FakeEvent(req.prompt),req)
+        self.assertIn('"ok": true',req.extra_user_content_parts[-1].text)
+        self.assertIn('MCP任务成功',self.star._mcp_host.tasks.state)
+
     asyncSetUp = f.AstrBotTests.asyncSetUp
     api = f.AstrBotTests.api
 

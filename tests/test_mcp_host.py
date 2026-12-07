@@ -5,6 +5,29 @@ from astrbot.core.provider.entities import ProviderRequest
 
 
 class AutoMCPTests(f.unittest.IsolatedAsyncioTestCase):
+    async def test_model_visible_alias_never_used_as_mcp_wire_name(self):
+        await self.enable()
+        module = __import__(f.NAME + ".mcp_host", fromlist=["EventMCPTool"])
+        event = f.FakeEvent("点首歌 北京欢迎你", group="")
+        raw = next(t for t in self.star._mcp_host.tools if t.name == "qqmusic_play")
+        tool = module.EventMCPTool(self.star._mcp_host, event, raw)
+        tool.name = "qqmusic__qqmusic_play"  # SDK/model-facing alias is not the wire identity.
+        result = await tool.call(None, keyword="北京欢迎你")
+        self.assertFalse(result.isError, result)
+        self.assertEqual(self.star._mcp_host.call_count, 1)
+        self.assertTrue(event.sent)
+
+    async def test_predispatch_failure_is_distinguished_and_has_no_exception_payload(self):
+        await self.enable()
+        req = ProviderRequest(prompt="点歌")
+        await self.star.mcp_request(f.FakeEvent(), req)
+        with patch.object(self.star._mcp, "issue_context", side_effect=ValueError("private-value")):
+            result = await req.func_tool.get_tool("qqmusic_play").call(None, keyword="test")
+        self.assertTrue(result.isError)
+        self.assertEqual(self.star._mcp_host.call_count, 0)
+        self.assertIn("CONTEXT_BIND_FAILED", self.star._mcp_host.status())
+        self.assertNotIn("private-value", self.star._mcp_host.status())
+
     asyncSetUp = f.AstrBotTests.asyncSetUp
     api = f.AstrBotTests.api
 
