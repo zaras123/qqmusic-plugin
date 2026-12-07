@@ -4,12 +4,34 @@ import json
 import os
 import sys
 from pathlib import Path
+from datetime import timedelta
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
 def emit(value):
     print(json.dumps(value,ensure_ascii=False),flush=True)
+
+
+async def call_once(session, request):
+    result = await session.call_tool(request['name'], request.get('arguments', {}),
+                                     read_timeout_seconds=timedelta(seconds=125))
+    if getattr(result, 'isError', False):
+        return {'ok': False, 'code': 'MCP_TOOL_ERROR'}
+    data = getattr(result, 'structuredContent', None)
+    if not isinstance(data, dict):
+        for part in getattr(result, 'content', []):
+            if getattr(part, 'type', '') == 'text':
+                try:
+                    candidate = json.loads(part.text)
+                    if isinstance(candidate, dict):
+                        data = candidate
+                        break
+                except (ValueError, TypeError):
+                    pass
+    if not isinstance(data, dict) or type(data.get('ok')) is not bool:
+        return {'ok': False, 'code': 'INVALID_MCP_RESULT'}
+    return data
 
 
 async def main():
@@ -24,9 +46,7 @@ async def main():
             emit({'type':'ready','names':[t.name for t in tools]})
             async def call(request):
                 try:
-                    result=await session.call_tool(request['name'],request.get('arguments',{}))
-                    data=result.structuredContent
-                    if data is None:data=json.loads(result.content[0].text)
+                    data=await call_once(session, request)
                     emit({'id':request['id'],'result':data})
                 except asyncio.CancelledError:raise
                 except Exception:emit({'id':request.get('id',''),'result':{'ok':False,'code':'TRANSPORT_FAILED_NO_RETRY'}})
