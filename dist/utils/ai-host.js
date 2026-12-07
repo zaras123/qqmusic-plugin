@@ -14,13 +14,17 @@ import { ownerOf } from './mcp-tools.js';
 const fail = code => ({ ok: false, code, message: '未确认执行成功，请检查 #qqmMCP 状态；不要自动重试或承诺稍后播放。' });
 export function publicTool(tool) { const schema = structuredClone(tool.inputSchema); delete schema.properties._context; schema.required = schema.required.filter(k => k !== '_context'); return { name: tool.name, description: tool.description, inputSchema: schema }; }
 export class MCPHost {
-    constructor({ config = getCfg, save = p => Config.mergeConfig('qqmusic', p), bridge = mcpBridge, python, clientPath = path.join(pluginPath, 'mcp_service/client.py') } = {}) { this.config = config; this.save = save; this.bridge = bridge; this.python = python; this.clientPath = clientPath; this.child = null; this.connected = false; this.ready = null; this.pending = new Map(); this.calls = 0; this.error = ''; this.adapted = []; }
+    constructor({ config = getCfg, save = p => Config.mergeConfig('qqmusic', p), bridge = mcpBridge, python, spawnProcess = spawn, clientPath = path.join(pluginPath, 'mcp_service/client.py') } = {}) { this.spawnProcess = spawnProcess; this.config = config; this.save = save; this.bridge = bridge; this.python = python; this.clientPath = clientPath; this.child = null; this.connected = false; this.ready = null; this.pending = new Map(); this.calls = 0; this.error = ''; this.lastCall = '尚未调用'; this.adapted = []; }
     async start() {
         if (!this.config().mcpEnable || this.config().enable === false)
             throw Error('MCP_DISABLED');
         if (this.ready)
             return this.ready;
-        this.ready = this.connect().catch(async () => { this.error = 'MCP_CLIENT_START_FAILED'; await this.close(); throw Error(this.error); });
+        const ready = this.connect().catch(async () => { if (this.ready === ready) {
+            this.error = 'MCP_CLIENT_START_FAILED';
+            await this.close();
+        } throw Error('MCP_CLIENT_START_FAILED'); });
+        this.ready = ready;
         return this.ready;
     }
     async connect() {
@@ -28,7 +32,7 @@ export class MCPHost {
             await this.save({ mcpToken: randomBytes(48).toString('base64url') });
         await this.bridge.start();
         const address = this.bridge.server.address();
-        const child = spawn(this.python || this.config().mcpPython || 'python', [this.clientPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, QQMUSIC_BRIDGE_URL: `http://127.0.0.1:${address.port}`, QQMUSIC_MCP_TOKEN: this.config().mcpToken, PYTHONIOENCODING: 'utf-8' } });
+        const child = this.spawnProcess(this.python || this.config().mcpPython || 'python', [this.clientPath], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, QQMUSIC_BRIDGE_URL: `http://127.0.0.1:${address.port}`, QQMUSIC_MCP_TOKEN: this.config().mcpToken, PYTHONIOENCODING: 'utf-8' } });
         this.child = child;
         child.stdin.on('error', () => { });
         child.unref();
@@ -40,12 +44,13 @@ export class MCPHost {
             const timer = setTimeout(() => reject(Error('START_TIMEOUT')), 20000);
             const done = error => { clearTimeout(timer); error ? reject(error) : resolve(); };
             const reader = createInterface({ input: child.stdout });
-            reader.on('line', line => { try {
+            reader.on('line', line => { if (this.child !== child)
+                return; try {
                 if (line.length > 4194304)
                     throw Error('OUTPUT_TOO_LARGE');
                 const v = JSON.parse(line);
                 if (v.type === 'ready') {
-                    if (v.names.length !== mcpCatalog.length || v.names.some(n => !mcpCatalog.some(t => t.name === n)))
+                    if (!Array.isArray(v.names) || new Set(v.names).size !== mcpCatalog.length || v.names.length !== mcpCatalog.length || v.names.some(n => !mcpCatalog.some(t => t.name === n)))
                         throw Error('CATALOG_MISMATCH');
                     this.error = '';
                     this.connected = true;
@@ -60,6 +65,7 @@ export class MCPHost {
                 if (p) {
                     this.pending.delete(v.id);
                     clearTimeout(p.timer);
+                    this.lastCall = v.result?.ok === true ? '阶段：MCP返回；结果：成功' : '阶段：MCP返回；结果：失败';
                     p.resolve(v.result);
                 }
             }
@@ -67,27 +73,31 @@ export class MCPHost {
                 done(Error('PROTOCOL_ERROR'));
             } });
             child.once('error', () => done(Error('SPAWN_FAILED')));
-            child.once('exit', () => { this.child = null; this.connected = false; this.ready = null; this.error = 'MCP_DISCONNECTED'; done(Error('MCP_DISCONNECTED')); for (const p of this.pending.values()) {
+            child.once('exit', () => { if (this.child !== child) {
+                done(Error('MCP_DISCONNECTED'));
+                return;
+            } this.child = null; this.connected = false; this.ready = null; this.error = 'MCP_DISCONNECTED'; done(Error('MCP_DISCONNECTED')); for (const p of this.pending.values()) {
                 clearTimeout(p.timer);
                 p.resolve(fail('DISCONNECTED_NO_RETRY'));
             } this.pending.clear(); });
         });
     }
+    failure(stage, code) { this.lastCall = `阶段：${stage}；结果：${code}`; return fail(code); }
     async call(event, name, args = {}) {
         try {
             ownerOf(event);
         }
         catch {
-            return fail('CONTEXT_REQUIRED');
+            return this.failure('校验当前会话', 'CONTEXT_REQUIRED');
         }
         const tool = mcpCatalog.find(t => t.name === name);
         if (!tool || !validateArguments(tool, args))
-            return fail('INVALID_ARGUMENT');
+            return this.failure('参数检查', 'INVALID_ARGUMENT');
         try {
             await this.start();
         }
         catch {
-            return fail('MCP_NOT_READY');
+            return this.failure('启动客户端', 'MCP_NOT_READY');
         }
         if (!this.config().mcpEnable || this.config().enable === false)
             return fail('DISABLED');
@@ -99,14 +109,17 @@ export class MCPHost {
             argumentsWithContext = { ...args, _context: this.bridge.issueContext(event, name) };
         }
         catch {
-            return fail('CONTEXT_REQUIRED');
+            return this.failure('绑定当前会话', 'CONTEXT_REQUIRED');
         }
         this.calls++;
-        return new Promise(resolve => { const timer = setTimeout(() => { this.pending.delete(id); resolve(fail('TIMEOUT_NO_RETRY')); }, 130000); this.pending.set(id, { resolve, timer }); this.child.stdin.write(JSON.stringify({ id, name, arguments: argumentsWithContext }) + '\n', error => { if (error) {
-            clearTimeout(timer);
-            this.pending.delete(id);
-            resolve(fail('WRITE_FAILED_NO_RETRY'));
-        } }); });
+        this.lastCall = '阶段：MCP传输；结果：等待返回';
+        return new Promise(resolve => { const timer = setTimeout(() => { this.pending.delete(id); resolve(this.failure('等待返回', 'TIMEOUT_NO_RETRY')); }, 130000); this.pending.set(id, { resolve, timer }); const failed = () => { clearTimeout(timer); this.pending.delete(id); this.error = 'WRITE_FAILED_NO_RETRY'; resolve(this.failure('写入管道', 'WRITE_FAILED_NO_RETRY')); }; try {
+            this.child.stdin.write(JSON.stringify({ id, name, arguments: argumentsWithContext }) + '\n', error => { if (error)
+                failed(); });
+        }
+        catch {
+            failed();
+        } });
     }
     async close() { const child = this.child; this.child = null; this.connected = false; this.ready = null; for (const p of this.pending.values()) {
         clearTimeout(p.timer);
@@ -114,7 +127,7 @@ export class MCPHost {
     } this.pending.clear(); if (child) {
         await new Promise(resolve => { const timer = setTimeout(() => { child.kill(); resolve(); }, 7000); child.once('exit', () => { clearTimeout(timer); resolve(); }); child.stdin.end(); });
     } }
-    status() { return `MCP：${this.config().mcpEnable ? '开' : '关'}；客户端：${this.connected && !this.error ? '就绪' : '未就绪'}；目录：${mcpCatalog.length}项；调用尝试：${this.calls}次；已写接入：${this.adapted.join('/') || '未对接AI插件'}${this.error ? '；错误：' + this.error : ''}`; }
+    status() { return `MCP：${this.config().mcpEnable ? '开' : '关'}；客户端：${this.connected && !this.error ? '就绪' : '未就绪'}；目录：${mcpCatalog.length}项；MCP发送尝试：${this.calls}次；${this.lastCall}；已写接入：${this.adapted.join('/') || '未对接AI插件'}${this.error ? '；错误：' + this.error : ''}`; }
 }
 export const mcpHost = new MCPHost();
 export async function callFromContext(kind, name, args, ctx) {

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { getCfg } from './common.js';
 export declare function publicTool(tool: any): {
     name: any;
@@ -5,7 +6,7 @@ export declare function publicTool(tool: any): {
     inputSchema: any;
 };
 export declare class MCPHost {
-    constructor({ config, save, bridge, python, clientPath }?: {
+    constructor({ config, save, bridge, python, spawnProcess, clientPath }?: {
         bridge?: {
             issueContext: (event: any, name: any) => string;
             dispatch: (payload: any) => Promise<any>;
@@ -16,9 +17,15 @@ export declare class MCPHost {
         clientPath?: string;
         config?: typeof getCfg;
         save?: (p: any) => any;
+        spawnProcess?: typeof spawn;
     });
     start(): Promise<any>;
     connect(): Promise<void>;
+    failure(stage: any, code: any): {
+        ok: boolean;
+        code: any;
+        message: string;
+    };
     call(event: any, name: any, args?: {}): Promise<unknown>;
     close(): Promise<void>;
     status(): string;
