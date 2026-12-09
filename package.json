@@ -1,12 +1,14 @@
 {
   "name": "qqmusic-plugin",
-  "version": "2.1.31",
+  "version": "2.1.32",
   "description": "TRSS-Yunzai QQ 音乐点歌/解析插件（ICQQ / OneBot WS / QQBot-Plugin），对接 qqmusic-api-enhanced",
   "type": "module",
   "main": "index.js",
   "author": "local",
   "license": "MIT",
   "scripts": {
+    "test": "node scripts/run-tests.mjs",
+    "test:reliability": "node scripts/test-storage-reliability.mjs && node scripts/test-config-reliability.mjs",
     "test:cdn-retry": "node --test scripts/test-cdn-retry.mjs",
     "test:listening": "node --test scripts/test-listening.mjs scripts/test-platform-tasks.mjs",
     "test:external": "node scripts/test-external-resolve.mjs",

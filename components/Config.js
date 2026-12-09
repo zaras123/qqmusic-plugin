@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import YAML from 'yaml'
 import { pluginPath } from '../utils/path.js'
+import { writeFileAtomic } from '../utils/atomic-file.js'
 
 const defDir = path.join(pluginPath, 'config/default_config')
 const cfgDir = path.join(pluginPath, 'config/config')
@@ -45,7 +46,7 @@ function ensureUserConfig(name) {
 
   if (isMissingOrEmpty(dst)) {
     try {
-      fs.copyFileSync(src, dst)
+      writeFileAtomic(dst, fs.readFileSync(src, 'utf8'))
       log.info?.(`[qqmusic-plugin] 已生成用户配置: config/config/${name}.yaml`)
     } catch (e) {
       log.error?.(`[qqmusic-plugin] 生成用户配置失败: ${dst} — ${e.message}`)
@@ -56,8 +57,11 @@ function ensureUserConfig(name) {
   // 合并缺省字段：用户配置缺少新 key 时补全
   if (fs.existsSync(dst)) {
     try {
-      const def = YAML.parse(fs.readFileSync(src, 'utf8')) || {}
-      const user = YAML.parse(fs.readFileSync(dst, 'utf8')) || {}
+      const defResult = readYaml(src)
+      const userResult = readYaml(dst)
+      if (!defResult.ok || !userResult.ok) return dst
+      const def = defResult.value
+      const user = userResult.value
       let changed = false
       for (const [k, v] of Object.entries(def)) {
         if (!(k in user)) {
@@ -65,7 +69,7 @@ function ensureUserConfig(name) {
           changed = true
         }
       }
-      if (changed) fs.writeFileSync(dst, YAML.stringify(user), 'utf8')
+      if (changed) writeFileAtomic(dst, YAML.stringify(user))
     } catch (e) {
       log.warn?.(`[qqmusic-plugin] 合并配置字段失败（${name}）: ${e.message}`)
     }
@@ -73,12 +77,16 @@ function ensureUserConfig(name) {
   return dst
 }
 
-function loadYaml(file) {
-  if (!fs.existsSync(file)) return {}
+function readYaml(file) {
   try {
-    return YAML.parse(fs.readFileSync(file, 'utf8')) || {}
-  } catch {
-    return {}
+    const parsed = YAML.parse(fs.readFileSync(file, 'utf8')) ?? {}
+    if (typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('配置根节点必须是对象')
+    return { ok: true, value: parsed }
+  } catch (err) {
+    if (err.code === 'ENOENT') return { ok: true, value: {} }
+    // YAML 错误可能含凭据所在行，日志不输出解析器原始消息。
+    log.warn?.(`[qqmusic-plugin] 配置读取失败，保留原文件并优先使用最近有效配置: ${file}`)
+    return { ok: false, value: {} }
   }
 }
 
@@ -138,7 +146,11 @@ export default class Config {
 
     // 未命中：先补齐用户配置（可能新建 / 合并缺省字段并落盘），再合并读取
     const userFile = ensureUserConfig(name)
-    const cfg = { ...loadYaml(defFile), ...loadYaml(userFile) }
+    const defResult = readYaml(defFile)
+    const userResult = readYaml(userFile)
+    const cfg = defResult.ok && userResult.ok
+      ? { ...defResult.value, ...userResult.value }
+      : { ...(hit?.cfg ?? defResult.value) }
     // 落盘后再取一次指纹 —— 否则 ensureUserConfig 刚写的那一版会被下一次调用判成未命中
     mergedCache.set(name, { key: `${fileKey(defFile)}|${fileKey(userFile)}`, cfg })
     return { ...cfg }
@@ -146,7 +158,8 @@ export default class Config {
 
   static setConfig(name, data) {
     const file = ensureUserConfig(name)
-    fs.writeFileSync(file, YAML.stringify(data ?? {}), 'utf8')
+    if (data != null && (typeof data !== 'object' || Array.isArray(data))) throw new TypeError('配置根节点必须是对象')
+    writeFileAtomic(file, YAML.stringify(data ?? {}))
     mergedCache.delete(name)
   }
 

@@ -23,6 +23,13 @@
 
 更新后重载插件；仍需按已安装的 AI 插件使用对应专用适配，不能把连接就绪当作模型已执行。[AI 接入说明](docs/mcp/ai-adapters.md)。
 
+## 开发验证
+
+- `npm test`：按顺序运行基础测试及全部 `scripts/test-*.mjs` 专项测试，任一失败即停止；不要同时在同一工作树启动多套测试，旧测试会临时修改并恢复配置。
+- `npm run test:reliability`：仅运行隔离临时目录中的存储并发、损坏文件、原子保存与配置回退测试，不访问真实 API。
+- 完整测试需要 Node.js、FFmpeg，以及已安装 `mcp_service/requirements.txt` 的 Python 3.12+；可用 `QQMUSIC_TEST_PYTHON` 指定该解释器。脱离云崽目录测试时，用 `QQMUSIC_YUNZAI_PATH` 指向测试宿主。
+- 订阅更新保证同进程内的读改写一致性，不支持多个机器人进程共用同一个存储文件。文件损坏时保留原文件并报错，不再按空列表覆盖；配置解析失败优先使用当前进程最近有效配置，冷启动才回退默认值。
+
 ## API 与用户群
 
 **插件开源，配套的 `qqmusic-api-enhanced` 后端 API 不开源。** 使用前请加入 [QQ 用户群](https://qm.qq.com/q/GKxEVvF8Ua)，申请 **API 地址和 Token**。群内提供使用反馈与更新通知。
