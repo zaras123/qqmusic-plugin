@@ -16,15 +16,10 @@ import { startScheduler } from './utils/scheduler.js'
 import Config from './components/Config.js'
 import { startMcpBridge } from './utils/mcp-bridge.js'
 
-let runtimeReady = false
+import { createInitializer } from './utils/runtime-init.js'
 
-/**
- * 宿主初始化：注入 Karin 的 logger / tempPath，生成配置，拉起调度器。
- * 幂等 —— 重复调用（多 bot / 热重载）只跑一次。
- */
-async function initRuntime() {
-  if (runtimeReady) return
-  runtimeReady = true
+/** 并发调用等待同一轮初始化；只有成功后才复用结果，失败可重试。 */
+const initRuntime = createInitializer(async () => {
 
   // 注入宿主能力（拿不到就保持启发式结果 / console 日志）
   try {
@@ -39,9 +34,9 @@ async function initRuntime() {
   Config.init()
 
   // 定时调度器（定时点歌触发 + 歌手新歌订阅扫描）：30s 一跳、幂等、防重入
-  startScheduler()
   await startMcpBridge()
-}
+  startScheduler()
+})
 
 /**
  * Karin 生命周期入口（package.json.main 的具名导出）。

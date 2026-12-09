@@ -9,6 +9,7 @@ import path from 'node:path'
 import YAML from 'yaml'
 import { pluginPath, pluginConfigPath, resolvePluginStateFile } from '../utils/path.js'
 import { logInfo, logWarn, logError } from '../utils/log.js'
+import { writeFileAtomic } from '../utils/atomic-file.js'
 
 const defDir = path.join(pluginPath, 'config/default_config')
 const cfgDir = pluginConfigPath
@@ -36,7 +37,7 @@ function isMissingOrEmpty(file) {
 
 /**
  * 读取 YAML 并校验根节点。
- * 配置文件损坏时保留原文件，运行时退回默认值；不能把标量/数组当成对象展开。
+ * 配置文件损坏时保留原文件，优先沿用最近有效配置，冷启动才退回默认值。
  */
 function readYaml(file) {
   if (!fs.existsSync(file)) return { ok: true, value: {} }
@@ -49,7 +50,8 @@ function readYaml(file) {
     }
     return { ok: true, value: parsed }
   } catch (e) {
-    logWarn(`配置文件解析失败: ${file} — ${e.message}`)
+    // 解析器错误可能包含 Token 所在行，不输出原始消息。
+    logWarn(`配置文件读取失败，保留原文件并优先使用最近有效配置: ${file}`)
     return { ok: false, value: {} }
   }
 }
@@ -105,16 +107,7 @@ function mergeMissing(defaults, user) {
 }
 
 function writeYaml(file, data) {
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`
-  try {
-    fs.writeFileSync(temp, YAML.stringify(data), 'utf8')
-    fs.renameSync(temp, file)
-  } catch (e) {
-    try {
-      if (fs.existsSync(temp)) fs.unlinkSync(temp)
-    } catch {}
-    throw e
-  }
+  writeFileAtomic(file, YAML.stringify(data))
 }
 
 /**
@@ -141,7 +134,7 @@ function ensureUserConfig(name) {
 
   if (isMissingOrEmpty(dst)) {
     try {
-      fs.copyFileSync(src, dst)
+      writeFileAtomic(dst, fs.readFileSync(src, 'utf8'))
       logInfo(`已生成用户配置: ${dst}`)
     } catch (e) {
       logError(`生成用户配置失败: ${dst} — ${e.message}`)
@@ -167,10 +160,6 @@ function ensureUserConfig(name) {
     }
   }
   return dst
-}
-
-function loadYaml(file) {
-  return readYaml(file).value
 }
 
 /**
@@ -228,9 +217,13 @@ export default class Config {
 
     // 未命中：先补齐用户配置（可能新建 / 合并缺省字段并落盘），再合并读取
     const userFile = ensureUserConfig(name)
-    const def = normalizeStoredValue(loadYaml(defFile))
-    const user = normalizeStoredValue(loadYaml(userFile))
-    const cfg = mergeMissing(def, user).value
+    const defResult = readYaml(defFile)
+    const userResult = readYaml(userFile)
+    const def = normalizeStoredValue(defResult.value)
+    const user = normalizeStoredValue(userResult.value)
+    const cfg = defResult.ok && userResult.ok
+      ? mergeMissing(def, user).value
+      : cloneValue(hit?.cfg ?? def)
     // 落盘后再取一次指纹 —— 否则 ensureUserConfig 刚写的那一版会被下一次调用判成未命中
     mergedCache.set(name, { key: `${fileKey(defFile)}|${fileKey(userFile)}`, cfg })
     return cloneValue(cfg)

@@ -166,8 +166,9 @@ test('a guest token bound to another user cannot create, inspect, stop or profil
 })
 test('both help modes expose task commands only to masters, dedicated help shares the section', () => {
   for (const build of [H.buildHelpCardData, H.buildGuideCardData]) {
-    assert.ok(build({ isMaster: true }).sections.flatMap(s => s.items).some(i => i.example === '#qqm刷歌帮助'))
-    assert.ok(!build({ isMaster: false }).sections.flatMap(s => s.items).some(i => i.example === '#qqm刷歌帮助'))
+    // Since v2.1.29 the default card is compact; privileged task entries live in the full manual.
+    assert.ok(build({ isMaster: true }, { full: true }).sections.flatMap(s => s.items).some(i => i.example === '#qqm刷歌帮助'))
+    assert.ok(!build({ isMaster: false }, { full: true }).sections.flatMap(s => s.items).some(i => i.example === '#qqm刷歌帮助'))
   }
   const data = H.buildListeningHelpCardData({ isMaster: true })
   assert.equal(data.sections.length, 1); assert.ok(data.sections[0].items.length >= 12); assert.equal(data.statCommands, String(data.sections[0].items.length))
@@ -228,10 +229,13 @@ test('master API credentials cannot cause Kugou tasks to borrow the service shar
 test('main help is a bounded directory and every advertised category has a nonempty detail card', () => {
   for (const build of [H.buildHelpCardData, H.buildGuideCardData]) {
     for (const isMaster of [true, false]) {
-      const data = build({ isMaster }), entries = data.sections.filter(s => /帮助$/.test(s.title))
-      assert.ok(entries.length >= 2)
-      assert.ok(data.sections.every(s => s.title === '多平台音源' || s.items.length <= 6))
-      for (const entry of entries.flatMap(s => s.items)) {
+      const data = build({ isMaster })
+      const primary = data.sections.filter(s => s.title !== '多平台音源').flatMap(s => s.items)
+      const entries = primary.filter(i => /^#qqm.+帮助$/.test(i.example))
+      assert.ok(primary.length <= 9)
+      assert.deepEqual(entries.map(i => i.example).sort(),
+        ['#qqm发现帮助', '#qqm平台帮助', '#qqm自建帮助', '#qqmAI帮助', ...(isMaster ? ['#qqm管理帮助'] : [])].sort())
+      for (const entry of entries) {
         const key = /^#qqm(.+)帮助$/.exec(entry.example)?.[1]
         assert.ok(key, entry.example)
         const detail = H.buildCategoryHelpCardData({ isMaster }, key)
@@ -239,9 +243,9 @@ test('main help is a bounded directory and every advertised category has a nonem
         assert.ok(H.formatHelpCardText(detail).includes(detail.title))
       }
       const text = H.formatHelpCardText(data)
-      assert.ok(text.includes('#qqm点歌帮助'))
-      assert.equal(text.includes('#qqm刷歌帮助'), isMaster)
-      assert.equal(text.includes('#qqm账号帮助'), isMaster)
+      assert.ok(text.includes('#qqm点歌'))
+      assert.equal(text.includes('#qqm刷歌帮助'), false)
+      assert.equal(text.includes('#qqm账号帮助'), false)
       assert.equal(text.includes('#qqm管理帮助'), isMaster)
     }
   }

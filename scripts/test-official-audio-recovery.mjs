@@ -29,6 +29,7 @@ const throughEntry=play=>entryFactory(async()=>play,()=> 'flac',{flac:'FLAC'})(
  {songmid:'QQAUDIOFIX001',songName:'Fixture',singerName:'Artist',interval:18},cfg,'fixture')
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex')
 let server,base,passed=0,direct=0,resolved=0,returnBad=false,lastQuery
+const officialLookups=[]
 let prepares=0,commits=0,lastCommit,lastPrepare,candidateBad=false,commitFails=false,canReplace=true,deliveryCount=0,commitAfterDelivery=0
 const check=async(name,fn)=>{await fn();passed++;console.log('PASS '+name)}
 try{
@@ -38,7 +39,7 @@ try{
  const broken=full.subarray(0,Number(packets.find(p=>Number(p.pts_time)>=6).pos))
  server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,base||'http://fixture')
-  if(u.pathname==='/song/url'){resolved++;lastQuery=u.searchParams;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({result:100,data:base+'/cdn/fresh.mflac0',quality:'flac',file:'F000fixture.flac',encrypted:false,playChannel:'client',audioRevision:'fixture-revision'}));return}
+  if(u.pathname==='/song/url'){resolved++;lastQuery=u.searchParams;officialLookups.push(new URLSearchParams(u.searchParams));res.setHeader('Content-Type','application/json');res.end(JSON.stringify({result:100,data:base+'/cdn/fresh.mflac0',quality:'flac',file:'F000fixture.flac',encrypted:false,playChannel:'client',audioRevision:'fixture-revision'}));return}
   if(u.pathname==='/library/fallback/prepare'){
    prepares++;let text='';for await(const p of req)text+=p;lastPrepare=JSON.parse(text)
    res.setHeader('Content-Type','application/json');res.end(JSON.stringify({result:100,data:{ticket:'fixture-ticket',canReplace,sha256:digest(full),
@@ -87,8 +88,16 @@ try{
   assert.equal(out.result.ok,true);assert.equal(resolved-before,1)
   assert.equal(lastQuery.get('local'),'0');assert.deepEqual(out.uploads,[digest(full)])
  })
- await check('second bad official result stops without sending',async()=>{
-  returnBad=true;try{const before=resolved,out=await invoke(base+'/bad.flac');assert.equal(out.result.ok,false);assert.equal(resolved-before,1);assert.equal(out.voices.length,0);assert.equal(out.uploads.length,0)}finally{returnBad=false}
+ await check('failed official quality ladder is bounded and sends no corrupt audio',async()=>{
+  returnBad=true
+  try {
+   const before=officialLookups.length,out=await invoke(base+'/bad.flac')
+   const attempts=officialLookups.slice(before)
+   assert.equal(out.result.ok,false)
+   assert.deepEqual(attempts.map(query=>query.get('quality')),['flac','320','m4a','128'])
+   assert.ok(attempts.every(query=>query.get('fresh')==='1'&&query.get('local')==='0'))
+   assert.equal(out.voices.length,0);assert.equal(out.uploads.length,0)
+  } finally {returnBad=false}
  })
  await check('healthy local audio remains first choice',async()=>{
   const before=prepares,count=commits,out=await invoke(base+'/good.flac',local)

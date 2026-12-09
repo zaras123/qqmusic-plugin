@@ -22,7 +22,8 @@ import { downloadAudio, sendVocal, getTempDir } from '../utils/send.js';
 import { getCfg, replyCardOrText } from '../utils/common.js';
 import { logError } from '../utils/log.js';
 import { parseScheduleTime, chorusSegment, pickLyricLines } from '../utils/extras.js';
-import { loadStore, saveStore, newId } from '../utils/store.js';
+import { loadStore, saveStore, updateStore, newId } from '../utils/store.js';
+import { appendSubscription } from '../utils/subscription-state.js';
 const execFileAsync = promisify(execFile);
 const RE_PREVIEW = /^#?(?:qq|QQ)m\s*试听(?:\s*(\S.*))?$/;
 const RE_POSTER = /^#?(?:qq|QQ)m\s*海报(?:\s*(\S.*))?$/;
@@ -321,7 +322,7 @@ export class qqmusicExtras extends (await loadPluginBase()) {
             }
             // 基线：把现在的列表记下来 —— 否则首次扫描会把整个热门列表当"新歌"推一遍
             const base = await singerSongs(singer.singermid, { pageSize: 30, order: 1, userKey });
-            store.subs.push({
+            const subscription = {
                 id: newId('s'),
                 groupId,
                 botUin: String(e.self_id || e.bot?.uin || ''),
@@ -331,8 +332,18 @@ export class qqmusicExtras extends (await loadPluginBase()) {
                 createdAt: Date.now(),
                 lastCheckAt: Date.now(),
                 songs: base?.list || [],
+            };
+            let outcome;
+            updateStore((latest) => {
+                outcome = appendSubscription(latest, subscription, max);
+                return outcome === 'added';
             });
-            saveStore(store);
+            if (outcome !== 'added') {
+                await e.reply(outcome === 'duplicate'
+                    ? `本群已经订阅过「${singer.singerName}」了（#qqm订阅列表 查看）`
+                    : `本群订阅已达上限（${max} 个），先 #qqm退订 几个再加`);
+                return true;
+            }
             const hours = Number(cfg.subScanHours) > 0 ? Number(cfg.subScanHours) : 6;
             await e.reply(`已订阅「${singer.singerName}」：新歌进入歌手歌曲列表时推到本群（约每 ${hours} 小时查一次）\n` +
                 `#qqm订阅列表 查看 · #qqm退订 ${singer.singerName} 退订`);

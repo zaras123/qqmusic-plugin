@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noImplicitAny": true,
+    "noCheck": false,
+    "noEmit": true,
+    "noEmitOnError": true
+  },
+  "include": [
+    "utils/atomic-file.ts",
+    "utils/subscription-state.ts",
+    "utils/runtime-init.ts"
+  ]
+}

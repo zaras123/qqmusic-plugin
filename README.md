@@ -23,6 +23,14 @@
 
 更新后重载插件；仍需按已安装的 AI 插件使用对应专用适配，不能把连接就绪当作模型已执行。[AI 接入说明](docs/mcp/ai-adapters.md)。
 
+## 开发验证
+
+- `npm test`：先做渐进类型检查和构建，再顺序运行基础测试及全部 `scripts/test-*.mjs` 专项测试，任一失败即停止；不要在同一工作树并行启动多套测试。专项测试使用 Node 测试运行器，在全部断言和清理钩子结束后退出子进程，避免宿主常驻句柄阻止结束（需支持 `--test-force-exit` 的 Node 版本）。
+- `npm run test:reliability`：验证存储并发、损坏文件、原子保存、配置回退以及初始化等待/重试；存储测试使用隔离临时目录。
+- `npm run typecheck`：严格检查本轮加固的原子文件写入、订阅状态和初始化模块，范围见 `tsconfig.typecheck.json`。这是渐进检查，不代表历史代码已经全量通过严格类型检查；发布构建仍保留现有转译方式。
+- 完整测试需要 Node.js、FFmpeg，以及已安装 `mcp_service/requirements.txt` 的 Python 3.12+；可用 `QQMUSIC_TEST_PYTHON` 指定该解释器。
+- 订阅更新保证同进程内的读改写一致性，不支持多个机器人进程共用同一个存储文件。文件损坏时保留原文件并报错；配置解析失败优先使用当前进程最近有效配置，冷启动才回退默认值。
+
 ## API 与用户群
 
 **插件开源，配套的 `qqmusic-api-enhanced` 后端 API 不开源。** 使用前请加入 [QQ 用户群](https://qm.qq.com/q/GKxEVvF8Ua)，申请 **API 地址和 Token**。群内提供使用反馈与更新通知。

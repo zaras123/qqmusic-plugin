@@ -12,7 +12,8 @@
  */
 import { logInfo, logWarn, logError } from './log.js';
 import { invoke, replySafe } from './async.js';
-import { loadStore, saveStore } from './store.js';
+import { loadStore, saveStore, updateStore } from './store.js';
+import { findActiveSubscription } from './subscription-state.js';
 import { getCfg } from './common.js';
 import { groupEventOf } from './bridge.js';
 import { dueSchedules, dayKey, diffNewSongs } from './extras.js';
@@ -135,17 +136,23 @@ async function runSubScan() {
             const current = res?.list || [];
             if (!current.length)
                 continue;
-            const news = diffNewSongs(current, sub.songs || []);
-            sub.songs = mergeSongs(sub.songs, current, 60);
-            sub.lastCheckAt = Date.now();
-            if (news.length) {
-                const ok = await pushNewSongs(sub, news.slice(0, 3));
-                if (!ok) {
-                    sub.enabled = false;
-                    sub.disabledReason = '推送失败（bot 不在群/发不出去），已自动停扫';
+            const live = findActiveSubscription(loadStore(), sub);
+            if (!live)
+                continue; // 网络等待期间已退订/停用，不再推送。
+            const news = diffNewSongs(current, live.songs || []);
+            const failed = news.length > 0 && !(await pushNewSongs(live, news.slice(0, 3)));
+            updateStore((latest) => {
+                const target = findActiveSubscription(latest, sub);
+                if (!target)
+                    return false;
+                target.songs = mergeSongs(target.songs, current, 60);
+                target.lastCheckAt = Date.now();
+                if (failed) {
+                    target.enabled = false;
+                    target.disabledReason = '推送失败（bot 不在群/发不出去），已自动停扫';
                     logWarn(`[qqmusic] 订阅「${sub.singerName}」推送失败，已停用（群 ${sub.groupId}）`);
                 }
-            }
+            });
         }
         catch (err) {
             logWarn(`[qqmusic] 订阅扫描失败（${sub.singerName || sub.singermid}）: ${err?.message || err}`);
@@ -153,7 +160,7 @@ async function runSubScan() {
     }
     if (scanned > 0)
         logInfo(`[qqmusic] 订阅扫描完成：${scanned} 个订阅`);
-    saveStore(store);
+    // 每条扫描结果已基于最新状态提交，不再整份写回旧快照。
 }
 /** 已知集合并入本轮结果（按 songmid 去重、封顶 cap，防历史累积撑爆文件） */
 function mergeSongs(known = [], current = [], cap = 60) {
