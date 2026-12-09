@@ -2,6 +2,16 @@
 
 这里只记录 AstrBot 分支的版本；Karin 与 Yunzai 的历史不计入。
 
+## v2.1.32
+
+登录/状态域拆分、API 客户端实例化与渲染资源缓存（2026-12-10）。
+
+- `login_flow.py` 新增 LoginDomain：登录任务注册/防覆盖、二维码与 Web 二维码轮询（含伪扫码过滤、失效熔断）、登录成功处理、状态卡数据与脱敏工具；main.py 从 3332 行降到 2714 行，@filter 命令入口全部原地保留（AstrBot 按定义模块绑定 handler，不破坏注册）。
+- `api.py` 新增 ApiClient：HTTP 会话与配置访问器收敛到单实例，`open_client`/`close_client`/`set_config_getter` 保持兼容包装，生命周期归插件；新增实例语义回归测试。
+- `render.py` 新增 _TextCache：HTML 模板与 art-template 脚本按 mtime/size/ino 指纹缓存、LRU 上限、线程安全，读取移入线程，关闭时清理；并发上限与 Pillow 降级机制不变。
+- 新增 `docs/adapter-acceptance.md` 真实适配器验收清单与 `scripts/check_shared_resources.py` 跨分支共享资源 SHA-256 校验（首跑：60 一致 / 9 漂移，漂移集中在 karin WebUI 主题）。
+- 本地 126 项回归全部通过；真实账号扫码与音频、视频、文件实发仍未逐平台验收。
+
 ## v2.1.31
 
 MCP 调用与失败诊断修复（2026-12-08）。

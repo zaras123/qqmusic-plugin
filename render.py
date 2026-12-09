@@ -6,10 +6,12 @@ import json
 import math
 import os
 import re
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
+from threading import RLock
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -585,6 +587,44 @@ class _BrowserHost:
         self._hint_logged = False
 
 
+class _TextCache:
+    """Bounded, thread-safe resource cache; file changes invalidate immediately."""
+
+    def __init__(self, limit: int = 128):
+        self._limit = max(1, limit)
+        self._items = OrderedDict()
+        self._lock = RLock()
+
+    @staticmethod
+    def _key(path: Path):
+        stat = path.stat()
+        return stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino
+
+    def read(self, path: Path) -> str:
+        with self._lock:
+            try:
+                key = self._key(path)
+                cached = self._items.get(path)
+                if cached is not None and cached[0] == key:
+                    self._items.move_to_end(path)
+                    return cached[1]
+                self._items.pop(path, None)
+                text = path.read_text(encoding="utf-8")
+                # Do not cache a snapshot taken while the file was being changed.
+                if key == self._key(path):
+                    self._items[path] = (key, text)
+                    while len(self._items) > self._limit:
+                        self._items.popitem(last=False)
+                return text
+            except (OSError, UnicodeError):
+                self._items.pop(path, None)
+                raise
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
 class Renderer:
     def __init__(self):
         self._limit = asyncio.Semaphore(2)
@@ -592,6 +632,7 @@ class Renderer:
         self._closed = False
         self._host = _BrowserHost()
         self._fallback_logged = False
+        self._text_cache = _TextCache()
 
     async def render(self, kind, data, target, cfg):
         async with self._limit:
@@ -659,8 +700,9 @@ class Renderer:
             logger.warning("[qqmusic] 缺少 resources/vendor/art-template-web.js")
             return False
         try:
-            source = tpl_path.read_text(encoding="utf-8")
-            runtime = ART_RUNTIME.read_text(encoding="utf-8")
+            source, runtime = await asyncio.to_thread(
+                lambda: (self._text_cache.read(tpl_path), self._text_cache.read(ART_RUNTIME))
+            )
         except OSError as exc:
             logger.warning(f"[qqmusic] 读取卡片模板失败: {exc}")
             return False
@@ -775,3 +817,4 @@ class Renderer:
         self._closed = True
         await asyncio.gather(*self._active, return_exceptions=True)
         await self._host.close()
+        self._text_cache.clear()

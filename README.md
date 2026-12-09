@@ -4,6 +4,10 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 
 纯 Python 重构已完成，功能未与 Karin 版完全对齐。未迁移项见[迁移差异](#迁移差异)。
 
+## v2.1.32 更新
+
+登录与状态域拆分为独立模块（login_flow），入口只保留注册和命令入口；API 客户端改为实例持有（会话与配置访问器收敛到一个 ApiClient，生命周期由插件 open/close 驱动）；渲染模板与脚本按文件指纹缓存并在线程中读取。存储/配置原子写、调度并发护栏与统一回归入口保持与 main/karin 同步。126 项本地回归通过；真实账号扫码与音频实发仍未逐平台验收（见 docs/adapter-acceptance.md 清单）。
+
 ## v2.1.31 更新
 
 修复 MCP 模型展示名与服务端原名的调用兼容，补齐调用前失败阶段和实际发送计数；兼容文本回执，协议错误不再误报成功。保留当前会话鉴权及失败不重放，不修改主题或模型配置。
@@ -156,6 +160,17 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 
 - 从 Karin 或旧 Python 移植升级：账号槽按 AstrBot 适配器实例和用户隔离，原账号槽不会被误当成当前登录；需要本人重新登录或显式配置公共播放账号。
 - Python 基线来自 [wbndm 的 AstrBot 移植](https://github.com/wbndmqaq/astrbot_plugin_qqmusic)，保留其 [MIT 声明](astrbot_assets/LICENSE-WBNDM)。
+
+## 开发回归
+
+在安装 AstrBot 4.29.4 和插件依赖的 Python 3.12+ 环境中运行：
+
+```bash
+python -m unittest discover -s tests -p 'test_*.py'
+python -m unittest discover -s tests -p test_render_cache.py -v
+```
+
+第二条只运行资源缓存专项测试，不启动浏览器或访问网络。HTML 模板与渲染脚本按文件指纹缓存，文件修改后立即失效；读取在线程中执行，插件关闭时释放缓存。浏览器并发上限和 Pillow 回退行为不变。
 
 ## 验证与发布
 

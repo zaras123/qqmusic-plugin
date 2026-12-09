@@ -10,36 +10,60 @@ from .quality import QUALITY_LABEL
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-# 模块级配置访问器，由 main.py 在插件加载时注入
-_cfg_getter = None
-_session: aiohttp.ClientSession | None = None
+class ApiClient:
+    """HTTP 会话与配置访问器的实例化容器。
+
+    生命周期归插件（main.py onload/terminate 里 open/close），不再散落两个
+    模块级全局变量；测试可以单独 new 一个实例做隔离。
+    """
+
+    def __init__(self) -> None:
+        self._cfg_getter = None
+        self._session: aiohttp.ClientSession | None = None
+
+    def set_config_getter(self, fn) -> None:
+        self._cfg_getter = fn
+
+    def cfg(self) -> dict:
+        if self._cfg_getter is not None:
+            try:
+                return self._cfg_getter() or {}
+            except Exception:
+                return {}
+        return {}
+
+    @property
+    def session(self) -> aiohttp.ClientSession | None:
+        return self._session
+
+    async def open(self) -> None:
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+
+    async def close(self) -> None:
+        if self._session is not None:
+            await self._session.close()
+            self._session = None
 
 
-async def open_client():
-    global _session
-    if _session is None or _session.closed:
-        _session = aiohttp.ClientSession()
+# 插件唯一的默认实例：main.py 通过 open_client/close_client/set_config_getter 驱动它。
+client = ApiClient()
 
 
-async def close_client():
-    global _session
-    if _session is not None:
-        await _session.close()
-        _session = None
+def open_client():
+    return client.open()
+
+
+def close_client():
+    return client.close()
 
 
 def set_config_getter(fn):
-    global _cfg_getter
-    _cfg_getter = fn
+    client.set_config_getter(fn)
 
 
 def _cfg() -> dict:
-    if _cfg_getter is not None:
-        try:
-            return _cfg_getter() or {}
-        except Exception:
-            return {}
-    return {}
+    return client.cfg()
 
 
 def normalize_api_base(raw: Any) -> str:
@@ -165,8 +189,8 @@ async def request(
         headers["Authorization"] = f"Bearer {token}"
 
     timeout = aiohttp.ClientTimeout(total=timeout_s)
-    own = _session is None or _session.closed
-    sess = aiohttp.ClientSession() if own else _session
+    own = client.session is None or client.session.closed
+    sess = aiohttp.ClientSession() if own else client.session
     try:
         payload = {"params": _query_safe_params(params)} if method == "get" else {"json": params}
         async with sess.request(method.upper(), url, headers=headers, timeout=timeout, allow_redirects=False, **payload) as res:
