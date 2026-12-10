@@ -9,6 +9,10 @@
  *
  * 重入保护：发送链路是长任务（搜歌 + 下载 + 发语音可以到几十秒），ticker 30s
  * 一跳必须防叠 —— `running` 锁住了就跳过这一跳，下一跳自然会补上。
+ *
+ * 并发模型：同一群的到期任务严格串行（群内消息顺序要稳定），不同群之间有限
+ * 并发（默认 3 群并行），一个群的长下载不再拖住其他群的整点任务。每个任务
+ * 还有超时护栏：超时只停止等待并记录失败，不强行取消底层发送，避免半截语音。
  */
 import { logInfo, logWarn, logError } from './log.js';
 import { invoke, replySafe } from './async.js';
@@ -19,28 +23,59 @@ import { groupEventOf } from './bridge.js';
 import { dueSchedules, dayKey, diffNewSongs } from './extras.js';
 let started = false;
 let running = false;
+let timer = null;
+let runningTick = null;
+/** 跨群并发上限；同群永远串行。 */
+const MAX_GROUP_CONCURRENCY = 3;
+/** 单任务默认超时；可在配置里用 scheduleJobTimeoutMs 覆盖（毫秒）。 */
+const DEFAULT_JOB_TIMEOUT_MS = 120_000;
 /** 启动滴答器（幂等；index.js 在应用加载完后调一次） */
 export function startScheduler() {
     if (started)
         return;
     started = true;
-    const timer = setInterval(() => {
+    timer = setInterval(() => {
         invoke(tick).catch((err) => logError(`[qqmusic] 调度器异常: ${err?.message || err}`, err));
     }, 30_000);
     timer.unref?.();
     logInfo('[qqmusic] 定时调度器已启动（定时点歌 / 歌手新歌订阅）');
 }
+/** 停止滴答器并等待进行中的一跳结束（幂等；测试/插件卸载时统一清理）。 */
+export async function stopScheduler() {
+    started = false;
+    if (timer) {
+        clearInterval(timer);
+        timer = null;
+    }
+    if (runningTick)
+        await runningTick.catch(() => { }); // async-ok: runningTick 只会来自 async IIFE
+}
 async function tick() {
     if (running)
         return;
     running = true;
-    try {
-        await runDueSchedules();
-        await runSubScan();
-    }
-    finally {
-        running = false;
-    }
+    runningTick = (async () => {
+        try {
+            await runDueSchedules();
+            await runSubScan();
+        }
+        finally {
+            running = false;
+            runningTick = null;
+        }
+    })();
+    return runningTick;
+}
+/** 给长链路加护栏：超时后放弃等待并报错，但不取消底层发送（发一半比卡死更糟）。 */
+function withTimeout(promise, ms, label) {
+    if (!(ms > 0))
+        return promise;
+    let timeoutId;
+    const timeout = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error(`${label}超过 ${Math.round(ms / 1000)}s 未完成`)), ms);
+    });
+    timeoutId.unref?.();
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timeoutId));
 }
 // ──────────── 定时点歌 ────────────
 async function runDueSchedules() {
@@ -56,17 +91,34 @@ async function runDueSchedules() {
     for (const job of due)
         job.lastDate = dayKey();
     saveStore(store);
+    // 按群分组：同群队列串行消费，不同群由固定数量的 worker 并行消费。
+    const groups = new Map();
     for (const job of due) {
-        try {
-            const r = await fireSchedule(job);
-            if (!r.ok && r.reason === 'offline') {
-                logWarn(`[qqmusic] 定时点歌 ${job.time}（群 ${job.groupId}）：找不到在线的 bot / 不在群里，今天先不发`);
+        const key = String(job.groupId ?? '');
+        if (!groups.has(key))
+            groups.set(key, []);
+        groups.get(key).push(job);
+    }
+    const queue = [...groups.values()];
+    const timeoutCfg = Number(getCfg().scheduleJobTimeoutMs) > 0 ? Number(getCfg().scheduleJobTimeoutMs) : 0;
+    const timeoutMs = timeoutCfg > 0 ? timeoutCfg : DEFAULT_JOB_TIMEOUT_MS;
+    const workers = Array.from({ length: Math.min(MAX_GROUP_CONCURRENCY, queue.length) }, async () => {
+        while (queue.length) {
+            const jobs = queue.shift();
+            for (const job of jobs) {
+                try {
+                    const r = await withTimeout(fireSchedule(job), timeoutMs, `定时点歌（${job.groupId} ${job.time}）`);
+                    if (!r.ok && r.reason === 'offline') {
+                        logWarn(`[qqmusic] 定时点歌 ${job.time}（群 ${job.groupId}）：找不到在线的 bot / 不在群里，今天先不发`);
+                    }
+                }
+                catch (err) {
+                    logError(`[qqmusic] 定时点歌执行失败（${job.groupId} ${job.time}）: ${err?.message || err}`, err);
+                }
             }
         }
-        catch (err) {
-            logError(`[qqmusic] 定时点歌执行失败（${job.groupId} ${job.time}）: ${err?.message || err}`, err);
-        }
-    }
+    });
+    await Promise.all(workers);
 }
 /** 播放链解析（与 apps/song.js 的 resolvePlay 同口径；scheduler 不能 import apps） */
 async function resolvePlayFor(song, cfg, userKey) {

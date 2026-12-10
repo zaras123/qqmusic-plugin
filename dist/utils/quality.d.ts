@@ -18,6 +18,17 @@ export declare const QUALITY_LADDER: readonly string[];
 export declare const QUALITY_LABEL: Readonly<{
     auto: "自动适配";
 }>;
+/**
+ * 音质名按**这个平台自己的口径**（QQ 只是结构参考，不是通用叫法）
+ *
+ * 优先级：API 回的 `qualityLabel`（各平台原生名，如「网易云 无损」「B站 FLAC 无损」）
+ * → `qualityOptions` 里按 value 匹配出的 label → `QUALITY_LABEL`（QQ 官方表，最后兜底）
+ * → 原样回显。别拿 QQ 表去套外部平台：会把 lossless 显示成英文、把酷狗 flac 显示成「无损 FLAC」。
+ *
+ * @param play /song/url 的响应（或其 raw）
+ * @returns 展示用音质名（空串=没信息）
+ */
+export declare function platformQualityLabel(play: any): any;
 /** 调试：摘要 size_new 与经典字段（仅用于日志） */
 export declare function summarizeFileSizes(file?: {}): {
     flac?: undefined;

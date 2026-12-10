@@ -137,10 +137,17 @@ export const PLATFORMS = Object.freeze([
                 keys: 'SESSDATA',
             },
         },
-        // 与 API `QUALITY_OPTIONS.bilibili` 对齐；flac 要大会员账号，API 侧会按"有没有配 SESSDATA"复核
+        // 与 API `QUALITY_OPTIONS.bilibili` 对齐（2026-12-11 大会员账号真人登录实测）：
+        //   匿名固定三条 30280=192K AAC-LC / 30232=132K AAC-LC / 30216=64K HE-AAC；
+        //   大会员且**该视频有轨**时：dash.flac.audio 30251=FLAC（1367~2973kbps，fLaC）、
+        //   dash.dolby.audio 30250=杜比全景声（1025kbps，ec-3）。
+        //   ⚠️ FLAC/杜比按视频下发（普通 MV 常没有）；点名 flac/dolby 没账号时 API 只回实际档位（不假开关）。
         qualities: [
             { value: 'auto', label: '自动（该平台最高可用）' },
+            { value: '64', label: '64K' },
+            { value: '132', label: '132K' },
             { value: '192', label: '192K（免登录最高档）' },
+            { value: 'dolby', label: '杜比全景声（要大会员）' },
             { value: 'flac', label: 'FLAC 无损（要大会员）' },
         ],
     },

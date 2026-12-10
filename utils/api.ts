@@ -8,6 +8,7 @@ import {
   QUALITY_LABEL,
   QUALITY_LADDER,
   summarizeFileSizes,
+  platformQualityLabel,
 } from './quality.js'
 import { logInfo, logWarn } from './log.js'
 import { resolvePublicAccount } from './account.js'
@@ -819,7 +820,7 @@ export async function songUrlBest(
       ...r,
       quality: r.quality,
       qualityLabel: isExt
-        ? r.qualityLabel || r.quality || '128k'
+        ? platformQualityLabel(r) || '128k'
         : r.qualityLabel || QUALITY_LABEL[r.quality] || r.quality,
       mediaId: r.mediaId || realMedia,
       adaptedFrom: preferred,

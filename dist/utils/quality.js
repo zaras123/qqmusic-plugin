@@ -40,6 +40,32 @@ export const QUALITY_LABEL = Object.freeze({
     auto: '自动适配',
     ...Object.fromEntries(QQMUSIC_QUALITY_LIST.filter((i) => i.value !== 'auto').map((i) => [i.value, i.label])),
 });
+/**
+ * 音质名按**这个平台自己的口径**（QQ 只是结构参考，不是通用叫法）
+ *
+ * 优先级：API 回的 `qualityLabel`（各平台原生名，如「网易云 无损」「B站 FLAC 无损」）
+ * → `qualityOptions` 里按 value 匹配出的 label → `QUALITY_LABEL`（QQ 官方表，最后兜底）
+ * → 原样回显。别拿 QQ 表去套外部平台：会把 lossless 显示成英文、把酷狗 flac 显示成「无损 FLAC」。
+ *
+ * @param play /song/url 的响应（或其 raw）
+ * @returns 展示用音质名（空串=没信息）
+ */
+export function platformQualityLabel(play) {
+    if (!play || typeof play !== 'object')
+        return '';
+    const label = String(play.qualityLabel || '').trim();
+    if (label)
+        return label;
+    const q = String(play.quality || '').trim();
+    if (!q)
+        return '';
+    for (const opt of play.qualityOptions || []) {
+        if (opt && typeof opt === 'object' && String(opt.value || '').trim().toLowerCase() === q.toLowerCase()) {
+            return String(opt.label || q);
+        }
+    }
+    return QUALITY_LABEL[q] || q;
+}
 /** 调试：摘要 size_new 与经典字段（仅用于日志） */
 export function summarizeFileSizes(file = {}) {
     if (!file || typeof file !== 'object')

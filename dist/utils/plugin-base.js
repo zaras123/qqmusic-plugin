@@ -5,6 +5,7 @@
  * node-karin 时退到本地 stub。这里不依赖其它框架的插件基类路径。
  */
 import { hardenInstance } from './async.js';
+import { logWarn } from './log.js';
 let cached = null;
 let pending = null;
 let karinHost = false;
@@ -25,18 +26,39 @@ function makeStub() {
     Object.defineProperty(PluginStub, '__qqmStub', { value: true, enumerable: false });
     return PluginStub;
 }
+/** 只有显式测试模式才允许离线 stub，防止正式环境把依赖问题静默掉。 */
+const STUB_ENV = 'QQM_ALLOW_STUB_BASE';
 async function doLoad() {
+    let loadError;
     try {
         const karin = await import('node-karin');
         if (karin?.Plugin) {
             karinHost = true;
             return karin.Plugin;
         }
+        loadError = new Error('node-karin 已可加载，但未导出 Plugin 基类');
     }
     catch {
-        /* 离线测试 / 预览 */
+        loadError = new Error('无法解析 node-karin 模块');
     }
-    return makeStub();
+    const testMode = process.env[STUB_ENV] === '1' || process.env.NODE_ENV === 'test';
+    if (testMode)
+        return makeStub();
+    const detail = loadError instanceof Error ? loadError.message : String(loadError);
+    throw new Error(`[qqmusic] 加载 node-karin 的 Plugin 基类失败（${detail}）。` +
+        `正式环境请确认插件已放到 Karin 插件目录、node-karin 可解析且版本 >=1.18；` +
+        `离线测试/预览需显式设置 ${STUB_ENV}=1。Node ${process.version}`, { cause: loadError });
+}
+/** 预加载失败不影响后续显式重试，但必须留下诊断信息。 */
+function preloadDiagnostics(err) {
+    const message = err instanceof Error ? err.message : String(err);
+    try {
+        logWarn(`插件基类预加载失败（稍后会随首次加载重试）: ${message}`);
+    }
+    catch {
+        /* 日志系统尚未就绪时至少保证抛出过错误 */
+        console.warn?.(`[qqmusic-plugin] 插件基类预加载失败: ${message}`);
+    }
 }
 function wrapBase(Base) {
     const isStub = Boolean(Base?.__qqmStub);
@@ -105,5 +127,5 @@ export function pluginBaseSync() {
 export function isStubBase() {
     return Boolean(cached?.__qqmStub);
 }
-loadPluginBase().catch(() => { });
+loadPluginBase().catch(preloadDiagnostics);
 //# sourceMappingURL=plugin-base.js.map
