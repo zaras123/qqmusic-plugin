@@ -43,6 +43,14 @@ delivery = importlib.import_module(f"{NAME}.delivery")
 library_web = importlib.import_module(f"{NAME}.library_web")
 
 
+def test_tmp_dir():
+    """测试用临时目录：默认仓库 temp/；设 QQM_TEST_TMP 可改（只读/受限环境用）。"""
+    override = os.environ.get("QQM_TEST_TMP")
+    target = Path(override) if override else (ROOT / "temp")
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
 class FakeEvent:
     def __init__(self, text="", *, platform="webchat", group="g", sender="u", admin=False, bot=None):
         self.message_str, self.platform, self.group = text, platform, group
@@ -98,7 +106,7 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf8"))
         self.calls, self.kv = [], {}
-        self.tmp = tempfile.TemporaryDirectory(dir=ROOT / "temp")
+        self.tmp = tempfile.TemporaryDirectory(dir=test_tmp_dir())
         self.addCleanup(self.tmp.cleanup)
         wav = BytesIO()
         with wave.open(wav, "wb") as fh:

@@ -67,7 +67,7 @@
       "hires Hi-Res",
       "atmos 臻品全景声",
       "master 臻品母带",
-      "atmos_master 臻品母带2.0"
+      "atmos_master 臻品母带4.0"
     ],
     "hint": "auto 自动匹配歌曲最高可用音质并逐级降级；其余为指定最高档位。也可用指令 #qqm 音质 <档位> 修改。"
   },
@@ -278,7 +278,7 @@
   },
   "neteaseQuality": {
     "type": "string",
-    "description": "netease 音质",
+    "description": "网易云 音质（档位名按网易云自己的口径）",
     "default": "auto",
     "options": [
       "auto",
@@ -286,29 +286,56 @@
       "exhigh",
       "lossless",
       "hires"
+    ],
+    "labels": [
+      "auto 自动适配",
+      "standard 标准 128K",
+      "exhigh 极高 320K",
+      "lossless 无损",
+      "hires Hi-Res"
     ]
   },
   "kuwoQuality": {
     "type": "string",
-    "description": "kuwo 音质",
+    "description": "酷我 音质（档位名按酷我自己的口径）",
     "default": "auto",
     "options": [
-      "auto"
+      "auto",
+      "128",
+      "320",
+      "flac"
+    ],
+    "labels": [
+      "auto 自动适配",
+      "128 标准 128K",
+      "320 极高 320K",
+      "flac FLAC 无损"
     ]
   },
   "bilibiliQuality": {
     "type": "string",
-    "description": "bilibili 音质",
+    "description": "B站 音质（档位名按 B站 自己的口径）",
     "default": "auto",
     "options": [
       "auto",
+      "64",
+      "132",
       "192",
+      "dolby",
       "flac"
+    ],
+    "labels": [
+      "auto 自动适配",
+      "64 64K",
+      "132 132K",
+      "192 192K（免登录最高档）",
+      "dolby 杜比全景声（要大会员）",
+      "flac FLAC 无损（要大会员）"
     ]
   },
   "kugouQuality": {
     "type": "string",
-    "description": "kugou 音质",
+    "description": "酷狗 音质（档位名按酷狗自己的口径）",
     "default": "auto",
     "options": [
       "auto",
@@ -316,60 +343,91 @@
       "320",
       "flac",
       "hires"
+    ],
+    "labels": [
+      "auto 自动适配",
+      "128 标准 128K",
+      "320 极高 320K",
+      "flac 无损 FLAC",
+      "hires Hi-Res"
     ]
   },
   "qishuiQuality": {
     "type": "string",
-    "description": "qishui 音质",
+    "description": "汽水 音质（档位名按汽水自己的口径）",
     "default": "auto",
     "options": [
       "auto",
-      "128",
-      "256",
-      "flac"
+      "highest",
+      "lossless",
+      "hires"
+    ],
+    "labels": [
+      "auto 自动适配",
+      "highest 免费最高档",
+      "lossless 无损（要会员）",
+      "hires Hi-Res（要会员）"
     ]
   },
   "miguQuality": {
     "type": "string",
-    "description": "migu 音质",
+    "description": "咪咕 音质（档位名按咪咕自己的口径）",
     "default": "auto",
     "options": [
       "auto",
-      "128",
-      "320",
-      "flac"
+      "PQ",
+      "HQ",
+      "SQ"
+    ],
+    "labels": [
+      "auto 自动适配",
+      "PQ PQ 128K",
+      "HQ HQ 320K（要 VIP）",
+      "SQ SQ 无损（要 VIP）"
     ]
   },
   "youtubeQuality": {
     "type": "string",
-    "description": "youtube 音质",
+    "description": "YouTube 音质（API 未登记固定档位，auto=自动适配最高可用）",
     "default": "auto",
     "options": [
       "auto"
+    ],
+    "labels": [
+      "auto 自动适配"
     ]
   },
   "appleQuality": {
     "type": "string",
-    "description": "apple 音质",
+    "description": "Apple Music 音质（API 未登记固定档位，auto=自动适配最高可用）",
     "default": "auto",
     "options": [
       "auto"
+    ],
+    "labels": [
+      "auto 自动适配"
     ]
   },
   "jiosaavnQuality": {
     "type": "string",
-    "description": "jiosaavn 音质",
+    "description": "JioSaavn 音质（API 未登记固定档位，auto=自动适配最高可用）",
     "default": "auto",
     "options": [
       "auto"
+    ],
+    "labels": [
+      "auto 自动适配"
     ]
   },
   "audiusQuality": {
     "type": "string",
-    "description": "audius 音质",
+    "description": "Audius 音质（API 未登记固定档位，auto=自动适配最高可用）",
     "default": "auto",
     "options": [
       "auto"
+    ],
+    "labels": [
+      "auto 自动适配"
     ]
   },
   "renderFontPath": {

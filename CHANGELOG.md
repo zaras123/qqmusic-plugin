@@ -2,6 +2,16 @@
 
 这里只记录 AstrBot 分支的版本；Karin 与 Yunzai 的历史不计入。
 
+## v2.1.33
+
+多平台音质档位与命名口径（2026-12-11）。
+
+- B站 档位补全：按大会员账号真人登录实测登记 auto/64/132/192/dolby/flac 六档（30280=192K AAC-LC、30232=132K、30216=64K HE-AAC、大会员按视频下发 30251=FLAC 1367~2973kbps、dash.dolby.audio 30250=杜比全景声 1025kbps），此前只有 192/flac 两档；点名档位走偏好表，缺轨按表回落。
+- 音质名按**平台自己的口径**：`quality.py` 新增 `platform_quality_label` 与 `requested_quality_label`——外平台显示原生档位名（网易云「无损」、B站「杜比全景声（要大会员）」），不再拿 QQ 表套所有平台，也不再回显英文档位值；失败/降级回显同样从 API 回包的 qualityOptions 取平台名（不抄第二份档位表）。
+- `_conf_schema.json` 各平台档位选项按自家口径修正：汽水 highest/lossless/hires、咪咕 PQ/HQ/SQ、酷我 128/320/flac（此前是点了也落不下去的旧值）；QQ 侧同步官方改名「臻品母带4.0」。
+- 配套 API（qqmusic-api-enhanced）同步：`/song/url` 回 qualityLabel 与全档位 qualityOptions，外平台失败回包也带档位清单；新增 `GET /song/quality` 档位菜单目录（零 vkey 请求）。
+- 测试：新增 `tests/test_quality_labels.py`（8 项）；临时目录支持 `QQM_TEST_TMP` 覆盖，受限环境可跑全量；真实 AstrBot 4.29.4 下 134 项回归全部通过（含发布不变量）。
+
 ## v2.1.32
 
 登录/状态域拆分、API 客户端实例化与渲染资源缓存（2026-12-10）。

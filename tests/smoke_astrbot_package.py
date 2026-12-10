@@ -118,8 +118,10 @@ async def smoke():
 def main(argv):
     package = Path(argv[1]).resolve()
     checkout = Path(__file__).resolve().parents[1]
-    (checkout / "temp").mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="astrbot-package-", dir=checkout / "temp") as runtime:
+    # 运行时目录：默认仓库 temp/；设 QQM_TEST_TMP 可改（只读/受限环境用）
+    runtime_dir = Path(os.environ["QQM_TEST_TMP"]) if os.environ.get("QQM_TEST_TMP") else (checkout / "temp")
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="astrbot-package-", dir=runtime_dir) as runtime:
         root = Path(runtime)
         plugins = root / "data" / "plugins"
         plugins.mkdir(parents=True)

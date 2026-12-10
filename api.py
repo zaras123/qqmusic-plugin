@@ -6,7 +6,7 @@ from typing import Any
 
 import aiohttp
 
-from .quality import QUALITY_LABEL
+from .quality import platform_quality_label
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -526,7 +526,9 @@ async def song_url_best(
     result = await song_url(songmid, type_=(quality or "auto").lower(),
                             media_id=media_id, user_key=user_key, source=source, fallback=fallback)
     if result.get("url"):
-        result["qualityLabel"] = QUALITY_LABEL.get(result["quality"], result["quality"])
+        # 音质名按**平台自己的口径**：API 已回 qualityLabel / qualityOptions（各平台
+        # 原生档位名）。QQ 表只是老 API 的兜底，别拿它覆盖外部平台的名字。
+        result["qualityLabel"] = platform_quality_label(result)
         return result
     raise ApiError(result.get("tip") or "当前账号未取得播放链接", payload=result.get("raw"), pay=result.get("pay"))
 

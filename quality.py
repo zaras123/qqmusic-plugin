@@ -41,6 +41,53 @@ QUALITY_LABEL.update(
 )
 
 
+def platform_quality_label(play: dict) -> str:
+    """按**这个平台自己的口径**取音质名。
+
+    优先级：
+    1. API 回的 `qualityLabel`（外部平台 `/song/url` 外部分支本来就带，
+       形如「网易云 lossless」；QQ 曲由 API 按官方档位名给）
+    2. API 回的 `qualityOptions` 里按 value 匹配出的 label（QQ 曲全档位都带中文名）
+    3. `QUALITY_LABEL`（QQ 官方表，只在老版本 API 两者都缺时兜底）
+    4. 原样回显（别硬翻成别的平台叫法）
+
+    ⚠️ 背景：QQ 的档位名（臻品母带4.0/无损 FLAC…）只是**结构参考**。
+    外部平台各有自己的档位名（网易云 lossless、酷狗 flac、咪咕 SQ、B站 192K…），
+    拿 QQ 表去套会把「lossless」显示成英文、把酷狗 flac 显示成「无损 FLAC」。
+    """
+    if not isinstance(play, dict):
+        return ""
+    label = str(play.get("qualityLabel") or "").strip()
+    if label:
+        return label
+    q = str(play.get("quality") or "").strip()
+    if not q:
+        return ""
+    for opt in play.get("qualityOptions") or []:
+        if isinstance(opt, dict) and str(opt.get("value") or "").strip().lower() == q.lower():
+            return str(opt.get("label") or q)
+    return QUALITY_LABEL.get(q, q)
+
+
+def requested_quality_label(quality: str, payload=None) -> str:
+    """失败/异常回显用的音质名 —— 一样按**平台自己的口径**。
+
+    取链失败时没有"实际档位"可报，但要报"用户点了哪一档"。这个名字从哪来：
+    API 的失败回包也带 `qualityOptions`（各平台原生档位名，QQ 曲与外部曲都有），
+    按请求档位从里面取 label；兼容 ApiError.payload 的 `{raw: 回包}` 形状。
+    取不到才回落 QQ 表 / 原值。
+
+    ⚠️ 这就是"不抄第二份档位表"的解法：名字始终来自 API 回的清单，
+    插件只负责按 value 查表（和 platform_quality_label 同一个优先级思路）。
+    """
+    src = payload if isinstance(payload, dict) else {}
+    inner = src.get("raw") if isinstance(src.get("raw"), dict) else src
+    options = inner.get("qualityOptions")
+    if not options:
+        options = src.get("qualityOptions")
+    return platform_quality_label({"quality": quality, "qualityOptions": options})
+
+
 def _num(v: Any) -> float:
 
     if v is None or isinstance(v, (list, dict)):

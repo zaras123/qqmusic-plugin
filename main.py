@@ -18,7 +18,7 @@ from astrbot.api.star import Context, Star, StarTools
 from . import api as qqapi
 from . import cards as cardlib
 from .delivery import deliver_song, send_native_music_card
-from .quality import QUALITY_LABEL
+from .quality import QUALITY_LABEL, platform_quality_label, requested_quality_label
 from .astrbot_transport import SHARE, inbound_segments, send_chain
 from .render import Renderer
 from .features import EXTRA_RE, FeatureCommands, external_ref
@@ -232,8 +232,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             return {
                 "url": play.get("url", ""),
                 "quality": play.get("quality"),
-                "qualityLabel": play.get("qualityLabel")
-                or self._quality_label(play.get("quality")),
+                "qualityLabel": platform_quality_label(play),
                 "mvVid": play.get("mvVid") or song.get("mvVid") or "",
                 "raw": play, "userKey": user_key,
             }
@@ -241,7 +240,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             return {
                 "url": "",
                 "quality": quality,
-                "qualityLabel": self._quality_label(quality),
+                # 失败回显也按平台自己的口径：从 API 失败回包的 qualityOptions 里
+                # 按请求档位取原生名（B站 dolby → 「杜比全景声（要大会员）」，
+                # 网易云 lossless → 「无损」），取不到才回落 QQ 表/原值
+                "qualityLabel": requested_quality_label(quality, getattr(e, "payload", None)),
                 "error": str(e),
                 "raw": getattr(e, "payload", None),
             }
@@ -1807,17 +1809,18 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 play = {
                     "url": play.get("url", ""),
                     "quality": play.get("quality"),
-                    "qualityLabel": play.get("qualityLabel")
-                    or self._quality_label(play.get("quality", "")),
+                    "qualityLabel": platform_quality_label(play),
                     "raw": play,
                 }
             except Exception as err:
                 self._log_warn(f"播放链: {err}")
                 play["error"] = str(err)
 
+        # 成功优先用 API 回的 qualityLabel；失败时从 raw（失败回包）的 qualityOptions
+        # 里按平台原生名取请求档位 —— 都不行才原样，别把英文档位值甩给用户
         q_label = (
             play.get("qualityLabel")
-            or self._quality_label(play.get("quality", ""))
+            or requested_quality_label(play.get("quality", ""), play.get("raw"))
             or ""
         )
         prefix = cfg.get("identifyPrefix") or "识别："

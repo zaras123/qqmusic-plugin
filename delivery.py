@@ -12,7 +12,7 @@ import aiohttp
 from astrbot.api.message_components import File, Record
 
 from . import api as qqapi
-from .quality import QUALITY_LABEL
+from .quality import platform_quality_label
 from .astrbot_transport import onebot, supports
 from .features import safe_page
 
@@ -287,7 +287,8 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
     if not page and source == "qq" and re.fullmatch(r"[A-Za-z0-9]+", mid):
         page = f"https://y.qq.com/n/ryqq/songDetail/{mid}"
     text = f"{'试听 · ' if preview else ''}{title} - {singer}"
-    label = play.get("qualityLabel") or QUALITY_LABEL.get(play.get("quality")) or play.get("quality")
+    # 音质名按平台自己的口径（QQ 表只兜底）；外部曲目别显示成 QQ 叫法或英文档位值
+    label = platform_quality_label(play)
     if label and not preview:
         text += f" · {label}"
     text = text if cfg.get("sendTextInfo", True) and not options.get("skipTextInfo") else ""

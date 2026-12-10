@@ -1,6 +1,7 @@
 """Release invariants: runtime is Python; WebUI/theme assets live in allowlisted folders."""
 import ast
 import importlib.util
+import os
 import subprocess
 import tempfile
 import unittest
@@ -72,8 +73,9 @@ class SourceBoundary(unittest.TestCase):
         updater = run_path(str(ROOT / "updater.py"))
         validate = updater["validate_release_notes"]
         self.assertNotEqual(validate(ROOT), "unknown")
-        scratch = ROOT / "temp"
-        scratch.mkdir(exist_ok=True)
+        # 临时目录：默认仓库 temp/；设 QQM_TEST_TMP 可改（只读/受限环境用）
+        scratch = Path(os.environ["QQM_TEST_TMP"]) if os.environ.get("QQM_TEST_TMP") else (ROOT / "temp")
+        scratch.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=scratch) as path:
             root = Path(path)
             (root / "metadata.yaml").write_text("version: 'v2.1.19'\nshort_desc: 点歌与本地图卡\n", encoding="utf8")

@@ -5,7 +5,7 @@ desc: |
   对接 qqmusic-api-enhanced，支持多音源点歌、歌词、MV、音乐分享解析、演出票务和定时点歌。
   提供标准 MCP 工具服务，复用框架已配置的模型查询信息、搜索歌曲和向当前私聊/群聊点歌；不开放凭据；仅主人确认后可切换全局音源。
   卡片与 Yunzai/Karin 共用四套 HTML 主题，浏览器缺失时回退本地绘图；语音、视频与文件按适配器能力投递。
-version: v2.1.32
+version: v2.1.33
 author: zaras123
 repo: https://github.com/zaras123/astrbot_plugin_qqmusic
 astrbot_version: ">=4.29.4,<5"
