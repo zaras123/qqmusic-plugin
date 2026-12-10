@@ -2,6 +2,14 @@
 
 这里只记录本框架分支的近期改动，不复制其他框架的历史。
 
+## v2.1.33
+
+多平台音质档位与命名口径（2026-12-11）。
+
+- B站 档位补全（大会员账号真人登录实测）：`platforms.js` 登记 auto/64/132/192/dolby/flac 六档（30280=192K AAC-LC、30232=132K、30216=64K HE-AAC、大会员按视频下发 30251=FLAC 1367~2973kbps、dash.dolby.audio 30250=杜比全景声 1025kbps），此前仅 192/flac 两档；锅巴档位选择器随之更新。
+- 音质名按平台自己的口径：`quality.js` 新增 `platformQualityLabel`，`api.js` 外部分支改用它（API qualityLabel → qualityOptions 按 value 匹配 → QQ 表兜底 → 原样），不再把 lossless 显示成英文或套 QQ 叫法。
+- 回归：新增 `scripts/test-quality-labels.mjs`（5 项，已纳入 run-tests）；跨仓库传输检查 `check-plugin-song-url.cjs` 的快照补上 local 参数（6 个 redirect 用例转绿）；全量 8/8 通过。
+
 ## v2.1.32
 
 存储一致性与调度并发（2026-12-10）。

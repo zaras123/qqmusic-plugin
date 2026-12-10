@@ -1369,9 +1369,9 @@ function v2Check(name, got, want) {
       /要账号|要会员/.test(JSON.stringify(P.platformQualities('netease'))) && /要账号|要会员/.test(JSON.stringify(P.platformQualities('kugou'))),
       true
     )
-    // 酷我/YouTube 是真·单档（给选择器只会骗人）；B站 2026-09-24 起有 192/flac 两档
+// 酷我/YouTube 是真·单档（给选择器只会骗人）；B站 2026-12-11 大会员账号真人登录实测补全六档
     v2Check('锅巴：单档平台只给"自动"（酷我/YouTube 这类）', [P.platformHasQualityChoice('kuwo'), P.platformHasQualityChoice('youtube')].join(','), 'false,false')
-    v2Check('锅巴：B站 的档位选择器有 192 与 flac 两档（与 API QUALITY_OPTIONS 对齐）', P.platformQualities('bilibili').map((x) => x.value).join(','), 'auto,192,flac')
+v2Check('锅巴：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（auto/64/132/192/dolby/flac）', P.platformQualities('bilibili').map((x) => x.value).join(','), 'auto,64,132,192,dolby,flac')
     // ── 前缀识别（外源曲不能被当成 QQ 曲）──
     v2Check(
       '前缀认平台：把所有外源前缀都覆盖到（别只认 ne_/kw_/bi_）',
