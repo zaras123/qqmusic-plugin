@@ -210,7 +210,7 @@ async function runSubScan() {
       updateStore((latest) => {
         const target = findActiveSubscription(latest, sub)
         if (!target) return false
-        target.songs = mergeSongs(target.songs, current, 60)
+        if (!failed) target.songs = mergeSongs(target.songs, news.length ? news.slice(0, 3) : current, 60)
         target.lastCheckAt = Date.now()
         if (failed) {
           target.enabled = false
@@ -276,6 +276,7 @@ async function pushNewSongs(sub, news) {
   try {
     // 列表卡优先（与点歌同一套「图失败→文本」出口；合成事件下渲染不依赖消息事件）
     const { replyListCardOrText } = await import('./common.js')
+    if (!findActiveSubscription(loadStore(), sub)) return false
     return await replyListCardOrText(e, {
       title: `${sub.singerName} 更新了 ${news.length} 首`,
       list: news,
@@ -285,6 +286,7 @@ async function pushNewSongs(sub, news) {
     })
   } catch (err) {
     logWarn(`[qqmusic] 订阅推送渲染失败，回退纯文本: ${err?.message || err}`)
+    if (!findActiveSubscription(loadStore(), sub)) return false
     return replySafe(e, text, { tag: '订阅推送' })
   }
 }

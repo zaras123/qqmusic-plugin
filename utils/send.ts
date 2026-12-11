@@ -1006,6 +1006,12 @@ async function downloadUrlFor(play, userKey = '') {
  * 综合发送（点歌 / 卡片解析共用）
  * 流程: (可选文案/音乐卡) → 下载 → 语音 → 群文件
  */
+function publishMcpDelivery<T extends { ok: boolean; downloaded?: boolean }>(e: any, result: T): T & { audioSent: boolean } {
+  const receipt = { ...result, audioSent: result.ok === true && result.downloaded === true }
+  e.qqmusicMcpReceipt?.(receipt)
+  return receipt
+}
+
 export async function deliverSong(e, song, play, options = {}) {
   play = { ...(play?.raw?.url ? play.raw : {}), ...play }
   const cfg = getCfg()
@@ -1089,14 +1095,14 @@ export async function deliverSong(e, song, play, options = {}) {
     })
   }
 
-  if (!play?.url) return { ok: false, reason: 'no_url', adapter: adapter.kind }
+  if (!play?.url) return publishMcpDelivery(e, { ok: false, reason: 'no_url', adapter: adapter.kind })
 
   const needDownload = cfg.sendVocal || cfg.uploadFile
   if (!needDownload) {
     // 只发文案/音乐卡也属于「发出去了」，同样同步一起听
     await syncTogetherAfterSend(e, song, cfg)
     await recordStatsAfterSend(e, song, cfg)
-    return { ok: true, downloaded: false, adapter: adapter.kind }
+    return publishMcpDelivery(e, { ok: true, downloaded: false, adapter: adapter.kind })
   }
 
   let localPath = ''
@@ -1236,7 +1242,7 @@ export async function deliverSong(e, song, play, options = {}) {
      * 宁可什么都不发：上面那句回复已经说清失败原因了。
      */
     // 下载失败时无法验证完整性，不再让协议端发送未知音频。
-    return { ok: false, reason: 'download_fail', error: err.message, adapter: adapter.kind }
+    return publishMcpDelivery(e, { ok: false, reason: 'download_fail', error: err.message, adapter: adapter.kind })
   }
 
   let voiceDelivered = false
@@ -1453,7 +1459,7 @@ export async function deliverSong(e, song, play, options = {}) {
   }
 
   if (vocalError) {
-    return { ok: false, reason: 'vocal_prepare_fail', error: vocalError.message, adapter: adapter.kind }
+    return publishMcpDelivery(e, { ok: false, reason: 'vocal_prepare_fail', error: vocalError.message, adapter: adapter.kind })
   }
 
   if (!voiceDelivered && !fileDelivered && localPlayback && !localRecoveryAttempted && !repairState) {
@@ -1464,12 +1470,12 @@ export async function deliverSong(e, song, play, options = {}) {
       })
     } catch (err) { logWarn('本地发送失败后的官方回退失败：' + err.message) }
   }
-  if (!voiceDelivered && !fileDelivered) return { ok: false, reason: 'send_fail', downloaded: true, adapter: adapter.kind }
+  if (!voiceDelivered && !fileDelivered) return publishMcpDelivery(e, { ok: false, reason: 'send_fail', downloaded: true, adapter: adapter.kind })
 
   // 一起听：歌已经发出去了，再同步进群里的一起听（细节见 syncTogetherAfterSend）
   await syncTogetherAfterSend(e, song, cfg)
   // 听歌统计：同上，真的发出去了才记这一笔
   await recordStatsAfterSend(e, song, cfg)
 
-  return { ok: true, downloaded: true, path: localPath, size, adapter: adapter.kind }
+  return publishMcpDelivery(e, { ok: true, downloaded: true, path: localPath, size, adapter: adapter.kind })
 }

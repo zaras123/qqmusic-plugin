@@ -111,48 +111,24 @@ export declare function safeUploadFileName(filePathOrName: any, { asciiOnly }?: 
  * @param {string} [displayName] 群里显示的文件名；不传则从路径推断
  */
 export declare function uploadGroupFile(e: any, filePath: any, displayName: any): Promise<boolean>;
-/**
- * 综合发送（点歌 / 卡片解析共用）
- * 流程: (可选文案/音乐卡) → 下载 → 语音 → 群文件
- */
-export declare function deliverSong(e: any, song: any, play: any, options?: {}): Promise<{
-    ok: boolean;
+export declare function deliverSong(e: any, song: any, play: any, options?: {}): Promise<({
+    ok: false;
     reason: string;
     adapter: string;
-    downloaded?: undefined;
-    path?: undefined;
-    size?: undefined;
-    error?: undefined;
-} | {
-    reason?: undefined;
-    ok: boolean;
-    downloaded: boolean;
+} & {
+    audioSent: boolean;
+}) | ({
+    ok: true;
+    downloaded: false;
     adapter: string;
-    path?: undefined;
-    size?: undefined;
-    error?: undefined;
-} | {
-    ok: boolean;
-    reason: string;
-    error: any;
-    adapter: string;
-    downloaded?: undefined;
-    path?: undefined;
-    size?: undefined;
-} | {
-    ok: boolean;
-    reason: string;
-    downloaded: boolean;
-    adapter: string;
-    path?: undefined;
-    size?: undefined;
-    error?: undefined;
-} | {
-    reason?: undefined;
-    ok: boolean;
-    downloaded: boolean;
+} & {
+    audioSent: boolean;
+}) | ({
+    ok: true;
+    downloaded: true;
     path: string;
     size: number;
     adapter: string;
-    error?: undefined;
-}>;
+} & {
+    audioSent: boolean;
+})>;

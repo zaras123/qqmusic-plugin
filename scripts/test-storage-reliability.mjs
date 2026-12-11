@@ -113,3 +113,34 @@ for (const remove of [false, true]) {
     if (!remove) assert.ok(state.subs[0].lastCheckAt > 0)
   })
 }
+
+test('failed push keeps new songs unseen after disabling', async t => {
+  const f=await fixture(t)
+  f.store.saveStore({subs:[sub('first')],schedules:[]})
+  const api=await f.load('utils/api.js')
+  api.setSingerSongs(async()=>({list:[{songmid:'new'},{songmid:'known'}]}))
+  const scheduler=await f.load('utils/scheduler.js')
+  let fire
+  const timer=t.mock.method(globalThis,'setInterval',fn=>{fire=fn;return {unref(){}}})
+  scheduler.startScheduler();timer.mock.restore()
+  fire();await (await f.load('utils/async.js')).lastTick
+  const saved=f.store.loadStore().subs[0]
+  assert.equal(saved.enabled,false)
+  assert.deepEqual(saved.songs.map(s=>s.songmid),['known'])
+})
+test('only the three actually announced songs become known', async t => {
+  const f=await fixture(t)
+  f.put('utils/bridge.js','export const groupEventOf=async()=>({})')
+  // main groupEventOf is synchronous; a plain object is valid for both implementations.
+  f.put('utils/bridge.js','export const groupEventOf=()=>({})')
+  f.store.saveStore({subs:[sub('first')],schedules:[]})
+  const api=await f.load('utils/api.js')
+  api.setSingerSongs(async()=>({list:[1,2,3,4,5].map(i=>({songmid:'new'+i}))}))
+  const scheduler=await f.load('utils/scheduler.js')
+  let fire
+  const timer=t.mock.method(globalThis,'setInterval',fn=>{fire=fn;return {unref(){}}})
+  scheduler.startScheduler();timer.mock.restore()
+  fire();await (await f.load('utils/async.js')).lastTick
+  const ids=f.store.loadStore().subs[0].songs.map(s=>s.songmid)
+  assert.deepEqual(ids,['new1','new2','new3','known'])
+})
