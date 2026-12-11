@@ -253,7 +253,7 @@ def _song_and_play(item: dict, user_key: str) -> tuple[dict, dict]:
 
 async def _fetch_item(plugin, item_id: str, user_key: str) -> dict:
     data = qqapi.unwrap_data(
-        await qqapi.request(
+        await qqapi.for_plugin(plugin).request(
             "/library/item", {"id": item_id}, user_key=user_key, shared=True
         )
     )
@@ -372,7 +372,7 @@ async def _search_handler(plugin):
     except (TypeError, ValueError):
         limit = 30
     try:
-        body = await qqapi.request(
+        body = await qqapi.for_plugin(plugin).request(
             "/library/list",
             {"q": q, "limit": limit, "offset": 0},
             "get",

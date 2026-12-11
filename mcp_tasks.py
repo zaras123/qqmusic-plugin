@@ -120,7 +120,7 @@ class SemanticTasks:
                 # Receipt is reserved BEFORE invoking any side effect. Cancellation cannot replay it.
                 receipt = []
                 self.cache[key] = (now, receipt)
-                from .mcp_host import EventMCPTool
+                from .mcp_host import EventMCPTool, PLAY_RESULT_CODES
                 for call in calls:
                     entry = {'tool':call['name'],'result':{'ok':False,'code':'UNCONFIRMED_NO_RETRY'}}
                     receipt.append(entry)
@@ -153,7 +153,7 @@ class SemanticTasks:
                 else:
                     code = failed.get('code')
                     safe_codes = {'DISABLED', 'NOT_CONNECTED', 'INVALID_ARGUMENT', 'CONTEXT_BIND_FAILED',
-                                  'CALL_FAILED_NO_RETRY', 'UNCONFIRMED_NO_RETRY'}
+                                  'CALL_FAILED_NO_RETRY', 'UNCONFIRMED_NO_RETRY'} | PLAY_RESULT_CODES
                     self.state = 'MCP任务失败：' + (code if isinstance(code, str) and code in safe_codes else 'BUSINESS_FAILED')
                 return receipt
             except asyncio.CancelledError:

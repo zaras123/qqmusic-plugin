@@ -110,7 +110,7 @@ class LoginDomain:
             self.config.save_config()
         meta = None
         try:
-            meta = await qqapi.pull_login_meta(user_key)
+            meta = await self._api.pull_login_meta(user_key)
         except Exception as e:
             self._log_warn(f"拉取登录态元信息失败: {e}")
         lines = ["✅ 登录成功"]
@@ -174,7 +174,7 @@ class LoginDomain:
         # 基线
         async def _baseline():
             try:
-                st = await qqapi.request("/login/status", {}, "get", user_key)
+                st = await self._api.request("/login/status", {}, "get", user_key)
                 d = (st or {}).get("data") or {}
                 task["statusBaseline"] = {
                     "uin": str(d.get("uin") or ""),
@@ -221,7 +221,7 @@ class LoginDomain:
                 # 之后必须为 false，否则后端会误判为"二维码被另一个 APP 扫描"。
                 is_first = task["pollCount"] == 0
                 task["pollCount"] += 1
-                body = await qqapi.request(
+                body = await self._api.request(
                     "/login/qr/check",
                     {
                         "qrcodeID": qrcode_id,
@@ -299,7 +299,7 @@ class LoginDomain:
                 ):
                     task["completeTried"] += 1
                     try:
-                        done = await qqapi.request(
+                        done = await self._api.request(
                             "/login/qr/complete",
                             {"qrcodeID": qrcode_id},
                             "post",
@@ -313,7 +313,7 @@ class LoginDomain:
                         pass
                 if task["notifiedScan"] and elapsed > 12 and task["statusBaseline"]:
                     try:
-                        st = await qqapi.request("/login/status", {}, "get", user_key)
+                        st = await self._api.request("/login/status", {}, "get", user_key)
                         d = (st or {}).get("data") or {}
                         base = task["statusBaseline"]
                         changed = (
@@ -368,14 +368,14 @@ class LoginDomain:
         api_ok = True
         api_error = ""
         try:
-            st = await qqapi.request("/login/status", {}, "get", user_key)
+            st = await self._api.request("/login/status", {}, "get", user_key)
             status = (st or {}).get("data") or {}
         except Exception as e:
             api_ok = False
             api_error = str(e)
             status = {"login": False}
         try:
-            c = await qqapi.user_cookie(user_key)
+            c = await self._api.user_cookie(user_key)
             cookie = (
                 (c or {}).get("server")
                 if isinstance((c or {}).get("server"), dict)
@@ -408,7 +408,7 @@ class LoginDomain:
         avatar_url = ""
         if logged_in and uin:
             try:
-                body = await qqapi.user_detail(uin, user_key)
+                body = await self._api.user_detail(uin, user_key)
                 d = qqapi.unwrap_data(body)
                 creator = d.get("creator") or d.get("base") or d
                 nickname = (
@@ -597,7 +597,7 @@ class LoginDomain:
                 return
             task["busy"] = True
             try:
-                body = await qqapi.request(
+                body = await self._api.request(
                     "/login/webqr/check", {"sessionId": session_id}, "get", user_key
                 )
                 data = (body or {}).get("data") or {}

@@ -10,10 +10,11 @@ import time
 from uuid import uuid4
 
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import Plain
+from astrbot.api.message_components import Plain, Record, File, Video
 
 from . import api
 from .delivery import deliver_song
+from .astrbot_transport import supports
 from .features import ALIAS
 
 # No free-form command, endpoint, credentials or destination is accepted.
@@ -111,6 +112,8 @@ class ToolEvent:
         self.scrub = scrub
         self.texts = []
         self.sent_count = 0
+        self.sent_media = set()
+        self.media_result = None
 
     def __getattr__(self, name):
         return getattr(self.original, name)
@@ -124,6 +127,9 @@ class ToolEvent:
         if text and text not in self.texts and len(self.texts) < 24:
             self.texts.append(text)
 
+    def qqmusic_mcp_receipt(self, result):
+        self.media_result = dict(result)
+
     async def send(self, chain):
         parts = []
         for part in chain.chain:
@@ -136,6 +142,8 @@ class ToolEvent:
         result = await self.original.send(MessageChain(chain=parts))
         if result is not False:
             self.sent_count += 1
+            self.sent_media.update(type(part).__name__ for part in parts
+                                   if isinstance(part, (Record, File, Video)))
         return result
 
 
@@ -162,7 +170,7 @@ class QQMusicTools:
 
         for secret in secrets_in(self.plugin._cfg()):
             text = text.replace(secret, "[已隐藏]")
-        token = api._get_token()
+        token = api.for_plugin(self.plugin)._get_token()
         if token:
             text = text.replace(token, "[已隐藏]")
         text = re.sub(r"https?://[^\s<>\"']+", "[链接已隐藏]", text)
@@ -253,7 +261,7 @@ class QQMusicTools:
             cfg = self.plugin._cfg()
             if cfg.get("localLibrary", True) is False:
                 raise ToolInputError("LOCAL_DISABLED", "本地曲库已关闭。")
-            if not api._get_token():
+            if not api.for_plugin(self.plugin)._get_token():
                 raise ToolInputError(
                     "TOKEN_REQUIRED", "请先在插件设置填写 API Token，才能搜索本地曲库。"
                 )
@@ -310,7 +318,7 @@ class QQMusicTools:
     async def _search(self, event, keyword, source, limit):
         if source == "local":
             body = api.unwrap_data(
-                await api.request(
+                await api.for_plugin(self.plugin).request(
                     "/library/list",
                     {"q": keyword, "limit": limit, "offset": 0},
                     user_key=self.plugin._user_key(event),
@@ -438,6 +446,13 @@ class QQMusicTools:
             else:
                 self._source(song.get("source") or "qq")
             cfg = self.plugin._cfg()
+            if not ((cfg.get("sendVocal", True) and supports(event, "record"))
+                    or (cfg.get("uploadFile", True) and supports(event, "file"))):
+                return {
+                    "ok": False, "status": "failed", "code": "NO_MEDIA",
+                    "stage": "preflight", "audioSent": False,
+                    "message": "当前会话没有启用可用的语音或文件发送方式，未投递音频。",
+                }
             proxy = ToolEvent(event, "", self._scrub)
             play = await self.plugin._resolve_play(
                 song, cfg, self.plugin._user_key(event)
@@ -446,11 +461,21 @@ class QQMusicTools:
                 return {
                     "ok": False,
                     "code": "NO_AUDIO",
+                    "status": "failed", "stage": "resolve", "audioSent": False,
                     "message": "没有取得可用音频，未发送歌曲。",
                 }
-            await self.plugin._send_detail_card(
-                proxy, song, play, source="AI 点歌", mv_vid=play.get("mvVid") or ""
-            )
+            before_detail = proxy.sent_count
+            # A progress card is optional, not a prerequisite for sending audio.
+            # Bound rendering so it cannot consume the entire 120s tool budget.
+            try:
+                await asyncio.wait_for(self.plugin._send_detail_card(
+                    proxy, song, play, source="AI 点歌", mv_vid=play.get("mvVid") or ""
+                ), timeout=8)
+            except Exception as exc:
+                self.plugin._log_warn(
+                    f"MCP详情卡未完成（{type(exc).__name__}），继续音频投递"
+                )
+            detail_sent = proxy.sent_count > before_detail
             result = await deliver_song(
                 self.plugin,
                 proxy,
@@ -460,10 +485,16 @@ class QQMusicTools:
                 plugin_dir=str(self.plugin._data_dir),
                 options={"skipTextInfo": True},
             )
-            ok = bool(result.get("audioSent"))
+            ok = result.get("audioSent") is True
             return {
                 "ok": ok,
                 "status": "sent" if ok else "failed",
+                "code": "SENT" if ok else str(result.get("reason") or "delivery_failed").upper(),
+                "stage": result.get("stage") or "delivery",
+                "audioSent": ok,
+                "detailSent": detail_sent,
+                "cardSent": result.get("cardSent") is True,
+                "downloaded": result.get("downloaded") is True,
                 "song": self._public(song, n),
                 "message": "适配器已接受投递；不代表用户实际收听。"
                 if ok
@@ -496,16 +527,26 @@ class QQMusicTools:
             text = (prefix + " " + arg).strip()
             proxy = ToolEvent(event, "#qqm" + text, self._scrub)
             if handler.startswith("_"):
-                await getattr(self.plugin, handler)(proxy, text)
+                handler_result = await getattr(self.plugin, handler)(proxy, text)
             else:
-                await getattr(self.plugin, handler)(proxy)
+                handler_result = await getattr(self.plugin, handler)(proxy)
             response = {
+                "ok": handler_result is not False and bool(proxy.texts or proxy.sent_count),
                 "status": "response",
                 "text": "\n".join(proxy.texts)[:12000],
                 "messages_sent": proxy.sent_count,
                 "notice": _NOTICE,
                 "message": "以下为插件实际响应，可能含无结果或失败提示；不要将调用完成当作媒体发送成功。",
             }
+            if name in _MEDIA_ACTIONS:
+                receipt = proxy.media_result or {}
+                audio = receipt.get("audioSent") is True or (name == "preview" and bool(proxy.sent_media))
+                video = receipt.get("videoSent") is True or (name != "preview" and bool(proxy.sent_media))
+                ok = audio or video
+                response.update(ok=ok, status="sent" if ok else "failed",
+                                audioSent=audio, videoSent=video,
+                                code="SENT" if ok else str(receipt.get("reason") or "media_not_sent").upper(),
+                                stage=receipt.get("stage") or "delivery")
             if name in _LIST_ACTIONS:
                 session = getattr(proxy, "qqmusic_mcp_session", None)
                 songs = (session or {}).get("data") or []

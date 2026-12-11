@@ -24,7 +24,7 @@ async def query(plugin, event, action, **args):
         or "subsonic" not in plugin._enabled_sources()
     ):
         raise api.ApiError("自建音乐源未启用")
-    body = await api.request(
+    body = await api.for_plugin(plugin).request(
         "/subsonic/" + action, args, user_key=plugin._user_key(event)
     )
     if body.get("source") != "subsonic":

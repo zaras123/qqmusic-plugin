@@ -115,9 +115,10 @@ def _ext_for_quality(quality_hint: str, url: str) -> str:
 
 async def download_audio(
     url: str, save_dir: str, filename: str = "qqmusic",
-    timeout_ms: int = 90000, quality_hint: str = "", user_key: str = "",
+    timeout_ms: int = 90000, quality_hint: str = "", user_key: str = "", *, client=None,
 ) -> dict:
-    base = qqapi._get_base()
+    client = client or qqapi
+    base = client._get_base()
     url = urljoin(base.rstrip("/") + "/", url)
     parsed = urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
@@ -126,7 +127,7 @@ async def download_audio(
     origin = urlsplit(base)
     authenticated = (parsed.scheme, parsed.netloc) == (origin.scheme, origin.netloc) and parsed.path.rsplit("/", 1)[-1] in {"file", "download"}
     if authenticated:
-        token = qqapi._get_token()
+        token = client._get_token()
         if token:
             headers["x-api-token"] = token
             headers["Authorization"] = f"Bearer {token}"
@@ -146,7 +147,11 @@ async def download_audio(
                 expected = res.content_length
                 if (expected or 0) > max_size:
                     raise RuntimeError("媒体文件超过 150 MB")
-                head = await res.content.read(4096)
+                # read(n) may return a single network fragment, not the complete header.
+                try:
+                    head = await res.content.readexactly(4096)
+                except asyncio.IncompleteReadError as exc:
+                    head = exc.partial
                 if not head:
                     raise RuntimeError("下载内容为空")
                 if quality_hint == "video":
@@ -272,6 +277,18 @@ async def send_custom_music_card(event, *, url, audio, title, image="", content=
                                      "title": title, "image": image, "content": content})
 
 
+def _publish_receipt(event, result, media):
+    result = dict(result)
+    if media == "video":
+        result["videoSent"] = result.get("ok") is True
+    else:
+        result.setdefault("audioSent", False)
+    capture = getattr(event, "qqmusic_mcp_receipt", None)
+    if callable(capture):
+        capture(result)
+    return result
+
+
 async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=None) -> dict:
     options = options or {}
     title, singer = song.get("songName") or "未知歌曲", song.get("singerName") or "未知歌手"
@@ -301,20 +318,23 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
     if not url:
         if text:
             await plugin._reply(event, text + "\n未获取到播放链接")
-        return {"ok": card_ok, "reason": "no_url"}
+        return _publish_receipt(event, {"ok": card_ok, "reason": "no_url"}, "audio")
     want_voice = cfg.get("sendVocal", True) and supports(event, "record")
     want_file = cfg.get("uploadFile", True) and supports(event, "file")
     if not (want_voice or want_file):
         if not card_ok:
             await plugin._reply(event, "\n".join(x for x in [text, "此会话无法发送音频。", page] if x))
-        return {"ok": card_ok, "reason": "no_media"}
+        return _publish_receipt(event, {"ok": card_ok, "reason": "no_media"}, "audio")
     files = set()
     sent = False
+    stage = "download"
+    reason = ""
     try:
         async def fetch_audio(candidate, quality):
             return await download_audio(
                 candidate, get_temp_dir(cfg, plugin_dir), "preview" if preview else "qqmusic",
                 int(cfg.get("downloadTimeout") or 90000), str(quality or ""), user_key,
+                client=qqapi.for_plugin(plugin),
             )
 
         try:
@@ -324,18 +344,19 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                 raise
             # A failed local file must not suppress a legitimate official
             # source. Retry once without local cache; never overwrite the library.
-            fresh = await qqapi.song_url(mid, type_=str(cfg.get("quality") or "auto"), user_key=user_key,
+            fresh = await qqapi.for_plugin(plugin).song_url(mid, type_=str(cfg.get("quality") or "auto"), user_key=user_key,
                                          fallback=cfg.get("qualityFallback", True), official_only=True)
             if not fresh.get("url") or fresh.get("local") or fresh["url"] == url:
                 raise
             dl = await fetch_audio(fresh["url"], fresh.get("quality"))
+        stage = "validate"
         path = dl["filePath"]
         files.add(path)
         if str(play.get("quality") or "") != "video" and not await _audio_ok(path):
             fresh = None
             if source == "qq" and re.fullmatch(r"[A-Za-z0-9]{10,20}", mid):
                 try:
-                    fresh = await qqapi.song_url(
+                    fresh = await qqapi.for_plugin(plugin).song_url(
                         mid,
                         type_="128",
                         user_key=user_key,
@@ -352,12 +373,15 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                 raise RuntimeError("音频文件无法解码")
 
         if preview:
+            stage = "transcode"
             path = await _ffmpeg_mp3(path, max(5, min(60, int(cfg.get("previewSec", 30)))))
             files.add(path)
         async def send_voice_once():
-            nonlocal text, sent
+            nonlocal text, sent, stage
+            stage = "transcode"
             voice = await _ffmpeg_mp3(path)
             files.add(voice)
+            stage = "send_voice"
             await plugin._send_chain(event, plugin._plain(text) if text else None, Record.fromFileSystem(voice))
             sent = True
             text = ""
@@ -366,9 +390,11 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             try:
                 await send_voice_once()
             except Exception as exc:
-                plugin._log_warn(f"{platform} 语音转码/发送失败（{type(exc).__name__}），改发文件")
+                reason = "transcode_failed" if stage == "transcode" else "voice_send_failed"
+                plugin._log_warn(f"音频投递失败 stage={stage} reason={reason} error={type(exc).__name__}")
 
         if want_file:
+            stage = "send_file"
             async def send_file_once(fp: str) -> None:
                 name = build_music_filename(singer=singer, title=title, ext=Path(fp).suffix)
                 # OneBot 的 File 消息段在 NapCat/Lagrange 上常被 retcode 0 吞掉，
@@ -380,11 +406,18 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                 ):
                     try:
                         action = "upload_group_file" if event.get_group_id() else "upload_private_file"
-                        await onebot(event, action, {"file": fp, "name": name})
+                        receipt = await onebot(event, action, {"file": fp, "name": name})
+                        if receipt is False or (
+                            isinstance(receipt, dict) and (
+                                receipt.get("retcode", 0) not in (0, "0")
+                                or receipt.get("status") == "failed"
+                            )
+                        ):
+                            raise RuntimeError("OneBot 文件上传被拒绝")
                         return
                     except Exception as upload_exc:
                         plugin._log_warn(
-                            f"{platform} 文件上传失败（{type(upload_exc).__name__}: {upload_exc}），尝试消息文件段"
+                            f"{platform} 文件上传失败（{type(upload_exc).__name__}），尝试消息文件段"
                         )
                 await plugin._send_chain(event, plugin._plain(text) if text else None, File(name, file=fp))
 
@@ -394,7 +427,8 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                 await send_file_once(path)
                 file_sent = True
             except Exception as exc:
-                plugin._log_warn(f"{platform} 原始文件发送失败（{type(exc).__name__}: {exc}）")
+                reason = "file_send_failed"
+                plugin._log_warn(f"音频投递失败 stage=send_file reason={reason} error={type(exc).__name__}")
                 if Path(path).suffix.lower() not in {".mp3", ".m4a"}:
                     try:
                         compressed = await _ffmpeg_mp3(path)
@@ -403,12 +437,13 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                         file_sent = True
                     except Exception as fallback_exc:
                         plugin._log_warn(
-                            f"{platform} 压缩文件发送也失败（{type(fallback_exc).__name__}: {fallback_exc}）"
+                            f"{platform} 压缩文件发送也失败（{type(fallback_exc).__name__}）"
                         )
             if file_sent:
                 sent = True
     except Exception as exc:
-        plugin._log_warn(f"媒体下载或校验失败（{type(exc).__name__}）")
+        reason = {"download": "download_failed", "validate": "invalid_audio", "transcode": "transcode_failed"}.get(stage, "delivery_failed")
+        plugin._log_warn(f"音频投递失败 stage={stage} reason={reason} error={type(exc).__name__}")
     finally:
         for path in files:
             _schedule_cleanup(path, int(cfg.get("keepFileSec", 60)))
@@ -417,9 +452,19 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             await plugin._runtime_record(event, song)
         except Exception as exc:
             plugin._log_warn(f"本地听歌统计写入失败（{type(exc).__name__}）")
+    if not sent:
+        reason = reason or "delivery_failed"
     if not sent and not card_ok:
-        await plugin._reply(event, "\n".join(x for x in [text, "音频未能投递，可在来源页面查看。", page] if x))
-    return {"ok": sent or card_ok, "audioSent": sent, "cardSent": card_ok, "downloaded": bool(files)}
+        hint = {
+            "download_failed": "音频下载失败，请检查音源链接有效期和服务器网络。",
+            "invalid_audio": "音源文件无法解码，请换音质或音源重试。",
+            "transcode_failed": "音频转码失败，请检查服务器 ffmpeg 是否可用。",
+            "voice_send_failed": "语音发送被适配器拒绝，请检查适配器日志和文件发送开关。",
+            "file_send_failed": "音频文件发送失败，请检查适配器日志和文件大小限制。",
+        }.get(reason, "音频未能投递，请检查适配器日志。")
+        await plugin._reply(event, "\n".join(x for x in [text, hint, page] if x))
+    return _publish_receipt(event, {"ok": sent or card_ok, "audioSent": sent, "cardSent": card_ok, "downloaded": bool(files),
+            "stage": "sent" if sent else stage, "reason": "" if sent else reason}, "audio")
 
 
 async def deliver_video(
@@ -452,14 +497,15 @@ async def deliver_video(
     keep_sec = int(cfg.get("keepFileSec", 120))
     passive_limited = _is_passive_limited(event)
     if not (supports(event, "file") or supports(event, "video")):
-        return {"ok": False, "reason": "unsupported", "url": "", "filePath": ""}
+        return _publish_receipt(event, {"ok": False, "reason": "unsupported", "url": "", "filePath": ""}, "video")
     file_name = _clean_track_text(title, 30) + ".mp4"
 
     async def _download() -> str:
         save_dir = get_temp_dir(cfg, plugin_dir)
         timeout = int(cfg.get("downloadTimeout") or 120000)
         dl = await download_audio(
-            url, save_dir, "mv_" + _clean_track_text(title, 30), timeout, "video"
+            url, save_dir, "mv_" + _clean_track_text(title, 30), timeout, "video",
+            client=qqapi.for_plugin(plugin),
         )
         return dl["filePath"]
 
@@ -473,7 +519,7 @@ async def deliver_video(
         # 播放：直发 URL（受限平台跳过，官方 API 需先上传文件）
         try:
             await plugin._send_chain(event, *extra, Video.fromURL(url))
-            return {"ok": True, "reason": "url", "url": url}
+            return _publish_receipt(event, {"ok": True, "reason": "url", "url": url}, "video")
         except Exception as err:
             plugin._log_warn(f"MV 直发 URL 失败，尝试落盘: {err}")
             try:
@@ -492,15 +538,15 @@ async def deliver_video(
         try:
             await plugin._send_chain(event, *extra, File(file_name, file=local_path))
             _schedule_cleanup(local_path, keep_sec)
-            return {"ok": True, "reason": "file", "url": url, "filePath": local_path}
+            return _publish_receipt(event, {"ok": True, "reason": "file", "url": url, "filePath": local_path}, "video")
         except Exception as err:
             plugin._log_warn(f"MV 文件发送失败，重试视频组件: {err}")
             try:
                 await plugin._send_chain(event, *extra, Video.fromFileSystem(local_path))
                 _schedule_cleanup(local_path, keep_sec)
-                return {"ok": True, "reason": "video-file", "url": url, "filePath": local_path}
+                return _publish_receipt(event, {"ok": True, "reason": "video-file", "url": url, "filePath": local_path}, "video")
             except Exception as err2:
                 plugin._log_warn(f"MV 视频组件发送也失败: {err2}")
                 _schedule_cleanup(local_path, 10)
 
-    return {"ok": False, "reason": "send_fail", "url": url, "filePath": local_path}
+    return _publish_receipt(event, {"ok": False, "reason": "send_fail", "url": url, "filePath": local_path}, "video")

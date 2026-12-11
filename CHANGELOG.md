@@ -2,6 +2,18 @@
 
 这里只记录 AstrBot 分支的版本；Karin 与 Yunzai 的历史不计入。
 
+## v2.1.34
+
+MCP 点歌回执、订阅一致性与实例隔离（2026-12-11）。
+
+- MCP 点歌（`qqmusic_play` 及媒体类 action）返回结构化回执：`ok`、`status`、`audioSent`/`videoSent`、`code`、`stage`、`detailSent`、`cardSent`、`downloaded`。详情卡、列表卡和提示文案不再算音频投递成功；未发出媒体时按 download/validate/transcode/send_voice/send_file/preflight/resolve 阶段返回失败码，模型不得把「卡片已发」当成点歌成功，也不自动重放。
+- 发送前预检当前会话是否存在可用语音/文件通道；详情卡渲染增加 8 秒上限且失败只记日志、不阻断音频；OneBot `upload_group_file`/`upload_private_file` 识别 `retcode`/`status` 非成功回执，失败后再走消息文件段。
+- MCP 结果校验：`qqmusic_play` 只有 `audioSent=true` 才视为成功；`isError` 或缺少音频回执时返回 `UNCONFIRMED_NO_RETRY`，不把通用 `ok` 当播放成功；系统提示明确卡片与音频的区别。
+- 订阅：扫描失败不再把旧快照合并进 `known`；只把实际公告的前三首记为已知；推送前重新读取订阅状态，退订/删除任务后不再发送；通知未确认成功时保留未通知歌曲，下轮重试。
+- `ApiClient` 每实例持有，协议函数通过 task-local 绑定当前实例；登录、功能、曲库、Subsonic、投递下载均走插件实例，重载/并发不再串配置或关闭其他实例会话。`download_audio` 用 `readexactly` 读取完整嗅探头，短读时用部分数据判断。
+- 四套主题新增 `qqmusic-summary.html` 摘要模板，内容卡与主题配色一致。
+- 测试：新增 `tests/test_functional_integrity.py`（9 项）、`tests/test_mcp_play_flow.py`、`tests/test_ui_audio_reliability.py`；真实 AstrBot 4.29.4 下 152 项全量回归 + 9 项完整性检查通过，四主题实渲染通过。真实账号扫码与音频实发仍未逐平台验收。
+
 ## v2.1.33
 
 多平台音质档位与命名口径（2026-12-11）。

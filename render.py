@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -482,6 +483,7 @@ class _BrowserHost:
         self._playwright = None
         self._browser = None
         self._failed = False
+        self._retry_at = 0.0
         self._hint_logged = False
 
     @staticmethod
@@ -521,17 +523,19 @@ class _BrowserHost:
     async def get(self):
         if self._browser is not None:
             return self._browser
-        if self._failed:
+        if self._failed and time.monotonic() < self._retry_at:
             return None
         async with self._lock:
             if self._browser is not None:
                 return self._browser
-            if self._failed:
+            if self._failed and time.monotonic() < self._retry_at:
                 return None
+            self._failed = False
             try:
                 from playwright.async_api import async_playwright
             except Exception as exc:  # noqa: BLE001
                 self._failed = True
+                self._retry_at = time.monotonic() + 60
                 self._hint(f"缺少依赖 {exc}")
                 return None
             playwright = None
@@ -553,6 +557,7 @@ class _BrowserHost:
                     )
                     return browser
                 self._failed = True
+                self._retry_at = time.monotonic() + 60
                 self._hint(f"无法启动 Chromium：{last_error}")
                 try:
                     await playwright.stop()
@@ -561,6 +566,7 @@ class _BrowserHost:
                 return None
             except Exception as exc:  # noqa: BLE001
                 self._failed = True
+                self._retry_at = time.monotonic() + 60
                 self._hint(f"Playwright 启动失败：{exc}")
                 if playwright is not None:
                     try:
@@ -584,6 +590,7 @@ class _BrowserHost:
             except Exception:  # noqa: BLE001
                 pass
         self._failed = False
+        self._retry_at = 0.0
         self._hint_logged = False
 
 

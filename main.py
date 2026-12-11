@@ -107,15 +107,15 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         self._tools = QQMusicTools(self)
         self._mcp = MCPBridge(self)
         self._mcp_host = MCPHost(self)
-        self._listening = ListeningClient()
-        qqapi.set_config_getter(self._cfg)
+        self._api = qqapi.ApiClient(self._cfg)
+        self._listening = ListeningClient(call=self._api.request)
         from .library_web import register_web_api
 
         register_web_api(self)
 
     async def initialize(self):
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        await qqapi.open_client()
+        await self._api.open()
         try:
             await self._mcp_host.start()
         except Exception as exc:
@@ -220,7 +220,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         quality = (cfg.get(f"{source}Quality") if source != "qq" else cfg.get("quality")) or "auto"
         fallback = cfg.get("qualityFallback", True) is not False
         try:
-            play = await qqapi.song_url_best(
+            play = await self._api.song_url_best(
                 song["songmid"],
                 quality=quality,
                 media_id=song.get("media_mid") or song.get("songmid"),
@@ -321,7 +321,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             # 批量查各曲是否带 MV（一次 /song/info），列表打 🎬 徽标 + 支持 #qqmMV 播放 序号
             try:
                 mids = [s["songmid"] for s in lst if s.get("songmid")]
-                infos = await qqapi.song_info_batch(
+                infos = await self._api.song_info_batch(
                     mids, user_key=self._user_key(event)
                 )
                 mv_map = {
@@ -440,7 +440,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             event.stop_event()
             return
         try:
-            detail = await qqapi.songlist_detail(disstid, self._user_key(event))
+            detail = await self._api.songlist_detail(disstid, self._user_key(event))
         except Exception as err:
             self._log_warn(f"推荐歌单展开失败: {err}")
             await self._reply(event, f"歌单展开失败：{err}")
@@ -606,7 +606,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                     for k in ("songName", "singerName", "cover", "albumName")
                 }
                 song_meta["songName"] = song_meta["songName"] or key
-            data = await qqapi.lyric(songmid, self._user_key(event))
+            data = await self._api.lyric(songmid, self._user_key(event))
             text = (data or {}).get("lyric") or ""
             lines = [
                 re.sub(r"^\[[^\]]*]", "", l).strip()
@@ -642,7 +642,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
 
         try:
-            lst = await qqapi.hot_keys(self._user_key(event))
+            lst = await self._api.hot_keys(self._user_key(event))
             tops = (lst if isinstance(lst, list) else [])[:15]
             if not tops:
                 await self._reply(event, "暂无热搜")
@@ -684,7 +684,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         if not keyword:
             try:
-                groups = await qqapi.top_category(user_key, source=source)
+                groups = await self._api.top_category(user_key, source=source)
                 if not groups:
                     await self._reply(event, "获取排行榜失败")
                     event.stop_event()
@@ -713,7 +713,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             event.stop_event()
             return
         try:
-            groups = await qqapi.top_category(user_key, source=source)
+            groups = await self._api.top_category(user_key, source=source)
             all_tops = [t for g in groups for t in (g.get("list") or [])]
             match = (
                 next(
@@ -741,7 +741,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 event.stop_event()
                 return
             await self._reply(event, f"正在获取 {match.get('label')}...")
-            detail = await qqapi.top_detail(match["topId"], user_key=user_key, source=source)
+            detail = await self._api.top_detail(match["topId"], user_key=user_key, source=source)
             # 对应 JS chart.js: detail.list || detail.data?.list || []（避免非 dict 时 .get 抛错）
             if isinstance(detail, dict):
                 songs_raw = (
@@ -834,7 +834,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         type_ = int(m.group(1)) if (m and m.group(1)) else 5
         try:
             await self._reply(event, "正在获取新歌速递...")
-            songs = await qqapi.new_songs(type_, num=20, user_key=user_key)
+            songs = await self._api.new_songs(type_, num=20, user_key=user_key)
             if not songs:
                 await self._reply(event, "获取新歌失败，请稍后重试")
                 event.stop_event()
@@ -897,7 +897,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 event.stop_event()
                 return
             try:
-                lst = await qqapi.search_mv(arg_text, page_size=10, user_key=user_key)
+                lst = await self._api.search_mv(arg_text, page_size=10, user_key=user_key)
                 if not lst:
                     await self._reply(event, "没有搜到相关 MV")
                     event.stop_event()
@@ -978,7 +978,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 }
 
             try:
-                url = await qqapi.mv_url(mv_obj["vid"], user_key)
+                url = await self._api.mv_url(mv_obj["vid"], user_key)
                 if not url:
                     await self._reply(event, "获取 MV 播放链接失败，可能需 #qqm登录")
                     event.stop_event()
@@ -1047,7 +1047,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
         # ── 分类浏览（无动词）──
         try:
-            cats = await qqapi.mv_category(user_key)
+            cats = await self._api.mv_category(user_key)
         except Exception as err:
             self._log_warn(f"MV 分类失败: {err}")
             cats = {"area": [], "version": [], "list": []}
@@ -1085,7 +1085,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             event.stop_event()
             return
         try:
-            res = await qqapi.mv_by_tag(
+            res = await self._api.mv_by_tag(
                 tag.get("id") or tag.get("tagId"), page_size=20, user_key=user_key
             )
             lst = res.get("list") or []
@@ -1121,7 +1121,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, "正在获取推荐歌单...")
-            lst = await qqapi.recommend_hot(user_key)
+            lst = await self._api.recommend_hot(user_key)
             if not lst:
                 await self._reply(event, "获取推荐失败")
                 event.stop_event()
@@ -1169,7 +1169,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, "正在为你推荐...")
-            songs = await qqapi.recommend_feed(user_key)
+            songs = await self._api.recommend_feed(user_key)
             if not songs:
                 await self._reply(event, "获取推荐失败，请重试")
                 event.stop_event()
@@ -1178,7 +1178,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(
                 event, f"♪ {song.get('songName')} - {song.get('singerName')}"
             )
-            play = await qqapi.song_url_best(
+            play = await self._api.song_url_best(
                 song["songmid"],
                 quality=cfg.get("quality") or "auto",
                 media_id=song.get("media_mid") or song.get("songmid"),
@@ -1208,7 +1208,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, "正在获取个性电台...")
-            songs = await qqapi.personal_radio(5, user_key)
+            songs = await self._api.personal_radio(5, user_key)
             if not songs:
                 await self._reply(event, "获取电台失败，请重试")
                 event.stop_event()
@@ -1237,7 +1237,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, "正在获取每日推荐...")
-            res = await qqapi.daily_recommend(song_num=30, user_key=user_key)
+            res = await self._api.daily_recommend(song_num=30, user_key=user_key)
             songs = res.get("songs") or []
             if not songs:
                 await self._reply(
@@ -1289,7 +1289,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, "正在获取收藏...")
-            res = await qqapi.user_favorites(song_num=30, user_key=user_key)
+            res = await self._api.user_favorites(song_num=30, user_key=user_key)
             songs = res.get("songs") or []
             if not songs:
                 await self._reply(
@@ -1349,7 +1349,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, f"正在搜索歌手：{keyword}")
-            singers = await qqapi.search_singers(
+            singers = await self._api.search_singers(
                 keyword, page_size=5, user_key=user_key
             )
             if not singers:
@@ -1357,7 +1357,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 event.stop_event()
                 return
             singer = singers[0]
-            result = await qqapi.singer_songs(
+            result = await self._api.singer_songs(
                 singer["singermid"], page_size=30, user_key=user_key
             )
             if not result.get("list"):
@@ -1404,7 +1404,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         self, event: AstrMessageEvent, singer: dict, user_key: str
     ):
         try:
-            desc = await qqapi.singer_desc(singer["singermid"], user_key)
+            desc = await self._api.singer_desc(singer["singermid"], user_key)
             d = desc.get("desc") if isinstance(desc, dict) else None
             if d:
                 brief = str(d)[:200]
@@ -1432,13 +1432,13 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, f"正在搜索专辑：{keyword}")
-            albums = await qqapi.search_albums(keyword, page_size=5, user_key=user_key)
+            albums = await self._api.search_albums(keyword, page_size=5, user_key=user_key)
             if not albums:
                 await self._reply(event, "没有找到相关专辑")
                 event.stop_event()
                 return
             alb = albums[0]
-            result = await qqapi.album_songs(alb["albummid"], user_key=user_key)
+            result = await self._api.album_songs(alb["albummid"], user_key=user_key)
             if not result.get("list"):
                 await self._reply(event, "该专辑暂无曲目")
                 event.stop_event()
@@ -1496,7 +1496,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, f"正在搜索歌单：{keyword}")
-            lists = await qqapi.search_songlists(
+            lists = await self._api.search_songlists(
                 keyword, page_size=5, user_key=user_key
             )
             if not lists:
@@ -1504,7 +1504,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 event.stop_event()
                 return
             pl = lists[0]
-            detail = await qqapi.songlist_detail(pl["disstid"], user_key)
+            detail = await self._api.songlist_detail(pl["disstid"], user_key)
             songs = detail.get("songlist") or []
             if not songs:
                 await self._reply(event, "该歌单暂无歌曲")
@@ -1551,7 +1551,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, f"正在搜索：{keyword}")
-            lst = await qqapi.search_songs(keyword, page_size=3, user_key=user_key)
+            lst = await self._api.search_songs(keyword, page_size=3, user_key=user_key)
             if not lst:
                 await self._reply(event, "没有找到相关歌曲")
                 event.stop_event()
@@ -1561,7 +1561,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 await self._reply(event, "未能获取歌曲ID，无法查询评论")
                 event.stop_event()
                 return
-            result = await qqapi.comment(
+            result = await self._api.comment(
                 song["songid"], page_size=20, user_key=user_key
             )
             hot = (
@@ -1690,7 +1690,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
                 if ext_ids.get("albummid"):
                     try:
-                        result = await qqapi.album_songs(
+                        result = await self._api.album_songs(
                             ext_ids["albummid"], user_key=user_key
                         )
                         songs = result.get("list") or []
@@ -1715,7 +1715,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
                 if ext_ids.get("disstid"):
                     try:
-                        detail = await qqapi.songlist_detail(
+                        detail = await self._api.songlist_detail(
                             ext_ids["disstid"], user_key
                         )
                         songs = detail.get("songlist") or []
@@ -1740,7 +1740,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
                 if ext_ids.get("singermid"):
                     try:
-                        result = await qqapi.singer_songs(
+                        result = await self._api.singer_songs(
                             ext_ids["singermid"], page_size=30, user_key=user_key
                         )
                         if result.get("list"):
@@ -1779,7 +1779,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                     "songmid"
                 ):
                     try:
-                        detail = await qqapi.song_detail(song["songmid"], user_key)
+                        detail = await self._api.song_detail(song["songmid"], user_key)
                         ti = (
                             (detail or {}).get("track_info")
                             if isinstance(detail, dict)
@@ -1799,7 +1799,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                                 song["albummid"] = ti["album"]["mid"]
                     except Exception:
                         pass
-                play = await qqapi.song_url_best(
+                play = await self._api.song_url_best(
                     song["songmid"],
                     quality=cfg.get("quality") or "auto",
                     media_id=song.get("media_mid") or song.get("songmid"),
@@ -1884,7 +1884,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             kw = (
                 card.get("keyword") or f"{card.get('title', '')} {card.get('desc', '')}"
             ).strip()
-            lst = await qqapi.search_songs(kw, page_size=5)
+            lst = await self._api.search_songs(kw, page_size=5)
             if lst:
                 hit = lst[0]
                 # 标题匹配最佳结果
@@ -1919,7 +1919,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
         if songmid:
             try:
-                detail = await qqapi.song_detail(songmid, user_key)
+                detail = await self._api.song_detail(songmid, user_key)
                 track = (
                     (detail or {}).get("track_info")
                     if isinstance(detail, dict)
@@ -1982,7 +1982,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             .strip()
         )
         if prefix:
-            lst = await qqapi.search_songs(prefix, page_size=3)
+            lst = await self._api.search_songs(prefix, page_size=3)
             if lst:
                 return lst[0]
 
@@ -2022,7 +2022,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, "正在获取 QQ 音乐登录二维码…")
-            body = await qqapi.request("/login/qr", {}, "get", user_key)
+            body = await self._api.request("/login/qr", {}, "get", user_key)
             data = qqapi.unwrap_data(body)
             if not data.get("qrcodeID"):
                 await self._reply(
@@ -2105,7 +2105,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, "正在生成登录二维码…")
-            body = await qqapi.request("/login/webqr", {}, "post", user_key)
+            body = await self._api.request("/login/webqr", {}, "post", user_key)
             data = qqapi.unwrap_data(body)
             session_id = data.get("sessionId")
             qrcode_qq = data.get("qrcodeQq")
@@ -2143,7 +2143,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, "正在生成 QQ 音乐状态卡片…")
             api_hint = ""
             try:
-                st = await qqapi.request("/login/status", {}, "get", user_key)
+                st = await self._api.request("/login/status", {}, "get", user_key)
                 d = (st or {}).get("data") or {}
                 if d.get("login"):
                     api_hint = f"API已登录 uin={d.get('uin')} key={'有' if d.get('hasKey') else '无'} refresh={'有' if d.get('hasRefresh') else '无'}"
@@ -2184,7 +2184,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         self._stop_poll(self._user_key(event))
         user_key = self._user_key(event)
         try:
-            await qqapi.request("/login/logout", {}, "post", user_key)
+            await self._api.request("/login/logout", {}, "post", user_key)
             await self._reply(event, "已解除登录绑定")
         except Exception as err:
             await self._reply(event, f"登出失败：{err}")
@@ -2200,7 +2200,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
         user_key = self._user_key(event)
         try:
-            meta = await qqapi.pull_login_meta(user_key)
+            meta = await self._api.pull_login_meta(user_key)
             if not meta.get("login") or not meta.get("hasKey"):
                 await self._reply(event, "API 当前未登录，请先 #qqm登录")
                 event.stop_event()
@@ -2232,7 +2232,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         user_key = self._user_key(event)
         try:
             await self._reply(event, "正在刷新登录 key…")
-            body = await qqapi.refresh_login(user_key)
+            body = await self._api.refresh_login(user_key)
             d = qqapi.unwrap_data(body)
             result = (body or {}).get("result")
             if result is not None and result not in (100, 0):
@@ -2276,7 +2276,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             event.stop_event()
             return
         try:
-            body = await qqapi.request(
+            body = await self._api.request(
                 "/login/deeplink", {"url": raw}, "post", self._user_key(event)
             )
             d = (body or {}).get("data") or {}
@@ -2301,7 +2301,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         if not m:
             return
         try:
-            body = await qqapi.request(
+            body = await self._api.request(
                 "/login/deeplink", {"url": m.group(0)}, "post", self._user_key(event)
             )
             d = (body or {}).get("data") or {}
@@ -2334,7 +2334,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         c = self._cfg()
         login_line = "login: (查询失败)"
         try:
-            st = await qqapi.request("/login/status", {}, "get", self._user_key(event))
+            st = await self._api.request("/login/status", {}, "get", self._user_key(event))
             d = (st or {}).get("data") or {}
             login_line = (
                 f"login: 已绑定 uin={d.get('uin')} ({d.get('nick')})"
@@ -2391,7 +2391,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         c = self._cfg()
         login = {"ok": False, "text": "查询失败"}
         try:
-            st = await qqapi.request("/login/status")
+            st = await self._api.request("/login/status")
             d = (st or {}).get("data") or {}
             if d.get("login"):
                 login = {
@@ -2592,7 +2592,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
 
         try:
-            data = await qqapi.request("/")
+            data = await self._api.request("/")
             await self._reply(
                 event,
                 f"API 正常\nroutes: {len(data.get('routes') or [])}\n已登录: {len(data.get('accounts') or [])}",
@@ -2609,7 +2609,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
 
         try:
-            lst = await qqapi.list_accounts()
+            lst = await self._api.list_accounts()
             if not lst:
                 await self._reply(event, "当前没有任何账号登录")
                 event.stop_event()
@@ -2714,4 +2714,4 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await asyncio.gather(*(task for task in tasks if isinstance(task, asyncio.Task)), return_exceptions=True)
             await self._renderer.close()
         finally:
-            await qqapi.close_client()
+            await self._api.close()

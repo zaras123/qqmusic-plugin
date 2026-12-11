@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import re
+import inspect
+from contextvars import ContextVar
+from functools import wraps
 from typing import Any
 
 import aiohttp
@@ -10,16 +13,45 @@ from .quality import platform_quality_label
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
+_active_client = ContextVar("qqmusic_api_client", default=None)
+
+
 class ApiClient:
     """HTTP 会话与配置访问器的实例化容器。
 
-    生命周期归插件（main.py onload/terminate 里 open/close），不再散落两个
-    模块级全局变量；测试可以单独 new 一个实例做隔离。
+    插件通过 self._api 持有会话及配置。协议函数在 task-local 绑定下复用，
+    并发请求及重载交叠不会覆盖其他实例的配置或关闭其他实例的会话。
     """
 
-    def __init__(self) -> None:
-        self._cfg_getter = None
+    def __init__(self, config_getter=None) -> None:
+        self._cfg_getter = config_getter
         self._session: aiohttp.ClientSession | None = None
+
+    def __getattr__(self, name):
+        # Reuse the API protocol functions under a task-local client binding.
+        # No process-wide getter/session mutation; nested requests inherit this binding.
+        fn = globals().get(name)
+        if fn is None or name.startswith("__"):
+            raise AttributeError(name)
+        if not callable(fn) or inspect.isclass(fn):
+            return fn
+        if inspect.iscoroutinefunction(fn):
+            @wraps(fn)
+            async def bound(*args, **kwargs):
+                token = _active_client.set(self)
+                try:
+                    return await fn(*args, **kwargs)
+                finally:
+                    _active_client.reset(token)
+        else:
+            @wraps(fn)
+            def bound(*args, **kwargs):
+                token = _active_client.set(self)
+                try:
+                    return fn(*args, **kwargs)
+                finally:
+                    _active_client.reset(token)
+        return bound
 
     def set_config_getter(self, fn) -> None:
         self._cfg_getter = fn
@@ -46,7 +78,7 @@ class ApiClient:
             self._session = None
 
 
-# 插件唯一的默认实例：main.py 通过 open_client/close_client/set_config_getter 驱动它。
+# 兼容旧模块调用的默认实例；真实插件各自持有 self._api，不再修改此实例。
 client = ApiClient()
 
 
@@ -62,8 +94,17 @@ def set_config_getter(fn):
     client.set_config_getter(fn)
 
 
+def _current_client():
+    return _active_client.get() or client
+
+
+def for_plugin(plugin):
+    """Explicit client selection; lightweight standalone helper fixtures keep legacy support."""
+    return getattr(plugin, "_api", client)
+
+
 def _cfg() -> dict:
-    return client.cfg()
+    return _current_client().cfg()
 
 
 def normalize_api_base(raw: Any) -> str:
@@ -189,8 +230,8 @@ async def request(
         headers["Authorization"] = f"Bearer {token}"
 
     timeout = aiohttp.ClientTimeout(total=timeout_s)
-    own = client.session is None or client.session.closed
-    sess = aiohttp.ClientSession() if own else client.session
+    own = _current_client().session is None or _current_client().session.closed
+    sess = aiohttp.ClientSession() if own else _current_client().session
     try:
         payload = {"params": _query_safe_params(params)} if method == "get" else {"json": params}
         async with sess.request(method.upper(), url, headers=headers, timeout=timeout, allow_redirects=False, **payload) as res:

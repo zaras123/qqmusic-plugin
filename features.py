@@ -195,7 +195,7 @@ class FeatureCommands:
     async def _external_share(self, event, ref):
         provider, kind, url = ref
         route = f"/resolve/{provider}" + (f"/{kind}" if kind != "track" else "")
-        body = api.unwrap_data(await api.request(route, {
+        body = api.unwrap_data(await self._api.request(route, {
             "url": url, "local": int(self._cfg().get("localLibrary", True)),
             **({"limit": 50, "match": 1} if kind != "track" else {}),
         }, user_key=self._user_key(event), shared=True))
@@ -276,8 +276,8 @@ class FeatureCommands:
         if chosen == "qq" and not cfg.get("qqEnabled", True):
             raise api.ApiError("QQ 音源已关闭")
         if not chosen and not cfg.get("qqEnabled", True):
-            return await api.search_songs(keyword, page_size=size, user_key=uid, sources=enabled) if enabled else []
-        songs = await api.search_songs(keyword, page_size=size, user_key=uid, source=(chosen if chosen != "qq" else ""),
+            return await self._api.search_songs(keyword, page_size=size, user_key=uid, sources=enabled) if enabled else []
+        songs = await self._api.search_songs(keyword, page_size=size, user_key=uid, source=(chosen if chosen != "qq" else ""),
                                       fill=bool(fill and not chosen and enabled and cfg.get("extraSources", True)))
         return [s for s in songs if not s.get("source") or s["source"] == "qq" or s["source"] in enabled]
 
@@ -291,7 +291,7 @@ class FeatureCommands:
             from .primary_provider import command
             return await command(self, event)
         if "状态" in text:
-            status = api.unwrap_data(await api.request("/platforms", user_key=self._user_key(event)))
+            status = api.unwrap_data(await self._api.request("/platforms", user_key=self._user_key(event)))
             rows = []
             for p in status.get("list", []):
                 if isinstance(p, dict):
@@ -308,7 +308,7 @@ class FeatureCommands:
             return False
         source, verb, arg = ALIAS[match[1].casefold()], (match[2] or "点歌").lower(), (match[3] or "").strip()
         if verb == "状态":
-            status = api.unwrap_data(await api.request("/platforms", user_key=self._user_key(event)))
+            status = api.unwrap_data(await self._api.request("/platforms", user_key=self._user_key(event)))
             rows = [p for p in status.get("list", []) if isinstance(p, dict) and source in {p.get("id"), p.get("source")}]
             await self._summary(event, f"{PLATFORMS[source][0]}状态",
                                 ["已配置凭据" if p.get("hasCredential") or p.get("loggedIn") else "未报告登录凭据" for p in rows] or ["API 未报告该音源状态"])
@@ -342,9 +342,9 @@ class FeatureCommands:
                 return await self._reply(event, "该音源不支持此次操作或缺少凭据。")
             try:
                 if source == "apple" and verb == "清ck":
-                    await api.request("/apple/cookies", method="delete", user_key=uid)
+                    await self._api.request("/apple/cookies", method="delete", user_key=uid)
                 else:
-                    await api.request(f"/{source}/cookies", {("cookies" if source == "apple" else "cookie"): arg if verb != "清ck" else ""},
+                    await self._api.request(f"/{source}/cookies", {("cookies" if source == "apple" else "cookie"): arg if verb != "清ck" else ""},
                                       "post", uid)
             except api.ApiError:
                 return await self._reply(event, "更新凭据失败，请在后端检查配置与 API 版本。")
@@ -361,7 +361,7 @@ class FeatureCommands:
 
     async def _start_provider_qr(self, event, source, uid):
         # Keep one poll task per account, cancelled by Star. Never echo a cookie.
-        data = api.unwrap_data(await api.request(f"/{source}/login/qrcode", user_key=uid))
+        data = api.unwrap_data(await self._api.request(f"/{source}/login/qrcode", user_key=uid))
         image = data.get("img") or data.get("qrcode") or data.get("qrcodeBase64") or data.get("qrimg") or data.get("base64")
         key = data.get("token") or data.get("qrcodeID") or data.get("key") or data.get("qrcode_key") or data.get("unikey")
         if not image or not key:
@@ -377,7 +377,7 @@ class FeatureCommands:
                 for _ in range(60):
                     await asyncio.sleep(3)
                     path = "/qishui/login/status" if source == "qishui" else f"/{source}/login/qrcode/check"
-                    body = await api.request(path, {"token" if source == "qishui" else "key": key}, user_key=uid)
+                    body = await self._api.request(path, {"token" if source == "qishui" else "key": key}, user_key=uid)
                     status = api.unwrap_data(body)
                     if status.get("success") is True or status.get("loggedIn") is True or str(status.get("code")) == "803":
                         await self._reply(event, f"{PLATFORMS[source][0]}扫码成功")
@@ -401,7 +401,7 @@ class FeatureCommands:
             return await self._reply(event, "请核对操作与参数，并在末尾添加「确认」。")
         path, params = write_request(command, confirmed[1] or "")
         try:
-            body = await api.request(path, params, "post", self._user_key(event))
+            body = await self._api.request(path, params, "post", self._user_key(event))
             status = api.unwrap_data(body)
             if status.get("code") not in (None, 0, "0") or status.get("ok") is False:
                 raise api.ApiError("平台未确认写入成功")
@@ -438,7 +438,7 @@ class FeatureCommands:
         return rows[0]
 
     async def _show_song_lyric(self, event, song, *, poster=False):
-        body = await api.lyric(song["songmid"], self._user_key(event))
+        body = await self._api.lyric(song["songmid"], self._user_key(event))
         words = body.get("lyric") if isinstance(body, dict) else ""
         if not isinstance(words, str) or not words.strip():
             return await self._reply(event, "未查询到歌词")
@@ -504,7 +504,7 @@ class FeatureCommands:
                 "#qqm近期演唱会 / #qqm往期演出", "#qqm演出 北京 / 城市=北京 艺人=歌手 页=2",
                 "#qqm演出下一页 / #qqm演出上一页 / #qqm演出详情1 / #qqm演出城市 / #qqm演出分类"], TICKET_NOTICE)
         if tail in ("城市", "分类"):
-            body = api.unwrap_data(await api.request("/ticket/cities" if tail == "城市" else "/ticket/categories", user_key=uid))
+            body = api.unwrap_data(await self._api.request("/ticket/cities" if tail == "城市" else "/ticket/categories", user_key=uid))
             rows = body.get("cities" if tail == "城市" else "list") or []
             return await self._summary(event, f"支持查询的{tail}",
                                        [x.get("name") or x.get("label") for x in rows if isinstance(x, dict)] or rows)
@@ -514,7 +514,7 @@ class FeatureCommands:
             city = tail[2:].strip()
             if not re.fullmatch(r"[^\s:：=]{1,30}", city):
                 raise ValueError("一次只能同步一个城市或艺人名，例如 #qqm演出同步 北京")
-            await api.request("/ticket/sync", {"city": city, "limit": 1, "detailLimit": 80}, "post", uid, timeout_s=180)
+            await self._api.request("/ticket/sync", {"city": city, "limit": 1, "detailLimit": 80}, "post", uid, timeout_s=180)
             tail = city
         previous = await self._store(key, {})
         usable = bool(previous and time.time() - previous["at"] < 600)
@@ -527,7 +527,7 @@ class FeatureCommands:
                 show = previous["ids"][i]
             if not re.fullmatch(r"[em][1-9]\d{0,17}", show):
                 raise ValueError("请填写序号或演出编号 e123 / m123")
-            row = api.unwrap_data(await api.request("/ticket/show", {"id": show}, user_key=uid))
+            row = api.unwrap_data(await self._api.request("/ticket/show", {"id": show}, user_key=uid))
             if not row.get("name"):
                 raise api.ApiError("未找到演出详情")
             rows = [self._ticket_line(row), *[str(row[k])[:300] for k in ("address", "saleStart", "summary") if row.get(k)]]
@@ -574,7 +574,7 @@ class FeatureCommands:
             if len(" ".join(keywords)) > 100 or filters["page"] > 100000:
                 raise ValueError("关键词或页码超出范围。")
             filters["q"] = " ".join(filter(None, [filters.get("q"), *keywords]))
-        data = api.unwrap_data(await api.request("/ticket/archive", filters, user_key=uid, timeout_s=45))
+        data = api.unwrap_data(await self._api.request("/ticket/archive", filters, user_key=uid, timeout_s=45))
         rows = data.get("list")
         if not isinstance(rows, list):
             raise api.ApiError("API 未返回演出列表")
@@ -648,13 +648,13 @@ class FeatureCommands:
             act = self._cfg().get("medalActID", "")
             module, method, args = (("music.activeCenter.ActTaskNewSvr", "GetTaskList", {"actID": act}) if act
                                     else ("music.activeCenter.PlaypagetaskSvr", "GetTaskDetail", {}))
-            body = api.unwrap_data(await api.request("/cgi", {"module": module, "method": method, "param": json.dumps(args)}, user_key=uid))
+            body = api.unwrap_data(await self._api.request("/cgi", {"module": module, "method": method, "param": json.dumps(args)}, user_key=uid))
             # Render only explicit progress fields; never dump the complete upstream data.
             tasks = body.get("tasks") or body.get("taskList") or (body.get("data") or {}).get("taskList") or []
             return await self._summary(event, "QQ 音乐勋章", [
                 f"{x.get('name') or x.get('title') or '任务'}：{x.get('progress', '未报告')}" for x in tasks if isinstance(x, dict)]
                 or ["平台未报告任务详情"])
-        body = api.unwrap_data(await api.request("/listening/profile", {"platform": "qq"}, user_key=uid))
+        body = api.unwrap_data(await self._api.request("/listening/profile", {"platform": "qq"}, user_key=uid))
         seconds = body.get("seconds")
         if not isinstance(seconds, int) or seconds < 0:
             return await self._reply(event, "平台未报告个人时长；请检查本人 QQ 音乐登录态。")
@@ -678,11 +678,11 @@ class FeatureCommands:
         entry = {"id": uuid4().hex[:8], "scope": scope, "uid": self._user_key(event), "label": arg,
                  "platform": event.get_platform_name()}
         if action == "订阅":
-            artists = await api.search_singers(arg, user_key=entry["uid"])
+            artists = await self._api.search_singers(arg, user_key=entry["uid"])
             if not artists or not artists[0].get("singermid"):
                 raise ValueError("未找到可订阅的歌手")
             singer = artists[0]
-            seed = await api.singer_songs(singer["singermid"], page_size=20, user_key=entry["uid"])
+            seed = await self._api.singer_songs(singer["singermid"], page_size=20, user_key=entry["uid"])
             entry.update(kind="sub", singer=singer["singermid"], label=singer.get("singername") or singer.get("name") or arg,
                          known=[r["songmid"] for r in seed.get("list", []) if r.get("songmid")], last=time.time())
         elif action == "定时":
@@ -748,21 +748,37 @@ class FeatureCommands:
         uid, scope = item["uid"], item["scope"]
         event = ProactiveEvent(self.context, scope, uid, item.get("platform", ""))
         if item["kind"] == "sub":
-            body = await api.singer_songs(item["singer"], page_size=20, user_key=uid)
+            body = await self._api.singer_songs(item["singer"], page_size=20, user_key=uid)
             rows = body.get("list", [])
             recent = [r for r in rows if r.get("songmid") and r["songmid"] not in item.get("known", [])]
             if not recent:
                 return
-            await event.send(MessageChain(chain=[Plain(cards.format_song_list(recent[:3], f"{item['label']} · 订阅更新"))]))
+            # Network awaits may overlap an unsubscribe or task replacement.
+            async with self._state_lock:
+                latest = await self._store("push-jobs", [])
+                live = next((job for job in latest if job.get("id") == item["id"]
+                             and job.get("scope") == scope and job.get("singer") == item["singer"]
+                             and job.get("kind") == "sub" and job.get("enabled", True)), None)
+                if live is None:
+                    return
+                recent = [r for r in rows if r.get("songmid") and r["songmid"] not in live.get("known", [])]
+            if not recent:
+                return
+            from .astrbot_transport import send_chain, DeliveryError
+            try:
+                await send_chain(event, Plain(cards.format_song_list(recent[:3], f"{item['label']} · 订阅更新")))
+            except DeliveryError:
+                self._log_warn(f"订阅推送 {item['id']} 未确认成功，保留未通知歌曲")
+                return
             async with self._state_lock:
                 jobs = await self._store("push-jobs", [])
                 for job in jobs:
                     if job["id"] == item["id"]:
-                        job["known"] = list(dict.fromkeys([r["songmid"] for r in rows if r.get("songmid")] + item.get("known", [])))[:60]
+                        job["known"] = list(dict.fromkeys([r["songmid"] for r in recent[:3]] + job.get("known", [])))[:60]
                 await self.put_kv_data("push-jobs", jobs)
             await self._session_set(event, {"data": recent[:3], "type": "subNew"})
             return
-        songs = await api.search_songs(item["label"], page_size=1, user_key=uid)
+        songs = await self._api.search_songs(item["label"], page_size=1, user_key=uid)
         if songs:
             play = await self._resolve_play(songs[0], self._cfg(), uid)
             await deliver_song(self, event, songs[0], play, cfg=self._cfg(), plugin_dir=str(self._data_dir))

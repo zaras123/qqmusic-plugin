@@ -457,7 +457,7 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(task.done())
         await self.star.terminate()
         self.assertTrue(task.cancelled())
-        self.assertIsNone(main.qqapi.client._session)
+        self.assertIsNone(self.star._api.session)
 
     async def test_library_web_helpers_and_job(self):
         item = library_web._public_item({
