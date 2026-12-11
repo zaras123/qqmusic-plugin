@@ -16,8 +16,6 @@ def emit(value):
 async def call_once(session, request):
     result = await session.call_tool(request['name'], request.get('arguments', {}),
                                      read_timeout_seconds=timedelta(seconds=125))
-    if getattr(result, 'isError', False):
-        return {'ok': False, 'code': 'MCP_TOOL_ERROR'}
     data = getattr(result, 'structuredContent', None)
     if not isinstance(data, dict):
         for part in getattr(result, 'content', []):
@@ -31,6 +29,8 @@ async def call_once(session, request):
                     pass
     if not isinstance(data, dict) or type(data.get('ok')) is not bool:
         return {'ok': False, 'code': 'INVALID_MCP_RESULT'}
+    if getattr(result, 'isError', False) and data.get('ok') is not False:
+        return {'ok': False, 'code': 'MCP_TOOL_ERROR'}
     return data
 
 

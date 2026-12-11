@@ -2,6 +2,16 @@
 
 这里只记录本框架分支的近期改动，不复制其他框架的历史。
 
+## v2.1.34
+
+MCP 点歌回执与订阅一致性（2026-12-11）。
+
+- MCP 点歌结果按媒体是否真正发出返回结构化回执：媒体类 action 区分 `audioSent`/`videoSent`，卡片、图片和文案不算投递成功；成功返回 `ok:true`/`status:"sent"`/`code:"SENT"`，失败返回 `MEDIA_NOT_SENT` 并保留插件响应文本，提示模型不要自动重复发送。只读 action 也返回布尔 `ok`。
+- 投递侧新增 `qqmusicMcpReceipt` 回执：`deliverSong` 在成功、下载失败、发送失败、无链接等出口上报 `ok`/`downloaded`/`audioSent`，由 MCP 工具层据此判定，不再用「有没有回复」推断音频已发出。
+- MCP 客户端保留结构化错误：工具返回 `isError` 但带明确 `ok:false` 和错误码时返回原始结果，不再被统一的 `MCP_TOOL_ERROR` 覆盖；`ok:true` 与 `isError` 矛盾仍判失败。
+- 订阅：扫描失败不再把旧快照合并进 `known`；只记录实际公告的前三首；推送前重新读取订阅，退订/删除任务后不再发送；推送渲染失败回退纯文本前再次确认订阅仍存在。
+- 回归：新增 `scripts/test-mcp-contract.mjs`（3 项，媒体/只读回执）；`test-storage-reliability` 增加 2 项（失败扫描不吞新歌、只记录公告前三首）；全量 29 个专项通过。
+
 ## v2.1.33
 
 多平台音质档位与命名口径（2026-12-11）。

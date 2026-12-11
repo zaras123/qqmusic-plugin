@@ -148,8 +148,12 @@ export async function executeMcpTool(e, tool, args, cfg) {
     return await instance[method](e)
   }
   const messages = []
+  let mediaReceipt = null
+  let mediaSent = false
+  let responseSent = false
   let captureOnly = false
   const proxy = new Proxy(e, { get(target, key) {
+    if (key === 'qqmusicMcpReceipt') return value => { mediaReceipt = value }
     if (key === 'qqmusicMcpCapture') return value => messages.push(scrub(text(value), cfg))
     if (key === 'qqmusicMcpFallback') return async fallback => {
       captureOnly = true
@@ -165,7 +169,13 @@ export async function executeMcpTool(e, tool, args, cfg) {
       const safe = typeof message === 'string' ? scrub(message, cfg) : Array.isArray(message) ? message.map(cleanSegment) : cleanSegment(message)
       if (typeof safe === 'string') messages.push(safe)
       else for (const seg of Array.isArray(safe) ? safe : [safe]) if (seg?.type === 'text') messages.push(scrub(seg.text || seg.data?.text || '', cfg))
-      return captureOnly ? true : target.reply(safe, ...rest)
+      if (captureOnly) return true
+      const sent = await target.reply(safe, ...rest)
+      if (sent !== false && (sent?.retcode == null || [0, '0'].includes(sent.retcode))) {
+        responseSent = true
+        if ((Array.isArray(safe) ? safe : [safe]).some(seg => ['record', 'video', 'file'].includes(seg?.type))) mediaSent = true
+      }
+      return sent
     }
     return Reflect.get(target, key, target)
   } })
@@ -173,6 +183,12 @@ export async function executeMcpTool(e, tool, args, cfg) {
   e = proxy
   const result = await sessionNamespace.run(owner, run)
   if (result?.ok === false) return scrub(result, cfg)
-  if (tool.operation === 'action') return { status: 'response', text: messages.join('\n').slice(0, 12000), message: '实际插件响应；调用完成不代表媒体投递成功。' }
+  if (tool.operation === 'action' && MEDIA.has(tool.action)) {
+    const ok = mediaReceipt?.audioSent === true || mediaSent
+    return { ok, status: ok ? 'sent' : 'failed', audioSent: tool.action === 'preview' && ok,
+      videoSent: tool.action !== 'preview' && ok, code: ok ? 'SENT' : 'MEDIA_NOT_SENT',
+      text: messages.join('\n').slice(0, 12000), message: '卡片/提示不算音频或视频投递；不要自动重复发送。' }
+  }
+  if (tool.operation === 'action') return { ok: result !== false && Boolean(messages.length || responseSent), status: 'response', text: messages.join('\n').slice(0, 12000), message: '实际插件响应；调用完成不代表媒体投递成功。' }
   return scrub(result, cfg)
 }
