@@ -1,4 +1,4 @@
-"""AstrBot 4.29.4 request-local MCP integration. No global tool/config takeover."""
+"""AstrBot 4.29.4 / 4.30.4 request-local MCP integration. No global tool/config takeover."""
 
 from __future__ import annotations
 
@@ -11,8 +11,11 @@ from datetime import timedelta
 from pathlib import Path
 
 from astrbot.core.agent.mcp_client import MCPClient, MCPTool
-from astrbot.core.agent.tool import ToolSet
-from astrbot.core.agent.message import TextPart
+from astrbot.api import ToolSet
+try:
+    from astrbot.api.agents import TextPart
+except ImportError:  # older SDK exports
+    from astrbot.core.agent.message import TextPart
 from astrbot.api.message_components import Plain
 from mcp.types import CallToolResult, TextContent
 
@@ -56,6 +59,9 @@ class EventMCPTool(MCPTool):
             x for x in public.inputSchema.get("required", []) if x != "_context"
         ]
         super().__init__(public, host.client, "qqmusic")
+        # 4.30 namespaces globally registered MCP tools. Our request-local
+        # catalog is already namespaced and referenced verbatim in prompts.
+        self.name = tool.name
         self._wire_name = tool.name
         self.host, self.event = host, event
 
@@ -65,9 +71,9 @@ class EventMCPTool(MCPTool):
 
     async def call(self, context, **kwargs):
         cfg = self.host.plugin._cfg()
-        if not cfg.get("mcpEnable", False) or not cfg.get("mcpAutoConnect", True):
+        if not cfg.get("enable", True) or not cfg.get("mcpEnable", False) or not cfg.get("mcpAutoConnect", True):
             return self._failure("配置检查", "DISABLED")
-        if not self.host.client:
+        if not self.host.client or self.host.client is not self.mcp_client:
             return self._failure("连接检查", "NOT_CONNECTED")
         if "_context" in kwargs or self._wire_name not in CATALOG:
             return self._failure("参数检查", "INVALID_ARGUMENT")

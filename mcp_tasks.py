@@ -67,6 +67,21 @@ class SemanticTasks:
         self.state = '尚未判定'
         self.last_seconds = 0.0
 
+    async def _needs_plan(self, context, text):
+        judge = getattr(getattr(context, "decision", None), "yes_no", None)
+        if not callable(judge):
+            return True
+        try:
+            async with asyncio.timeout(3):
+                verdict = await judge(
+                    "用户是否可能在请求音乐相关操作或查询（包括点歌、歌词、榜单、演出与上下文续选）？不确定时回答是。",
+                    state={"text": text}, threshold=0.5, default=True,
+                )
+                return verdict is not False
+        except Exception:
+            # Missing provider, timeout or incompatible SDK: keep existing planning.
+            return True
+
     async def run(self, event, req):
         cfg = self.host.plugin._cfg()
         if not cfg.get('mcpSemanticExecute', True):
@@ -99,6 +114,11 @@ class SemanticTasks:
                 return self.cache[key][1]
             started = time.monotonic()
             try:
+                if cfg.get("mcpDecisionPrefilter", False) and not await self._needs_plan(context, text):
+                    self.cache[key] = (now, None)
+                    self.state = "判断模型跳过规划；保留原生工具"
+                    self.last_seconds = round(time.monotonic()-started, 2)
+                    return None
                 tools = {t.name:t for t in self.host.tools}
                 directory = [{'name':t.name,'description':t.description,'inputSchema':public_schema(t)} for t in self.host.tools]
                 self.decisions += 1
@@ -115,7 +135,9 @@ class SemanticTasks:
                 if not calls:
                     self.state = '本条未选择音乐任务'
                     return None
-                if not self.host.plugin._cfg().get('mcpEnable',False):
+                latest = self.host.plugin._cfg()
+                if not (latest.get("enable", True) and latest.get("mcpEnable", False)
+                        and latest.get("mcpAutoConnect", True) and latest.get("mcpSemanticExecute", True)):
                     return None
                 # Receipt is reserved BEFORE invoking any side effect. Cancellation cannot replay it.
                 receipt = []

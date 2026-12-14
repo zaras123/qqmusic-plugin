@@ -481,6 +481,12 @@
     "default": true,
     "hint": "与mcpEnable共同生效。关闭后保留手工stdio接入模式，不会改动全局MCP或人格配置。"
   },
+  "mcpDecisionPrefilter": {
+    "type": "bool",
+    "description": "使用 AstrBot 判断模型预筛音乐请求",
+    "default": false,
+    "hint": "仅在 AI 语义任务开启时生效。将当前非命令文本发给框架默认判断提供商，闲聊跳过额外规划，仍保留原生工具。未配置、异常或超过 3 秒则按原流程规划。"
+  },
   "mcpSemanticExecute": {
     "type": "bool",
     "description": "AI语义任务执行闭环",

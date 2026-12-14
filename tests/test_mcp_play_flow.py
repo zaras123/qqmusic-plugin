@@ -69,6 +69,35 @@ class MCPPlayFlowTests(f.unittest.IsolatedAsyncioTestCase):
         self.assertIn("FILE_SEND_FAILED", self.star._mcp_host.status())
         self.assertFalse(self.star._mcp_host.tasks.state.startswith("MCP任务成功"))
 
+    async def test_mcp_large_mp3_retries_smaller_file(self):
+        import subprocess
+        from pathlib import Path
+
+        await self.prepare([{"name": "qqmusic_play", "arguments": {"keyword": "北京欢迎你"}}])
+        self.config.update(sendVocal=False, uploadFile=True)
+        path = Path(self.tmp.name) / "fixture.mp3"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "sine=duration=3", "-b:a", "320k", str(path)], check=True)
+        sizes = []
+        original = f.FakeEvent.send
+
+        async def capped(event, chain):
+            for part in chain.chain:
+                if isinstance(part, f.C.File):
+                    sizes.append(Path(part.file).stat().st_size)
+                    if sizes[-1] > 40000:
+                        return False
+            return await original(event, chain)
+
+        with patch.object(f.FakeEvent, "send", new=capped), patch.object(
+            delivery, "download_audio", new=AsyncMock(return_value={"filePath": str(path)})
+        ), patch.object(self.star, "_send_detail_card", new=AsyncMock()):
+            _, _, result = await self.request_play()
+        self.assertTrue(result["audioSent"], (sizes, result))
+        self.assertEqual(len(sizes), 2)
+        self.assertGreater(sizes[0], 40000)
+        self.assertLessEqual(sizes[1], 40000)
+
     async def test_disabled_audio_rejected_before_progress_card(self):
         await self.prepare([{"name": "qqmusic_play", "arguments": {"keyword": "北京欢迎你"}}])
         self.config.update(sendVocal=False, uploadFile=False)
@@ -94,8 +123,11 @@ class MCPPlayFlowTests(f.unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.isError)
         self.assertIs(result.structuredContent["audioSent"], False)
         self.assertEqual(result.structuredContent["code"], "FILE_SEND_FAILED")
-        # Original WAV upload and compressed MP3 fallback each receive a rejection.
-        self.assertEqual(bot.call_action.await_count, 2)
+        # Original WAV and compact MP3: each tries path then inline exactly once.
+        self.assertEqual(
+            [call.kwargs["file"].startswith("base64://") for call in bot.call_action.await_args_list],
+            [False, True, False, True],
+        )
         self.assertTrue(all(call.args[0] == "upload_private_file" for call in bot.call_action.await_args_list))
         event.send.assert_awaited()
 

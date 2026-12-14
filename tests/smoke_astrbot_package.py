@@ -20,10 +20,14 @@ async def smoke():
     from astrbot.core.star.star_manager import PluginManager
     from astrbot.dashboard.services.plugin_service import PluginService
 
-    assert __version__ == "4.29.4"
+    assert __version__ in {"4.29.4", "4.30.4"}
     await db_helper.initialize()
     await sp.initialize()
-    manager = PluginManager(SimpleNamespace(get_all_stars=lambda: tuple(star_map.values())), astrbot_config)
+    context = SimpleNamespace(get_all_stars=lambda: tuple(star_map.values()))
+    if __version__ == "4.30.4":
+        from astrbot.core.star.plugin_service import PluginServiceRegistry
+        context.service = PluginServiceRegistry()
+    manager = PluginManager(context, astrbot_config)
     name = "astrbot_plugin_qqmusic"
     module = f"data.plugins.{name}.main"
     try:
@@ -48,8 +52,8 @@ async def smoke():
         handlers = star_handlers_registry.get_handlers_by_module_name(module)
         assert any(h.handler_name == "pick_song" for h in handlers)
         from astrbot.core.star.register.star_handler import llm_tools
-        for name in ("qqmusic_search", "qqmusic_play", "qqmusic_action", "qqmusic_capabilities"):
-            assert llm_tools.get_func(name) is None
+        for tool_name in ("qqmusic_search", "qqmusic_play", "qqmusic_action", "qqmusic_capabilities"):
+            assert llm_tools.get_func(tool_name) is None
         assert (plugin_dir / "mcp_service/server.py").is_file()
         assert first._mcp.runner is None  # disabled by default
         print("MCP service packaged; legacy native tools removed", flush=True)

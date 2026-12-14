@@ -121,10 +121,12 @@ class MCPBridge:
         cfg = getattr(client, "_mcp_server_config", None) or {}
         target = Path(__file__).parent / "mcp_service" / "server.py"
         args = cfg.get("args", [])
+        # 4.30.4 dispatches the original MCP name, not the model-visible alias.
+        wire = getattr(getattr(tool, "mcp_tool", None), "name", getattr(tool, "name", ""))
         if (getattr(tool, "mcp_server_name", "") != "qqmusic"
-                or getattr(tool, "name", "") not in CATALOG or cfg.get("url")
+                or wire not in CATALOG or cfg.get("url")
                 or not isinstance(args, list) or len(args) != 1
                 or Path(str(args[0])).resolve() != target.resolve()):
             return
         if isinstance(tool_args, dict):
-            tool_args["_context"] = self.issue_context(event, tool.name) if self.plugin._cfg().get("mcpEnable", False) else ""
+            tool_args["_context"] = self.issue_context(event, wire) if self.plugin._cfg().get("mcpEnable", False) else ""

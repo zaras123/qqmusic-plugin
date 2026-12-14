@@ -177,7 +177,7 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
         return web.json_response({"result": 100, "data": payload})
 
     async def test_metadata_and_handlers(self):
-        self.assertEqual(astrbot_version, "4.29.4")
+        self.assertIn(astrbot_version, {"4.29.4", "4.30.4"})
         md = yaml.safe_load((ROOT / "metadata.yaml").read_text(encoding="utf8"))
         self.assertEqual(md["name"], NAME)
         self.assertTrue(self.schema["apiToken"]["secret"])

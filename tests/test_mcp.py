@@ -75,6 +75,11 @@ class MCPTests(unittest.IsolatedAsyncioTestCase):
         await self.star.mcp_context(fixture.FakeEvent(group=""), tool, args)
         self.assertNotEqual(args["_context"], "forged")
         self.assertIn(args["_context"], self.star._mcp.contexts)
+        tool.mcp_tool = SimpleNamespace(name="qqmusic_search")
+        tool.name = "mcp__qqmusic__qqmusic_search"
+        manual = {}
+        await self.star.mcp_context(fixture.FakeEvent(), tool, manual)
+        self.assertEqual(self.star._mcp.contexts[manual["_context"]][1], "qqmusic_search")
         cfg["url"] = "https://other.invalid/mcp"
         unchanged = {"keyword": "test"}
         await self.star.mcp_context(fixture.FakeEvent(), tool, unchanged)

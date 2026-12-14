@@ -179,13 +179,17 @@ async def download_audio(
         out.unlink(missing_ok=True)
 
 
-async def _ffmpeg_mp3(path: str, limit: int | None = None) -> str:
-    output = str(Path(path).with_name(Path(path).stem + "_voice.mp3"))
+async def _ffmpeg_mp3(path: str, limit: int | None = None, *, compact: bool = False, onebot_voice: bool = False) -> str:
+    suffix = "_compact.mp3" if compact else "_voice.mp3"
+    output = str(Path(path).with_name(Path(path).stem + suffix))
     args = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-vn"]
     if limit:
         args += ["-t", str(limit)]
+    if onebot_voice:
+        args += ["-ac", "1", "-ar", "24000"]
+    bitrate = "48k" if onebot_voice else ("64k" if compact else "128k")
     process = await asyncio.create_subprocess_exec(
-        *args, "-c:a", "libmp3lame", "-b:a", "128k", output,
+        *args, "-c:a", "libmp3lame", "-b:a", bitrate, output,
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
     )
     try:
@@ -198,6 +202,37 @@ async def _ffmpeg_mp3(path: str, limit: int | None = None) -> str:
         Path(output).unlink(missing_ok=True)
         raise
     return output
+
+
+def _uncertain(exc):
+    # aiocqhttp wraps WebSocket timeouts in NetworkError.
+    return isinstance(exc, (TimeoutError, ConnectionError)) or type(exc).__name__ == "NetworkError"
+
+
+async def _voice_parts(voice, files):
+    # 48 kbps CBR: retry only long records, never flood a chat with an entire podcast.
+    size = Path(voice).stat().st_size
+    if not 55 * 6000 < size < 660 * 6000:
+        return []
+    prefix = uuid4().hex
+    folder = Path(voice).parent
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-i", voice, "-map", "0:a:0",
+        "-c:a", "copy", "-f", "segment", "-segment_time", "55", "-reset_timestamps", "1",
+        str(folder / (prefix + "-%03d.mp3")),
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        code = await asyncio.wait_for(proc.wait(), 20)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        parts = sorted(folder.glob(prefix + "-*.mp3"))
+        files.update(map(str, parts))
+    if code or not 2 <= len(parts) <= 12 or any(p.stat().st_size < 256 for p in parts):
+        return []
+    return parts
 
 
 async def _probe_codec(path: str) -> str:
@@ -376,13 +411,43 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             stage = "transcode"
             path = await _ffmpeg_mp3(path, max(5, min(60, int(cfg.get("previewSec", 30)))))
             files.add(path)
+        def log_rejection(route, fp, exc):
+            target = Path(fp)
+            try:
+                size = target.stat().st_size
+            except OSError:
+                size = -1
+            plugin._log_warn(
+                f"音频投递失败 platform={platform} stage={stage} route={route} "
+                f"ext={target.suffix} bytes={size} error={type(exc).__name__}"
+            )
+
         async def send_voice_once():
             nonlocal text, sent, stage
             stage = "transcode"
-            voice = await _ffmpeg_mp3(path)
+            voice = await _ffmpeg_mp3(path, onebot_voice=platform == "aiocqhttp")
             files.add(voice)
             stage = "send_voice"
-            await plugin._send_chain(event, plugin._plain(text) if text else None, Record.fromFileSystem(voice))
+            if platform == "aiocqhttp" and text:
+                await plugin._reply(event, text)
+                text = ""
+            try:
+                await plugin._send_chain(event, plugin._plain(text) if text else None, Record.fromFileSystem(voice))
+            except Exception as exc:
+                log_rejection("record", voice, exc)
+                if platform != "aiocqhttp" or _uncertain(exc):
+                    raise
+                parts = await _voice_parts(voice, files)
+                if not parts:
+                    raise
+                for index, part in enumerate(parts, 1):
+                    try:
+                        await plugin._send_chain(event, Record.fromFileSystem(str(part)))
+                    except Exception as part_exc:
+                        log_rejection(f"part_{index}_of_{len(parts)}", part, part_exc)
+                        raise
+                    if index < len(parts):
+                        await asyncio.sleep(0.5)
             sent = True
             text = ""
 
@@ -404,21 +469,23 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                     and hasattr(event, "get_group_id")
                     and hasattr(event, "get_sender_id")
                 ):
-                    try:
-                        action = "upload_group_file" if event.get_group_id() else "upload_private_file"
-                        receipt = await onebot(event, action, {"file": fp, "name": name})
-                        if receipt is False or (
-                            isinstance(receipt, dict) and (
+                    action = "upload_group_file" if event.get_group_id() else "upload_private_file"
+                    for inline in (False, True):
+                        try:
+                            receipt = await onebot(event, action, {"file": fp, "name": name, "inline": inline})
+                            if receipt is False or (isinstance(receipt, dict) and (
                                 receipt.get("retcode", 0) not in (0, "0")
                                 or receipt.get("status") == "failed"
-                            )
-                        ):
-                            raise RuntimeError("OneBot 文件上传被拒绝")
-                        return
-                    except Exception as upload_exc:
-                        plugin._log_warn(
-                            f"{platform} 文件上传失败（{type(upload_exc).__name__}），尝试消息文件段"
-                        )
+                            )):
+                                raise RuntimeError("OneBot 文件上传被拒绝")
+                            return
+                        except Exception as upload_exc:
+                            if _uncertain(upload_exc):
+                                raise
+                            log_rejection(action + ("_inline" if inline else "_path"), fp, upload_exc)
+                            # A second file URI still requires a shared filesystem.
+                            if not inline and Path(fp).stat().st_size > 12 * 1024 * 1024:
+                                raise
                 await plugin._send_chain(event, plugin._plain(text) if text else None, File(name, file=fp))
 
             file_sent = False
@@ -428,17 +495,20 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                 file_sent = True
             except Exception as exc:
                 reason = "file_send_failed"
-                plugin._log_warn(f"音频投递失败 stage=send_file reason={reason} error={type(exc).__name__}")
-                if Path(path).suffix.lower() not in {".mp3", ".m4a"}:
+                log_rejection("original", path, exc)
+                # 超时可能已投递，不重复发送。压缩文件与语音分开，避免覆盖异步读取中的文件。
+                if not _uncertain(exc):
                     try:
-                        compressed = await _ffmpeg_mp3(path)
+                        compressed = await _ffmpeg_mp3(path, compact=True)
                         files.add(compressed)
-                        await send_file_once(compressed)
-                        file_sent = True
+                        if Path(compressed).stat().st_size < Path(path).stat().st_size:
+                            try:
+                                await send_file_once(compressed)
+                                file_sent = True
+                            except Exception as retry_exc:
+                                log_rejection("compact", compressed, retry_exc)
                     except Exception as fallback_exc:
-                        plugin._log_warn(
-                            f"{platform} 压缩文件发送也失败（{type(fallback_exc).__name__}）"
-                        )
+                        log_rejection("transcode_compact", path, fallback_exc)
             if file_sent:
                 sent = True
     except Exception as exc:

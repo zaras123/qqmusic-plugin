@@ -186,3 +186,35 @@ class SemanticTaskTests(f.unittest.IsolatedAsyncioTestCase):
         ]:
             with self.assertRaises(ValueError):module.parse_plan(json.dumps({'calls':calls}),tools)
         self.assertFalse(module.parse_plan('{"calls":[]}',tools))
+
+    async def test_decision_prefilter_skips_only_planning(self):
+        await self.prepare([])
+        self.config["mcpDecisionPrefilter"] = True
+        judge = AsyncMock(return_value=False)
+        self.star.context.decision = SimpleNamespace(yes_no=judge)
+        event = f.FakeEvent("晚安")
+        for _ in range(2):
+            req = ProviderRequest(prompt="晚安")
+            await self.star.mcp_request(event, req)
+            self.assertIsNotNone(req.func_tool.get_tool("qqmusic_play"))
+        judge.assert_awaited_once()
+        self.assertEqual(judge.call_args.kwargs["state"], {"text": "晚安"})
+        self.assertNotIn("provider_id", judge.call_args.kwargs)
+        self.generate.assert_not_awaited()
+        self.assertFalse(event.sent)
+
+    async def test_decision_unavailable_preserves_planner(self):
+        await self.prepare([])
+        self.config["mcpDecisionPrefilter"] = True
+        self.star.context.decision = SimpleNamespace(yes_no=AsyncMock(side_effect=TimeoutError()))
+        await self.star.mcp_request(f.FakeEvent("点歌"), ProviderRequest(prompt="点歌"))
+        self.generate.assert_awaited_once()
+
+    async def test_disable_during_plan_cancels_dispatch(self):
+        await self.prepare([{"name":"qqmusic_capabilities", "arguments":{}}])
+        async def disable(**kwargs):
+            self.config["mcpSemanticExecute"] = False
+            return self.generate.return_value
+        self.generate.side_effect = disable
+        await self.star.mcp_request(f.FakeEvent("音乐能力"), ProviderRequest(prompt="音乐能力"))
+        self.assertEqual(self.star._mcp_host.call_count, 0)

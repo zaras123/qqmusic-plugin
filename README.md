@@ -4,6 +4,10 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 
 纯 Python 重构已完成，功能未与 Karin 版完全对齐。未迁移项见[迁移差异](#迁移差异)。
 
+## v2.1.35
+
+兼容 AstrBot 4.30.4 的 MCP 工具命名和手动接入会话绑定。新增可选判断模型预筛（默认关闭）。aiocqhttp 长语音被拒后分段投递，文件支持跨目录内联上传和压缩重试，超时不重复发送。
+
 ## v2.1.34 更新
 
 MCP 点歌回执与订阅可靠性修复（2026-12-11）。MCP 点歌改为结构化回执（`ok`/`audioSent`/`stage`/`code`）：详情卡或提示卡不再算音频投递成功，未发出音频时按实际阶段返回失败码，模型不会把卡片当成点歌成功，也不自动重放；详情卡渲染限时且失败不阻断音频。订阅扫描失败不再把旧快照当新歌，只公告并记录实际新增的前三首；推送前重新读取订阅，退订或删任务后立即停止。`ApiClient` 改为每实例持有并 task-local 绑定，重载/并发不再串配置或关闭其他实例会话；四主题新增摘要模板。152 项回归 + 9 项功能完整性检查通过，四主题实渲染通过；真实账号扫码与音频实发仍未验收。
@@ -34,7 +38,7 @@ MCP 点歌回执与订阅可靠性修复（2026-12-11）。MCP 点歌改为结�
 
 ## 安装
 
-1. 用 **AstrBot 4.29.4** 和 **Python 3.12+**。将 ZIP 内的 `astrbot_plugin_qqmusic` 目录解压到 AstrBot 的 `data/plugins/`。使用本多框架仓库时选择 `astrbot` 分支，不要将云崽 `main` 或 `karin` 分支装入 AstrBot。
+1. 推荐 **AstrBot 4.30.4**（保留 4.29.4 兼容入口） 和 **Python 3.12+**。将 ZIP 内的 `astrbot_plugin_qqmusic` 目录解压到 AstrBot 的 `data/plugins/`。使用本多框架仓库时选择 `astrbot` 分支，不要将云崽 `main` 或 `karin` 分支装入 AstrBot。
 2. 用 **AstrBot 正在使用的 Python 环境**安装插件的 `requirements.txt`，然后在插件管理页加载或重载。卡片主题需要 Playwright：装完依赖后再执行 `python -m playwright install chromium`（已有系统 Chrome/Edge 时可跳过下载）。没有浏览器时不会报错，只是回退到 Pillow 简化卡片。
 3. 按上方「API 与用户群」说明加群申请 API 地址和 Token，在插件配置填写 `apiBase`（不重定向的最终地址）与 `apiToken`（申请到的 Token，不要发到群里）。管理员先发 `#qqm测试`，再用 `#qqm点歌 晴天`、`#qqm听1` 验证搜索和投递。
 4. 试听与部分音频转换需宿主机安装 FFmpeg 并加入 PATH；普通卡片渲染不需要 FFmpeg。
@@ -171,7 +175,7 @@ MCP 点歌回执与订阅可靠性修复（2026-12-11）。MCP 点歌改为结�
 
 ## 开发回归
 
-在安装 AstrBot 4.29.4 和插件依赖的 Python 3.12+ 环境中运行：
+在安装 AstrBot 4.30.4 和插件依赖的 Python 3.12+ 环境中运行：
 
 ```bash
 python -m unittest discover -s tests -p 'test_*.py'

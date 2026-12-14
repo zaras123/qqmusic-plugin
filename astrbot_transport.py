@@ -1,6 +1,8 @@
 """Translate the music engine's media intents into AstrBot public components."""
 from __future__ import annotations
 
+import asyncio
+import base64
 import json
 import re
 from pathlib import Path
@@ -142,8 +144,22 @@ async def onebot(event, action, params):
         raise DeliveryError("OneBot 会话 ID 无效")
     kind = "group" if group else "private"
     identity = {"group_id" if group else "user_id": int(peer)}
+    raw = getattr(getattr(event, "message_obj", None), "raw_message", None)
+    account = raw.get("self_id") if hasattr(raw, "get") else getattr(raw, "self_id", None)
+    if account and str(account).isdigit():
+        identity["self_id"] = int(account)
     if action == f"upload_{kind}_file":
-        return await call(action, **identity, file=_local(str(params.get("file") or "")),
+        fp = _local(str(params.get("file") or ""))
+        if params.get("inline"):
+            # Bound memory and WS frame size. Only encode a validated local file.
+            def encode():
+                with open(fp, "rb") as stream:
+                    data = stream.read(12 * 1024 * 1024 + 1)
+                if len(data) > 12 * 1024 * 1024:
+                    raise DeliveryError("OneBot 内联文件过大")
+                return "base64://" + base64.b64encode(data).decode("ascii")
+            fp = await asyncio.to_thread(encode)
+        return await call(action, **identity, file=fp,
                           name=str(params.get("name") or "QQ音乐"))
     if action not in (f"send_{kind}_msg", "send_msg"):
         raise DeliveryError("未开放该 OneBot 操作")
