@@ -267,6 +267,13 @@ export async function prepareVocalFile(filePath, { directExt = VOCAL_DIRECT_EXT,
     }
     return result.filePath;
 }
+// Some adapters resolve void on success; only explicit failures reject delivery.
+function requireMediaAccepted(receipt) {
+    if (receipt === false || receipt?.ok === false || receipt?.status === 'failed' ||
+        (receipt?.retcode != null && ![0, '0'].includes(receipt.retcode))) {
+        throw new Error('MEDIA_REJECTED');
+    }
+}
 /**
  * 发送语音
  * - ICQQ：本地路径 / Buffer 均可
@@ -290,20 +297,20 @@ export async function sendVocal(e, fileOrUrl, httpFallback) {
                 file = await prepareVocalFile(file, { directExt: QQBOT_DIRECT_AUDIO_EXT });
             }
             if (segment?.record) {
-                await e.reply(segment.record(file));
+                requireMediaAccepted(await e.reply(segment.record(file)));
                 return true;
             }
-            await e.reply({ type: 'record', file });
+            requireMediaAccepted(await e.reply({ type: 'record', file }));
             return true;
         }
         // OneBot：部分实现本地路径不稳，失败时再 base64
         if (adapter.kind === 'onebot' && isLocalPath(file) && fs.existsSync(file)) {
             try {
                 if (segment?.record) {
-                    await e.reply(segment.record(file));
+                    requireMediaAccepted(await e.reply(segment.record(file)));
                     return true;
                 }
-                await e.reply({ type: 'record', file });
+                requireMediaAccepted(await e.reply({ type: 'record', file }));
                 return true;
             }
             catch (err) {
@@ -311,19 +318,19 @@ export async function sendVocal(e, fileOrUrl, httpFallback) {
                 const b64 = fs.readFileSync(file).toString('base64');
                 const payload = `base64://${b64}`;
                 if (segment?.record) {
-                    await e.reply(segment.record(payload));
+                    requireMediaAccepted(await e.reply(segment.record(payload)));
                     return true;
                 }
-                await e.reply({ type: 'record', file: payload });
+                requireMediaAccepted(await e.reply({ type: 'record', file: payload }));
                 return true;
             }
         }
         // ICQQ / 通用
         if (segment?.record) {
-            await e.reply(segment.record(file));
+            requireMediaAccepted(await e.reply(segment.record(file)));
             return true;
         }
-        await e.reply({ type: 'record', file });
+        requireMediaAccepted(await e.reply({ type: 'record', file }));
         return true;
     };
     try {
@@ -348,11 +355,11 @@ export async function sendVocal(e, fileOrUrl, httpFallback) {
                 }
                 const message = [{ type: 'record', data: { file } }];
                 if (e.group_id) {
-                    await botSendApi(e, 'send_group_msg', { group_id: e.group_id, message });
+                    requireMediaAccepted(await botSendApi(e, 'send_group_msg', { group_id: e.group_id, message }));
                     return true;
                 }
                 if (e.user_id) {
-                    await botSendApi(e, 'send_private_msg', { user_id: e.user_id, message });
+                    requireMediaAccepted(await botSendApi(e, 'send_private_msg', { user_id: e.user_id, message }));
                     return true;
                 }
             }
@@ -724,7 +731,7 @@ export async function uploadGroupFile(e, filePath, displayName) {
         if (typeof upload === 'function') {
             for (const name of namesToTry) {
                 try {
-                    await upload.call(e.bot, e.contact, abs, name);
+                    requireMediaAccepted(await upload.call(e.bot, e.contact, abs, name));
                     logInfo(`Karin 文件上传成功: ${name}`);
                     return true;
                 }
@@ -736,7 +743,7 @@ export async function uploadGroupFile(e, filePath, displayName) {
         if (segment?.file && typeof e.bot?.sendMsg === 'function') {
             for (const name of namesToTry) {
                 try {
-                    await e.bot.sendMsg(e.contact, [segment.file(abs, name)]);
+                    requireMediaAccepted(await e.bot.sendMsg(e.contact, [segment.file(abs, name)]));
                     logInfo(`Karin 文件段发送成功: ${name}`);
                     return true;
                 }
@@ -752,24 +759,24 @@ export async function uploadGroupFile(e, filePath, displayName) {
             try {
                 if (adapter.kind === 'qqbot' || adapter.preferSegmentFile) {
                     if (segment?.file) {
-                        await e.reply(segment.file(abs, name));
+                        requireMediaAccepted(await e.reply(segment.file(abs, name)));
                         return true;
                     }
                 }
                 if (e.friend?.sendFile) {
-                    await e.friend.sendFile(abs, name);
+                    requireMediaAccepted(await e.friend.sendFile(abs, name));
                     return true;
                 }
                 if (adapter.kind === 'onebot' && e.bot?.sendApi && e.user_id) {
-                    await botSendApi(e, 'upload_private_file', {
+                    requireMediaAccepted(await botSendApi(e, 'upload_private_file', {
                         user_id: e.user_id,
                         file: abs,
                         name,
-                    });
+                    }));
                     return true;
                 }
                 if (segment?.file) {
-                    await e.reply(segment.file(abs, name));
+                    requireMediaAccepted(await e.reply(segment.file(abs, name)));
                     return true;
                 }
             }
@@ -788,7 +795,7 @@ export async function uploadGroupFile(e, filePath, displayName) {
             // 兼容 (path, name) 与 (path) 两种签名（rconsole 用单参）
             for (const [fp, fn] of [[abs, name], [abs, undefined]]) {
                 try {
-                    await e.group.sendFile(fp, fn);
+                    requireMediaAccepted(await e.group.sendFile(fp, fn));
                     logInfo(`群文件 group.sendFile 成功: ${fn || path.basename(fp)}`);
                     return true;
                 }
@@ -802,11 +809,11 @@ export async function uploadGroupFile(e, filePath, displayName) {
     if (adapter.kind === 'onebot' && e.bot?.sendApi) {
         for (const name of namesToTry) {
             try {
-                await botSendApi(e, 'upload_group_file', {
+                requireMediaAccepted(await botSendApi(e, 'upload_group_file', {
                     group_id: e.group_id,
                     file: abs,
                     name,
-                });
+                }));
                 logInfo(`群文件 upload_group_file 成功: ${name}`);
                 return true;
             }
@@ -818,10 +825,10 @@ export async function uploadGroupFile(e, filePath, displayName) {
         // LLOneBot / NapCat 等：upload_group_file 偶发失败（Highway/风控/超时），改走 send_group_msg 文件段通常可成功
         for (const name of namesToTry) {
             try {
-                await botSendApi(e, 'send_group_msg', {
+                requireMediaAccepted(await botSendApi(e, 'send_group_msg', {
                     group_id: e.group_id,
                     message: [{ type: 'file', data: { file: abs, name } }],
-                });
+                }));
                 logInfo(`群文件 send_group_msg 文件段成功: ${name}`);
                 return true;
             }
@@ -835,10 +842,10 @@ export async function uploadGroupFile(e, filePath, displayName) {
         for (const name of namesToTry) {
             try {
                 if (segment?.file) {
-                    await e.reply(segment.file(abs, name));
+                    requireMediaAccepted(await e.reply(segment.file(abs, name)));
                     return true;
                 }
-                await e.reply({ type: 'file', file: abs, name });
+                requireMediaAccepted(await e.reply({ type: 'file', file: abs, name }));
                 return true;
             }
             catch (err) {
@@ -851,7 +858,7 @@ export async function uploadGroupFile(e, filePath, displayName) {
         for (const name of namesToTry) {
             try {
                 if (e.group?.fs?.upload) {
-                    await e.group.fs.upload(abs, '/', name);
+                    requireMediaAccepted(await e.group.fs.upload(abs, '/', name));
                     return true;
                 }
             }
@@ -860,7 +867,7 @@ export async function uploadGroupFile(e, filePath, displayName) {
             }
             try {
                 if (e.group?.sendFile) {
-                    await e.group.sendFile(abs, '/', name);
+                    requireMediaAccepted(await e.group.sendFile(abs, '/', name));
                     return true;
                 }
             }
@@ -873,7 +880,7 @@ export async function uploadGroupFile(e, filePath, displayName) {
     if (e.group?.sendFile && adapter.kind !== 'icqq' && adapter.kind !== 'onebot') {
         for (const name of namesToTry) {
             try {
-                await e.group.sendFile(abs, name);
+                requireMediaAccepted(await e.group.sendFile(abs, name));
                 return true;
             }
             catch (err) {
@@ -885,7 +892,7 @@ export async function uploadGroupFile(e, filePath, displayName) {
     if (segment?.file) {
         for (const name of namesToTry) {
             try {
-                await e.reply(segment.file(abs, name));
+                requireMediaAccepted(await e.reply(segment.file(abs, name)));
                 return true;
             }
             catch (err) {
