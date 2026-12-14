@@ -131,8 +131,11 @@ export async function executeMcpTool(e, tool, args, cfg) {
       if (!play.url) return { ok: false, code: 'NO_AUDIO' }
       const { deliverSong } = await import('./send.js')
       const result = await deliverSong(e, song, play)
-      const ok = result?.ok === true && result.downloaded === true
-      return { ok, status: ok ? 'sent' : 'failed', song: publicSong(song, (args.index ?? 1) - 1), message: ok ? '适配器已接受音频，不代表实际收听。' : '未确认音频投递；卡片不算播放成功。' }
+      const downloaded = result?.downloaded === true
+      const ok = result?.ok === true && downloaded && result.audioSent === true
+      const stage = ok ? 'sent' : downloaded ? 'delivery' : result?.ok ? 'preflight' : 'download'
+      const code = ok ? 'SENT' : downloaded ? 'AUDIO_NOT_SENT' : result?.ok ? 'NO_MEDIA' : 'DOWNLOAD_FAILED'
+      return { ok, status: ok ? 'sent' : 'failed', audioSent: ok, downloaded, stage, code, song: publicSong(song, (args.index ?? 1) - 1), message: ok ? '适配器已接受音频，不代表实际收听。' : '未确认音频投递；卡片不算播放成功。' }
     }
     const name = tool.action
     if (!ACTIONS[name]) return { ok: false, code: 'ACTION_NOT_ALLOWED' }
@@ -171,9 +174,9 @@ export async function executeMcpTool(e, tool, args, cfg) {
       else for (const seg of Array.isArray(safe) ? safe : [safe]) if (seg?.type === 'text') messages.push(scrub(seg.text || seg.data?.text || '', cfg))
       if (captureOnly) return true
       const sent = await target.reply(safe, ...rest)
-      if (sent !== false && (sent?.retcode == null || [0, '0'].includes(sent.retcode))) {
+      if (sent !== false && sent?.status !== 'failed' && sent?.ok !== false && (sent?.retcode == null || [0, '0'].includes(sent.retcode))) {
         responseSent = true
-        if ((Array.isArray(safe) ? safe : [safe]).some(seg => ['record', 'video', 'file'].includes(seg?.type))) mediaSent = true
+        if ((Array.isArray(safe) ? safe : [safe]).some(seg => (tool.action === 'preview' ? ['record', 'file'] : ['video', 'file']).includes(seg?.type))) mediaSent = true
       }
       return sent
     }
@@ -184,7 +187,7 @@ export async function executeMcpTool(e, tool, args, cfg) {
   const result = await sessionNamespace.run(owner, run)
   if (result?.ok === false) return scrub(result, cfg)
   if (tool.operation === 'action' && MEDIA.has(tool.action)) {
-    const ok = mediaReceipt?.audioSent === true || mediaSent
+    const ok = tool.action === 'preview' && mediaReceipt != null ? mediaReceipt.audioSent === true : mediaSent
     return { ok, status: ok ? 'sent' : 'failed', audioSent: tool.action === 'preview' && ok,
       videoSent: tool.action !== 'preview' && ok, code: ok ? 'SENT' : 'MEDIA_NOT_SENT',
       text: messages.join('\n').slice(0, 12000), message: '卡片/提示不算音频或视频投递；不要自动重复发送。' }

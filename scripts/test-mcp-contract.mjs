@@ -22,7 +22,7 @@ async function fixture(t) {
   put('components/Config.js','export default {mergeConfig(){}}')
   put('utils/subsonic.js','export const querySubsonic=async()=>({})')
   put('apps/song.js', 'export class Fixture {async help(){await this.e.reply("actual help");return true}}')
-  put('apps/extras.js', 'export class Fixture {async previewCmd(){if(this.e.mediaCase==="uploaded")this.e.qqmusicMcpReceipt({ok:true,downloaded:true,audioSent:true});else await this.e.reply({type:"image"});return true}}')
+  put('apps/extras.js', 'export class Fixture {async previewCmd(){if(this.e.mediaCase==="uploaded")this.e.qqmusicMcpReceipt({ok:true,downloaded:true,audioSent:true});else await this.e.reply({type:this.e.mediaCase||"image"});return true}}')
   const module = await import(pathToFileURL(path.join(dir,'utils/mcp-tools.js')).href)
   return {execute:module.executeMcpTool, event:{self_id:'bot',user_id:'user',group_id:'g',reply:async()=>true}}
 }
@@ -41,4 +41,15 @@ test('verified upload receipt counts even without a reply segment',async t=>{
   const f=await fixture(t);f.event.mediaCase='uploaded'
   const result=await f.execute(f.event,{operation:'action',action:'preview'},{argument:'song'},{})
   assert.equal(result.ok,true);assert.equal(result.audioSent,true)
+})
+
+test('rejected records and unrelated videos never confirm preview audio', async t => {
+  const f = await fixture(t)
+  for (const kind of ['record', 'video']) {
+    f.event.mediaCase = kind
+    f.event.reply = async () => kind === 'record' ? {status:'failed'} : {status:'ok'}
+    const result = await f.execute(f.event, {operation:'action',action:'preview'}, {argument:'song'}, {})
+    assert.equal(result.audioSent, false)
+    assert.equal(result.ok, false)
+  }
 })

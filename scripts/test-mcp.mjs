@@ -151,7 +151,7 @@ test('real decoded audio delivery in private/group is not confused with card-onl
   await new Promise(resolve => api.listen(0, '127.0.0.1', resolve))
   base = `http://127.0.0.1:${api.address().port}`
   const cfg = { ...config(), apiBase: base, quality: '128', qualityFallback: false, localLibrary: false,
-    sendVocal: true, uploadFile: false, statsEnable: false, togetherEnable: false, tempDir: folder }
+    sendVocal: true, uploadFile: false, statsEnable: false, togetherEnable: false, keepFileSec: 0, tempDir: folder }
   Config.getConfig = () => cfg
   try {
     const b = createMcpBridge({ config: () => cfg, execute: executeMcpTool })
@@ -163,10 +163,25 @@ test('real decoded audio delivery in private/group is not confused with card-onl
       const call = () => b.dispatch({ name: 'qqmusic_play', arguments: { keyword: '测试' }, context: b.issueContext(e, 'qqmusic_play') })
       let result = await call()
       assert.equal(result.status, 'sent', JSON.stringify(result))
+      assert.equal(result.audioSent, true)
+      assert.equal(result.downloaded, true)
+      assert.equal(result.code, 'SENT')
       assert.ok(sent.some(m => m?.type === 'record'))
+      e.bot.sendApi = async () => false
+      e.reply = async () => ({status: 'failed', retcode: 100})
+      result = await call()
+      assert.equal(result.audioSent, false)
+      assert.equal(result.code, 'AUDIO_NOT_SENT')
       cfg.sendVocal = false
+      cfg.uploadFile = true
+      result = await call()
+      assert.equal(result.audioSent, false)
+      assert.equal(result.code, 'AUDIO_NOT_SENT')
+      cfg.uploadFile = false
       result = await call()
       assert.equal(result.status, 'failed')
+      assert.equal(result.audioSent, false)
+      assert.equal(result.code, 'NO_MEDIA')
       assert.equal(result.ok, false)
       cfg.sendVocal = true
     }
