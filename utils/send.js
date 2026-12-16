@@ -962,7 +962,7 @@ function encryptedAudioFile(play = {}) {
   names.push(String(play.file || ''))
   return names.find(name => /\.(?:mflac|mflac0|mflach|mgg|mgg0|mgg1|mggl)$/i.test(name)) || ''
 }
-async function downloadUrlFor(play, userKey = '') {
+export async function downloadUrlFor(play, userKey = '') {
   const url = play?.url
   if (!url) return ''
   try {
@@ -1111,8 +1111,15 @@ export async function deliverSong(e, song, play, options = {}) {
     } catch {
       /* 拿不到就当公共账号 */
     }
-    const tryUrls = [await downloadUrlFor(play, playUserKey)]
+    // Only an internal renderer can provide this path, never API or MCP input.
+    const rendered = options.renderedPath
+    const tryUrls = rendered ? [] : [await downloadUrlFor(play, playUserKey)]
     let dl = null
+    if (rendered) {
+      const bytes = await fs.promises.readFile(rendered)
+      dl = { filePath: rendered, size: bytes.length, ext: 'mp3',
+        sha256: createHash('sha256').update(bytes).digest('hex') }
+    }
     let lastErr = null
     for (let i = 0; i < tryUrls.length; i++) {
       try {
@@ -1447,6 +1454,7 @@ export async function deliverSong(e, song, play, options = {}) {
   }
   if (!voiceDelivered && !fileDelivered) return publishMcpDelivery(e, { ok: false, reason: 'send_fail', downloaded: true, adapter: adapter.kind })
 
+  if (options.renderedPath) return publishMcpDelivery(e, { ok: true, downloaded: true, size, adapter: adapter.kind })
   // 一起听：歌已经发出去了，再同步进群里的一起听（细节见 syncTogetherAfterSend）
   await syncTogetherAfterSend(e, song, cfg)
   // 听歌统计：同上，真的发出去了才记这一笔

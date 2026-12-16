@@ -17,6 +17,12 @@
   </a>
 </p>
 
+## v2.2.0
+
+- 新增可选的 AI 翻唱命令 `#qqm翻唱 歌名` 和 MCP 工具 `qqmusic_sing`，默认关闭，不改变普通点歌。
+- 支持本地 RVC、翻唱网关、MiMo 歌词演唱和兼容 OpenAI 的 TTS 朗读。后台受理不代表已发送，失败不回退原唱。详见[配置指南](docs/ai-sing.md)。
+- 适配锅巴 Next 原生独立页面，修复侧栏入口 404。新版入口为「扩展页面 → QQ音乐管理」，保留经典锅巴入口。
+
 ## v2.1.35
 
 MCP 点歌按实际音频回执返回 audioSent、downloaded、stage 和 code。试听与视频分开判断，适配器明确拒绝或仅收到卡片时不再判为成功。
@@ -200,3 +206,12 @@ MIT
 `#qqm帮助` 查看总目录；`#qqm帮助 全部 2` 翻阅完整手册；`#qqmAI帮助`、`#qqm自建帮助` 等展开分类。四个主题共享帮助卡布局，主人命令按权限过滤。
 
 AS 自动绑定当前模型请求；云崽支持对接已安装的 ChatAI / agents-plugin，Karin 支持 Chaite，均绑定当前私聊或群聊。开通命令、工具组设置、依赖和限制见 [接入说明](docs/mcp/ai-adapters.md)。
+
+## AI 翻唱
+
+默认关闭。使用 #qqm翻唱 歌名 歌手 或 MCP qqmusic_sing，见 [本地 RVC、网关与 TTS 配置](docs/ai-sing.md)。
+
+### 锅巴 Next 独立页面
+
+更新后重启云崽并刷新面板，进入「扩展页面 → QQ音乐管理」。旧版锅巴仍用原侧栏入口。不要沿用旧收藏的 /qqmusic-console。Next 重新扫描页面后可刷新菜单。
+修改 guoba/console 内的资源后运行 node scripts/build-guoba-next.mjs 重新生成独立页；不要手改 guoba/qqmusic.html。

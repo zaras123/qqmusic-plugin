@@ -83,7 +83,8 @@ function bind() {
     applyTheme(next);
   });
   $("back").addEventListener("click", () => {
-    if (history.length > 1) history.back();
+    if (bridge.backToLibrary) bridge.backToLibrary();
+    else if (history.length > 1) history.back();
     else location.href = "./index.html";
   });
   $("save-settings").addEventListener("click", saveConfig);

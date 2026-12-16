@@ -1,6 +1,11 @@
 import pluginInfo from './pluginInfo.js'
 import configInfo from './configInfo.js'
-import { registerConsole } from './console-server.js'
+import { registerConsole, registerNextConsole } from './console-server.js'
+
+// Next scans guoba/index.js separately from guoba.support.js.
+export function init(ctx) {
+  registerNextConsole(ctx)
+}
 
 export function supportGuoba() {
   try {

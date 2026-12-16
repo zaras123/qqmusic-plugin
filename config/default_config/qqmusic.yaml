@@ -164,3 +164,36 @@ primaryProvider: ""
 
 # Managed official MCP SDK client; only started after owner enables MCP.
 mcpPython: "python"
+
+# AI 翻唱 · 开启 #qqm翻唱 与 MCP 演唱（第三方可能计费）
+aiSingEnabled: false
+# AI 翻唱 · 仅管理员
+aiSingAdminOnly: true
+# AI 翻唱 · 服务：本地 RVC / 翻唱网关 / MiMo 演唱 / 兼容语音朗读
+aiSingProvider: "rvc"
+# AI 翻唱 · 模型 ID 或 RVC 权重文件名，如 singer.pth
+aiSingModel: ""
+# AI 翻唱 · 第三方音色 ID
+aiSingVoice: ""
+# AI 翻唱 · 第三方 API 根地址（含 /v1，HTTPS 或本机 HTTP）
+aiSingBase: ""
+# AI 翻唱 · 第三方 API Key
+aiSingKey: ""
+# AI 翻唱 · 额外允许的网关音频源，例如 https://cdn.example.org
+aiSingMediaOrigin: ""
+# AI 翻唱 · MiMo 演唱指导
+aiSingStyle: "请自然、有感情地演唱以下歌词。"
+# AI 翻唱 · 本地 RVC 与 Demucs 环境 Python 绝对路径
+aiSingPython: ""
+# AI 翻唱 · 本地 RVC 项目绝对路径（含 tools/infer_cli.py）
+aiSingRvcRoot: ""
+# AI 翻唱 · 本地 RVC .index 绝对路径（可选）
+aiSingIndex: ""
+# AI 翻唱 · 本地 RVC 升降调（-12 至 12 半音）
+aiSingPitch: 0
+# AI 翻唱 · RVC / 网关起点秒数（0–3600）
+aiSingStart: 0
+# AI 翻唱 · 最长成品秒数（5–600）
+aiSingSeconds: 60
+# AI 翻唱 · 每用户冷却秒数（至少 5）
+aiSingCooldown: 60

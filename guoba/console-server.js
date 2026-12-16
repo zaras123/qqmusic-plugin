@@ -34,6 +34,7 @@ let attempts = 0
 let basePath = MENU_PATH
 let mountPath = MENU_PATH
 let stopped = false
+let nextRegistered = false
 
 const CONTENT_TYPES = {
   'index.html': 'text/html; charset=utf-8',
@@ -139,6 +140,28 @@ export async function consoleHandler(req, res) {
     ? url.pathname.slice(index + MENU_PATH.length).replace(/^\/+/, '')
     : ''
 
+  return handleConsoleRoute(req, res, url, rel)
+}
+
+// Next authenticates these routes through its TokenInterceptor, not the legacy cookie.
+export function registerNextConsole(ctx) {
+  ctx.registerPage({
+    id: 'qqmusic-console', title: 'QQ音乐管理',
+    icon: 'ant-design:customer-service-outlined', src: 'qqmusic.html',
+  })
+  for (const [method, route] of [
+    ['get', 'groups'], ['get', 'search'], ['get', 'job'],
+    ['get', 'api-config'], ['post', 'api-config'], ['post', 'send'],
+  ]) {
+    ctx.registerApi(method, '/' + route, (req, res) => {
+      const url = new URL(req.originalUrl || req.url || '/', 'http://127.0.0.1')
+      return handleConsoleRoute(req, res, url, 'api/' + route)
+    })
+  }
+  nextRegistered = true
+}
+
+async function handleConsoleRoute(req, res, url, rel) {
   try {
     if (req.method === 'GET' && (rel === '' || rel === 'index.html')) {
       return sendAsset(res, 'index.html')
@@ -375,6 +398,19 @@ export function registerConsole() {
   if (stopped || retryTimer) return
   const tick = async () => {
     attempts += 1
+    // supportGuoba may run before Next scans its custom pages.
+    const GI = global.Guoba?.GI
+    let native = nextRegistered
+    if (!native && typeof GI === 'function') {
+      try {
+        const platform = await GI('@/models/platform.js')
+        native = platform?.CustomPagesMap instanceof Map
+      } catch { /* classic Guoba may not expose this module yet */ }
+    }
+    if (native || nextRegistered) {
+      stopped = true
+      return
+    }
     await resolvePaths()
     const mounted = await mountApp()
     const patched = await patchMenus()
