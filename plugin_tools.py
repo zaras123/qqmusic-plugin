@@ -161,7 +161,7 @@ class QQMusicTools:
             if isinstance(value, dict):
                 for key, item in value.items():
                     yield from secrets_in(item, sensitive or bool(re.search(
-                        r"token|cookie|password|secret|credential|apiBase|^ck$|vkey|ekey", str(key), re.IGNORECASE)))
+                        r"token|cookie|password|secret|credential|aiSing(?:Key|Base|Python|RvcRoot|Index)|apiBase|^ck$|vkey|ekey", str(key), re.IGNORECASE)))
             elif isinstance(value, list):
                 for item in value:
                     yield from secrets_in(item, sensitive)
@@ -408,43 +408,76 @@ class QQMusicTools:
 
         return await self._run(run)
 
+    async def _pick(self, event, keyword, source, search_id, index):
+        term = self._text(keyword, "关键词")
+        key = self._text(search_id, "搜索编号")
+        n = self._integer(index, "序号", 20)
+        if bool(term) == bool(key):
+            raise ToolInputError(
+                "INVALID_ARGUMENT",
+                "填写关键词或 search_id，二选一；选曲须用本人当前会话的 search_id。",
+            )
+        chosen = self._source(source)
+        if key:
+            self._prune()
+            cached = self.searches.get(key)
+            if not cached or cached["owner"] != self._owner(event):
+                raise ToolInputError(
+                    "SEARCH_EXPIRED", "搜索记录无效或已过期，请在当前会话重新搜索。"
+                )
+            if chosen:
+                raise ToolInputError(
+                    "INVALID_ARGUMENT",
+                    "按搜索结果播放时 source 请留空，以保留原渠道。",
+                )
+            songs = cached["songs"]
+        else:
+            songs = await self._search(event, term, chosen, n)
+        if n > len(songs):
+            raise ToolInputError(
+                "NO_SONG", "没有该序号的歌曲，请先搜索并确认选择。"
+            )
+        song = songs[n - 1]
+        # Re-check current settings, not only settings at search time.
+        if song.get("local") or song.get("libraryId"):
+            self._source("local")
+        else:
+            self._source(song.get("source") or "qq")
+        return song, n
+
+    async def sing_direct(self, event, keyword):
+        return await self._sing(event, keyword, "", "", 1, direct=True)
+
+    async def sing(self, event, keyword="", source="", search_id="", index=1):
+        return await self._sing(event, keyword, source, search_id, index, direct=False)
+
+    async def _sing(self, event, keyword, source, search_id, index, *, direct):
+        async def run():
+            from .ai_sing import available
+            if not direct:
+                self._guard(song=True, media=True)
+            cfg = self.plugin._cfg()
+            if not (cfg.get("enable", True) and cfg.get("enableSongRequest", True)
+                    and available(cfg, event)):
+                raise ToolInputError("DISABLED", "AI 翻唱未开启或无权限。")
+            song, _ = await self._pick(event, keyword, source, search_id, index)
+            if not direct:
+                self._guard(song=True, media=True)
+            cfg = self.plugin._cfg()
+            if not ((cfg.get("sendVocal", True) and supports(event, "record"))
+                    or (cfg.get("uploadFile", True) and supports(event, "file"))):
+                return {
+                    "ok": False, "status": "failed", "code": "NO_MEDIA",
+                    "stage": "preflight", "audioSent": False,
+                    "message": "当前会话没有启用可用的语音或文件发送方式，未投递音频。",
+                }
+            return self.plugin._ai_sing.submit(event, song, cfg, direct=direct)
+        return await self._run(run)
+
     async def play(self, event, keyword="", source="", search_id="", index=1):
         async def run():
             self._guard(song=True, media=True)
-            term = self._text(keyword, "关键词")
-            key = self._text(search_id, "搜索编号")
-            n = self._integer(index, "序号", 20)
-            if bool(term) == bool(key):
-                raise ToolInputError(
-                    "INVALID_ARGUMENT",
-                    "填写关键词或 search_id，二选一；选曲须用本人当前会话的 search_id。",
-                )
-            chosen = self._source(source)
-            if key:
-                self._prune()
-                cached = self.searches.get(key)
-                if not cached or cached["owner"] != self._owner(event):
-                    raise ToolInputError(
-                        "SEARCH_EXPIRED", "搜索记录无效或已过期，请在当前会话重新搜索。"
-                    )
-                if chosen:
-                    raise ToolInputError(
-                        "INVALID_ARGUMENT",
-                        "按搜索结果播放时 source 请留空，以保留原渠道。",
-                    )
-                songs = cached["songs"]
-            else:
-                songs = await self._search(event, term, chosen, n)
-            if n > len(songs):
-                raise ToolInputError(
-                    "NO_SONG", "没有该序号的歌曲，请先搜索并确认选择。"
-                )
-            song = songs[n - 1]
-            # Re-check current settings, not only settings at search time.
-            if song.get("local") or song.get("libraryId"):
-                self._source("local")
-            else:
-                self._source(song.get("source") or "qq")
+            song, n = await self._pick(event, keyword, source, search_id, index)
             cfg = self.plugin._cfg()
             if not ((cfg.get("sendVocal", True) and supports(event, "record"))
                     or (cfg.get("uploadFile", True) and supports(event, "file"))):

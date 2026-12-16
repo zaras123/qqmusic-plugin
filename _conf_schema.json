@@ -492,5 +492,92 @@
     "description": "AI语义任务执行闭环",
     "default": true,
     "hint": "MCP开启后，复用当前会话的框架模型先规划音乐任务，再实际调用标准MCP并把结果交回聊天。普通闲聊返回空计划；每条非命令文本会多一次模型判定（最长15秒）。关闭后仅使用原生函数调用工具注入。全局源变更仍走原生确认流程。"
+  },
+  "aiSingEnabled": {
+    "type": "bool",
+    "description": "AI 翻唱 · 开启 #qqm翻唱 与 MCP 演唱（第三方可能计费）",
+    "default": false
+  },
+  "aiSingAdminOnly": {
+    "type": "bool",
+    "description": "AI 翻唱 · 仅管理员",
+    "default": true
+  },
+  "aiSingProvider": {
+    "type": "string",
+    "description": "AI 翻唱 · 服务：本地 RVC / 翻唱网关 / MiMo 演唱 / 兼容语音朗读",
+    "default": "rvc",
+    "options": [
+      "rvc",
+      "gateway",
+      "mimo",
+      "speech"
+    ]
+  },
+  "aiSingModel": {
+    "type": "string",
+    "description": "AI 翻唱 · 模型 ID 或 RVC 权重文件名，如 singer.pth",
+    "default": ""
+  },
+  "aiSingVoice": {
+    "type": "string",
+    "description": "AI 翻唱 · 第三方音色 ID",
+    "default": ""
+  },
+  "aiSingBase": {
+    "type": "string",
+    "description": "AI 翻唱 · 第三方 API 根地址（含 /v1，HTTPS 或本机 HTTP）",
+    "default": ""
+  },
+  "aiSingKey": {
+    "type": "string",
+    "description": "AI 翻唱 · 第三方 API Key",
+    "default": "",
+    "secret": true
+  },
+  "aiSingMediaOrigin": {
+    "type": "string",
+    "description": "AI 翻唱 · 额外允许的网关音频源，例如 https://cdn.example.org",
+    "default": ""
+  },
+  "aiSingStyle": {
+    "type": "string",
+    "description": "AI 翻唱 · MiMo 演唱指导",
+    "default": "请自然、有感情地演唱以下歌词。"
+  },
+  "aiSingPython": {
+    "type": "string",
+    "description": "AI 翻唱 · 本地 RVC 与 Demucs 环境 Python 绝对路径",
+    "default": ""
+  },
+  "aiSingRvcRoot": {
+    "type": "string",
+    "description": "AI 翻唱 · 本地 RVC 项目绝对路径（含 tools/infer_cli.py）",
+    "default": ""
+  },
+  "aiSingIndex": {
+    "type": "string",
+    "description": "AI 翻唱 · 本地 RVC .index 绝对路径（可选）",
+    "default": ""
+  },
+  "aiSingPitch": {
+    "type": "int",
+    "description": "AI 翻唱 · 本地 RVC 升降调（-12 至 12 半音）",
+    "default": 0
+  },
+  "aiSingStart": {
+    "type": "int",
+    "description": "AI 翻唱 · RVC / 网关起点秒数（0–3600）",
+    "default": 0
+  },
+  "aiSingSeconds": {
+    "type": "int",
+    "description": "AI 翻唱 · 最长成品秒数（5–600）",
+    "default": 60
+  },
+  "aiSingCooldown": {
+    "type": "int",
+    "description": "AI 翻唱 · 每用户冷却秒数（至少 5）",
+    "default": 60
   }
 }

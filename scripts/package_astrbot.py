@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = "astrbot_plugin_qqmusic"
-FILES = """__init__.py main.py api.py astrbot_transport.py cards.py delivery.py
+FILES = """__init__.py main.py api.py astrbot_transport.py cards.py delivery.py ai_sing.py docs/ai-sing.md
 features.py login_flow.py help_navigation.py help_catalog.json mcp_tasks.py mcp_host.py primary_provider.py subsonic.py plugin_tools.py mcp_bridge.py quality.py render.py updater.py library_web.py listening.py _conf_schema.json
 metadata.yaml requirements.txt logo.png LICENSE README.md CHANGELOG.md docs/primary-provider.md docs/self-hosted-music.md""".split()
 ASSETS = """astrbot_assets/LICENSE-WBNDM astrbot_assets/fonts/LICENSE-NotoSansSC.txt

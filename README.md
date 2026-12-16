@@ -4,6 +4,11 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 
 纯 Python 重构已完成，功能未与 Karin 版完全对齐。未迁移项见[迁移差异](#迁移差异)。
 
+## v2.2.0
+
+- 新增可选的 AI 翻唱命令 `#qqm翻唱 歌名` 和 MCP 工具 `qqmusic_sing`，默认关闭，不改变普通点歌。
+- 支持本地 RVC、翻唱网关、MiMo 歌词演唱和兼容 OpenAI 的 TTS 朗读。后台受理不代表已发送，失败不回退原唱。详见[配置指南](docs/ai-sing.md)。
+
 ## v2.1.35
 
 兼容 AstrBot 4.30.4 的 MCP 工具命名和手动接入会话绑定。新增可选判断模型预筛（默认关闭）。aiocqhttp 长语音被拒后分段投递，文件支持跨目录内联上传和压缩重试，超时不重复发送。
@@ -199,3 +204,7 @@ python -m unittest discover -s tests -p test_render_cache.py -v
 `#qqm帮助` 查看总目录；`#qqm帮助 全部 2` 翻阅完整手册；`#qqmAI帮助`、`#qqm自建帮助` 等展开分类。四个主题共享帮助卡布局，主人命令按权限过滤。
 
 AS 自动绑定当前模型请求；云崽支持对接已安装的 ChatAI / agents-plugin，Karin 支持 Chaite，均绑定当前私聊或群聊。开通命令、工具组设置、依赖和限制见 [接入说明](docs/mcp/ai-adapters.md)。
+
+## AI 翻唱（可选）
+
+使用 #qqm翻唱 歌名 歌手 或让 AI 调用 MCP 演唱。默认关闭，见 [RVC、翻唱网关和 TTS 配置](docs/ai-sing.md)。

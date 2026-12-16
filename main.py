@@ -17,6 +17,7 @@ from astrbot.api.star import Context, Star, StarTools
 
 from . import api as qqapi
 from . import cards as cardlib
+from .ai_sing import Singer
 from .delivery import deliver_song, send_native_music_card
 from .quality import QUALITY_LABEL, platform_quality_label, requested_quality_label
 from .astrbot_transport import SHARE, inbound_segments, send_chain
@@ -105,6 +106,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         self._library_jobs = {}
         self._library_tasks = set()
         self._tools = QQMusicTools(self)
+        self._ai_sing = Singer(self)
         self._mcp = MCPBridge(self)
         self._mcp_host = MCPHost(self)
         self._api = qqapi.ApiClient(self._cfg)
@@ -478,6 +480,15 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 return
         await self._reply(event, cardlib.format_song_list(songs, title))
         event.stop_event()
+
+    @filter.regex(r"(?i)^#?qqm\s*(?:ai)?翻唱\s*.+$")
+    async def sing_direct(self, event: AstrMessageEvent):
+        if not self._cfg().get("enable", True):
+            return
+        event.stop_event()
+        term = re.sub(r"(?i)^#?qqm\s*(?:ai)?翻唱\s*", "", event.message_str.strip())
+        result = json.loads(await self._tools.sing_direct(event, term))
+        await self._reply(event, result["message"])
 
     @filter.regex(r"^#?(qq|QQ)m\s*播放\s*(.+)$")
     async def play_direct(self, event: AstrMessageEvent):
@@ -2701,6 +2712,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         await self._mcp_host.command(event)
 
     async def terminate(self):
+        await self._ai_sing.close()
         await self._mcp_host.close()
         await self._mcp.close()
         tasks = list(self._login_tasks) + list(self._library_tasks)

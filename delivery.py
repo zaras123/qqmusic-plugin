@@ -324,7 +324,7 @@ def _publish_receipt(event, result, media):
     return result
 
 
-async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=None) -> dict:
+async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=None, rendered_path=None) -> dict:
     options = options or {}
     title, singer = song.get("songName") or "未知歌曲", song.get("singerName") or "未知歌手"
     platform = event.get_platform_name()
@@ -366,6 +366,8 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
     reason = ""
     try:
         async def fetch_audio(candidate, quality):
+            if rendered_path is not None:
+                return {"filePath": rendered_path}
             return await download_audio(
                 candidate, get_temp_dir(cfg, plugin_dir), "preview" if preview else "qqmusic",
                 int(cfg.get("downloadTimeout") or 90000), str(quality or ""), user_key,
@@ -517,7 +519,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
     finally:
         for path in files:
             _schedule_cleanup(path, int(cfg.get("keepFileSec", 60)))
-    if sent and not preview:
+    if sent and not preview and rendered_path is None:
         try:
             await plugin._runtime_record(event, song)
         except Exception as exc:

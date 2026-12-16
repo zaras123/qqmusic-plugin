@@ -13,6 +13,7 @@ from jsonschema import Draft202012Validator
 PROMPT = """你是音乐插件的任务规划器，不扮演聊天人格。只根据当前用户原话判断是否明确要求执行音乐任务。
 普通闲聊、引用别人说的话、讨论能力、否定/假设/未确认意愿，一律返回 {"calls":[]}。
 如“来首北京欢迎你听听”表示现在点歌，选 qqmusic_play(keyword=北京欢迎你)，不是只搜索。
+明确要求你唱歌或翻唱时只选 qqmusic_sing；目录没有该工具就返回空计划，不能用原唱代替。
 仅输出 JSON 对象 {"calls":[{"name":"工具名","arguments":{...}}]}，最多三个独立调用。
 只能选目录已有工具，必须遵守参数 schema，不生成身份、会话、Token、_context、任意命令或API路径。
 不猜缺失歌名、序号、账号或引用；需要澄清则返回空 calls，交还原聊天。不要从历史闲聊推断这次要执行。
@@ -74,7 +75,7 @@ class SemanticTasks:
         try:
             async with asyncio.timeout(3):
                 verdict = await judge(
-                    "用户是否可能在请求音乐相关操作或查询（包括点歌、歌词、榜单、演出与上下文续选）？不确定时回答是。",
+                    "用户是否可能在请求音乐相关操作或查询（包括翻唱、点歌、歌词、榜单、演出与上下文续选）？不确定时回答是。",
                     state={"text": text}, threshold=0.5, default=True,
                 )
                 return verdict is not False
@@ -119,8 +120,8 @@ class SemanticTasks:
                     self.state = "判断模型跳过规划；保留原生工具"
                     self.last_seconds = round(time.monotonic()-started, 2)
                     return None
-                tools = {t.name:t for t in self.host.tools}
-                directory = [{'name':t.name,'description':t.description,'inputSchema':public_schema(t)} for t in self.host.tools]
+                tools = {t.name:t for t in self.host.visible_tools(event)}
+                directory = [{'name':t.name,'description':t.description,'inputSchema':public_schema(t)} for t in tools.values()]
                 self.decisions += 1
                 self.state = 'AI判定中'
                 async with asyncio.timeout(15):
@@ -130,6 +131,8 @@ class SemanticTasks:
                         prompt=json.dumps({'current_user_message':text},ensure_ascii=False),
                         system_prompt=PROMPT+json.dumps(directory,ensure_ascii=False), contexts=[], **kwargs)
                 calls = parse_plan(response.completion_text, tools)
+                if any(call["name"] == "qqmusic_sing" for call in calls):
+                    calls = [next(call for call in calls if call["name"] == "qqmusic_sing")]
                 self.last_seconds = round(time.monotonic()-started, 2)
                 self.cache[key] = (now, None)
                 if not calls:
@@ -170,7 +173,9 @@ class SemanticTasks:
                     if result.isError or not data.get('ok'):
                         break
                 failed = next((x['result'] for x in receipt if not x['result'].get('ok')), None)
-                if failed is None:
+                if any(x["result"].get("status") == "queued" for x in receipt):
+                    self.state = 'MCP制作任务已受理；尚未确认发送'
+                elif failed is None:
                     self.state = 'MCP任务成功；结果已交回聊天'
                 else:
                     code = failed.get('code')
