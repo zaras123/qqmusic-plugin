@@ -111,6 +111,7 @@ export declare function safeUploadFileName(filePathOrName: any, { asciiOnly }?: 
  * @param {string} [displayName] 群里显示的文件名；不传则从路径推断
  */
 export declare function uploadGroupFile(e: any, filePath: any, displayName: any): Promise<boolean>;
+export declare function downloadUrlFor(play: any, userKey?: string): Promise<any>;
 export declare function deliverSong(e: any, song: any, play: any, options?: {}): Promise<({
     ok: false;
     reason: string;
@@ -126,7 +127,6 @@ export declare function deliverSong(e: any, song: any, play: any, options?: {}):
 }) | ({
     ok: true;
     downloaded: true;
-    path: string;
     size: number;
     adapter: string;
 } & {

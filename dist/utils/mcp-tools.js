@@ -28,7 +28,7 @@ function scrub(value, cfg) {
                 s = s.split(v).join('[已隐藏]');
             else if (v && typeof v === 'object')
                 for (const [k, item] of Object.entries(v))
-                    hide(item, sensitive || /token|cookie|secret|password|credential|apiBase|^ck$|vkey|ekey/i.test(k));
+                    hide(item, sensitive || /token|cookie|secret|password|credential|aiSing(?:Base|Key|Python|Index|RvcRoot)|apiBase|^ck$|vkey|ekey/i.test(k));
         };
         hide(cfg);
         return s.replace(/https?:\/\/[^\s<>"']+/gi, '[链接已隐藏]').replace(/(?:[a-z]:[\\/]|file:\/\/)[^\s<>"']+/gi, '[路径已隐藏]');
@@ -126,8 +126,12 @@ export async function executeMcpTool(e, tool, args, cfg) {
         }
         if (tool.operation === 'search')
             return search(e, args, cfg, owner);
-        if (tool.operation === 'play') {
-            if (cfg.mcpAllowPlay === false || cfg.enableSongRequest === false)
+        if (tool.operation === 'play' || tool.operation === 'sing' || tool.operation === 'singDirect') {
+            const direct = tool.operation === 'singDirect';
+            if (tool.operation !== 'play' && (cfg.aiSingEnabled !== true || cfg.enable === false ||
+                (cfg.aiSingAdminOnly !== false && e.isMaster !== true)))
+                return { ok: false, code: 'SING_DISABLED', message: '翻唱未开启或无权限。' };
+            if ((!direct && cfg.mcpAllowPlay === false) || cfg.enableSongRequest === false)
                 return { ok: false, code: 'PLAY_DISABLED' };
             if (Boolean(args.keyword?.trim()) === Boolean(args.search_id))
                 return { ok: false, code: 'INVALID_ARGUMENT' };
@@ -153,8 +157,13 @@ export async function executeMcpTool(e, tool, args, cfg) {
             const api = await import('./api.js');
             const userKey = text(e.user_id || e.userId);
             let play;
+            const resolve = async () => (source === 'local' ? await api.libraryItemPlay(song.libraryId, { userKey }) : await api.songUrlBest(song.songmid, { quality: source === 'qq' ? cfg.quality : platformQualityPref(cfg, source), fallback: cfg.qualityFallback !== false, mediaId: song.media_mid || song.songmid, userKey, local: false }));
+            if (tool.operation !== 'play') {
+                const { sing } = await import('./ai-sing.js');
+                return sing(e, cfg, song, () => api.lyric(song.songmid, userKey), async () => ({ play: await resolve(), userKey }), direct);
+            }
             try {
-                play = source === 'local' ? await api.libraryItemPlay(song.libraryId, { userKey }) : await api.songUrlBest(song.songmid, { quality: source === 'qq' ? cfg.quality : platformQualityPref(cfg, source), fallback: cfg.qualityFallback !== false, mediaId: song.media_mid || song.songmid, userKey, local: false });
+                play = await resolve();
             }
             catch {
                 return { ok: false, code: 'NO_AUDIO', message: '没有取得可用音频，未发送歌曲。' };

@@ -76,7 +76,60 @@ async function saveConfig() {
   }
 }
 
+async function bindSinging() {
+  const status = $("sing-status");
+  const save = $("save-sing");
+  const fields = [];
+  try {
+    const { data, schemas } = await bridge.request("config");
+    for (const schema of schemas.filter(s => s.field?.startsWith("aiSing"))) {
+      const key = schema.field;
+      const row = document.createElement("label");
+      row.className = "setting-row";
+      const name = document.createElement("span");
+      name.className = "setting-copy";
+      name.textContent = schema.label;
+      const select = schema.component === "Select";
+      const input = document.createElement(select ? "select" : "input");
+      input.className = "setting-control";
+      if (select) {
+        for (const o of schema.componentProps.options) input.add(new Option(o.label, o.value));
+      } else {
+        input.type = ({ Switch:"checkbox", InputPassword:"password", InputNumber:"number" })[schema.component] || "text";
+      }
+      if (input.type === "checkbox") input.checked = data[key] === true;
+      else if (key === "aiSingKey") {
+        input.placeholder = "留空保留原密钥";
+        input.autocomplete = "new-password";
+      } else if (data[key] != null) input.value = data[key];
+      fields.push([key,input]);
+      row.append(name,input);
+      $("sing-fields").append(row);
+    }
+    if (!fields.length) throw new Error("请更新插件并重新加载");
+    const hint = "本地 RVC 的 aiSingPython、aiSingRvcRoot 和可选 aiSingIndex 请在运行配置 qqmusic.yaml 设置。";
+    status.textContent = hint;
+    save.disabled = false;
+    save.onclick = async () => {
+      save.disabled = true;
+      try {
+        const config = {};
+        for (const [key,input] of fields) {
+          if (key === "aiSingKey" && !input.value.trim()) continue;
+          config[key] = input.type === "checkbox" ? input.checked :
+            input.type === "number" ? Number(input.value) : input.value.trim();
+        }
+        await bridge.request("config", { method:"POST", body:JSON.stringify({config}) });
+        for (const [key,input] of fields) if (key === "aiSingKey") input.value = "";
+        status.textContent = "翻唱设置已保存。" + hint;
+      } catch { status.textContent = "翻唱设置保存失败，请检查配置。"; }
+      finally { save.disabled = false; }
+    };
+  } catch { status.textContent = "无法加载翻唱设置，请检查插件版本。"; }
+}
+
 function bind() {
+  void bindSinging();
   $("theme-toggle").addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     storeSet(THEME_KEY, next);

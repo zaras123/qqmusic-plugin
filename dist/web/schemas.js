@@ -243,6 +243,19 @@ export function buildSchemas() {
             bottomHelpMessage: '所有群聊/私聊/MCP默认搜歌、点歌和排行榜共用；显式平台命令优先。网易云需先启用多平台音源。',
             componentProps: { options: [{ label: '兼容旧音源偏好（默认QQ）', value: '' }, { label: 'QQ音乐', value: 'qq' }, { label: '网易云音乐', value: 'netease' }, { label: '酷狗音乐', value: 'kugou' }, { label: '自建音乐（Navidrome/OpenSubsonic）', value: 'subsonic' }] },
         },
+        { "field": "aiSingEnabled", "label": "AI 翻唱 · 开启 #qqm翻唱 与 MCP 演唱（第三方可能计费）", "component": "Switch" },
+        { "field": "aiSingAdminOnly", "label": "AI 翻唱 · 仅管理员", "component": "Switch" },
+        { "field": "aiSingProvider", "label": "AI 翻唱 · 服务：本地 RVC / 翻唱网关 / MiMo 演唱 / 兼容语音朗读", "component": "Select", "componentProps": { "options": [{ "label": "rvc", "value": "rvc" }, { "label": "gateway", "value": "gateway" }, { "label": "mimo", "value": "mimo" }, { "label": "speech", "value": "speech" }] } },
+        { "field": "aiSingModel", "label": "AI 翻唱 · 模型 ID 或 RVC 权重文件名，如 singer.pth", "component": "Input" },
+        { "field": "aiSingVoice", "label": "AI 翻唱 · 第三方音色 ID", "component": "Input" },
+        { "field": "aiSingBase", "label": "AI 翻唱 · 第三方 API 根地址（含 /v1，HTTPS 或本机 HTTP）", "component": "Input" },
+        { "field": "aiSingKey", "label": "AI 翻唱 · 第三方 API Key", "component": "InputPassword" },
+        { "field": "aiSingMediaOrigin", "label": "AI 翻唱 · 额外允许的网关音频源，例如 https://cdn.example.org", "component": "Input" },
+        { "field": "aiSingStyle", "label": "AI 翻唱 · MiMo 演唱指导", "component": "Input" },
+        { "field": "aiSingPitch", "label": "AI 翻唱 · 本地 RVC 升降调（-12 至 12 半音）", "component": "InputNumber" },
+        { "field": "aiSingStart", "label": "AI 翻唱 · RVC / 网关起点秒数（0–3600）", "component": "InputNumber" },
+        { "field": "aiSingSeconds", "label": "AI 翻唱 · 最长成品秒数（5–600）", "component": "InputNumber" },
+        { "field": "aiSingCooldown", "label": "AI 翻唱 · 每用户冷却秒数（至少 5）", "component": "InputNumber" },
         {
             field: 'mcpEnable', label: 'MCP 总开关（AI 工具调用）', component: 'Switch',
             bottomHelpMessage: '默认关闭；控制框架 AI 经 MCP 调用插件，关闭后停止新调用，不影响普通点歌命令。启用需对接对应 AI 插件；保存后重载以应用连接状态。',
@@ -789,6 +802,9 @@ export function getConfigData() {
     const c = Config.getConfig('qqmusic');
     return {
         ...c,
+        aiSingKey: '',
+        aiSingPython: undefined, aiSingRvcRoot: undefined, aiSingIndex: undefined,
+        aiSingAdminOnly: c.aiSingAdminOnly !== false,
         // 带默认值的开关：配置里没有该键时也给界面一个明确布尔值，
         // 否则 Karin WebUI 显示"关"、实际却是"开"，对不上
         extraSources: c.extraSources !== false,

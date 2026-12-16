@@ -1321,5 +1321,54 @@
     },
     "operation": "subsonic",
     "action": "favorites"
+  },
+  {
+    "name": "qqmusic_sing",
+    "description": "仅在用户明确要求你唱歌、翻唱某曲时使用，不另发原唱。keyword 或本人 search_id 二选一。可能计费；queued 只是已受理，不能声称已发送，不自动重试。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "keyword": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": ""
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": "",
+          "description": "local/qq/已启用平台；留空由框架适配层使用默认音源"
+        },
+        "search_id": {
+          "type": "string",
+          "maxLength": 500,
+          "pattern": "^[^\\r\\n\\x00]*$",
+          "default": ""
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "default": 1
+        },
+        "_context": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "仅由宿主从当前私聊/群聊事件自动注入的单次上下文，勿生成、复用或转发。",
+          "default": ""
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "operation": "sing"
   }
 ]

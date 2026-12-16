@@ -17,6 +17,12 @@
   </a>
 </p>
 
+## v2.2.0
+
+- 新增可选的 AI 翻唱命令 `#qqm翻唱 歌名` 和 MCP 工具 `qqmusic_sing`，默认关闭，不改变普通点歌。
+- 支持本地 RVC、翻唱网关、MiMo 歌词演唱和兼容 OpenAI 的 TTS 朗读。后台受理不代表已发送，失败不回退原唱。详见[配置指南](docs/ai-sing.md)。
+- Karin 设置页新增翻唱配置；本地 Python 和模型目录仅通过运行配置文件设置。
+
 ## v2.1.35
 
 MCP 点歌按实际音频回执返回 audioSent、downloaded、stage 和 code。试听与视频分开判断，适配器明确拒绝或仅收到卡片时不再判为成功。
@@ -200,3 +206,7 @@ MIT
 `#qqm帮助` 查看总目录；`#qqm帮助 全部 2` 翻阅完整手册；`#qqmAI帮助`、`#qqm自建帮助` 等展开分类。四个主题共享帮助卡布局，主人命令按权限过滤。
 
 AS 自动绑定当前模型请求；云崽支持对接已安装的 ChatAI / agents-plugin，Karin 支持 Chaite，均绑定当前私聊或群聊。开通命令、工具组设置、依赖和限制见 [接入说明](docs/mcp/ai-adapters.md)。
+
+## AI 翻唱
+
+默认关闭。使用 #qqm翻唱 歌名 歌手 或 MCP qqmusic_sing，见 [本地 RVC、网关与 TTS 配置](docs/ai-sing.md)。

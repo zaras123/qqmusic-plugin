@@ -63,10 +63,10 @@ test('adapter schemas hide context, execute only native events and refuse foreig
  const scratch=fs.mkdtempSync(path.join(os.tmpdir(),'qqmusic-ai-adapter-'))
  try{
   for(const kind of ['chatai','agents','chaite']){
-   const sources=adapterSources(kind,'file:///fixture/ai-host.js');assert.equal(Object.keys(sources).length,kind==='agents'?1:39)
+   const sources=adapterSources(kind,'file:///fixture/ai-host.js');assert.equal(Object.keys(sources).length,kind==='agents'?1:40)
    for(const source of Object.values(sources)){assert.ok(source.startsWith('// qqmusic-mcp-adapter v1'));assert.ok(!source.includes('mcpToken'));assert.ok(!source.includes('"_context"'));assert.ok(!source.includes('user_id:'))}
   }
-  assert.equal(installAdapterFiles('chatai',scratch),39)
+  assert.equal(installAdapterFiles('chatai',scratch),40)
   fs.writeFileSync(path.join(scratch,'qqmusic_play.js'),'// someone else owns this file')
   assert.throws(()=>installAdapterFiles('chatai',scratch),/FOREIGN_FILE_CONFLICT/)
   assert.equal(fs.readFileSync(path.join(scratch,'qqmusic_play.js'),'utf8'),'// someone else owns this file')

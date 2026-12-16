@@ -78,6 +78,31 @@ export declare function buildSchemas(): ({
     field: string;
     label: string;
     component: string;
+    bottomHelpMessage?: undefined;
+    componentProps?: undefined;
+} | {
+    required?: undefined;
+    field: string;
+    label: string;
+    component: string;
+    componentProps: {
+        options: {
+            label: string;
+            value: string;
+        }[];
+        height?: undefined;
+        disabled?: undefined;
+        placeholder?: undefined;
+        step?: undefined;
+        min?: undefined;
+        max?: undefined;
+    };
+    bottomHelpMessage?: undefined;
+} | {
+    required?: undefined;
+    field: string;
+    label: string;
+    component: string;
     bottomHelpMessage: string;
     componentProps?: undefined;
 } | {
@@ -170,13 +195,6 @@ export declare function buildSchemas(): ({
         max?: undefined;
     };
     bottomHelpMessage?: undefined;
-} | {
-    required?: undefined;
-    field: string;
-    label: string;
-    component: string;
-    bottomHelpMessage?: undefined;
-    componentProps?: undefined;
 } | {
     required?: undefined;
     field: string;
