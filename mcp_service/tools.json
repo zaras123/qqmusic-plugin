@@ -984,7 +984,7 @@
   },
   {
     "name": "qqmusic_source",
-    "description": "查询全局音源；仅当前真实事件的主人明确要求时可切换QQ/网易云/酷狗/自建，切换必须confirm=true，影响所有群私聊。不接受凭据或服务器URL。",
+    "description": "查询全局音源；仅当前真实事件的主人明确要求时可切换QQ/网易云/酷狗/B站/汽水/酷我/咪咕/YouTube/Apple/自建，切换必须confirm=true，影响所有群私聊。不接受凭据或服务器URL。",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -998,6 +998,12 @@
             "qq",
             "netease",
             "kugou",
+            "bilibili",
+            "qishui",
+            "kuwo",
+            "migu",
+            "youtube",
+            "apple",
             "subsonic",
             "legacy"
           ]

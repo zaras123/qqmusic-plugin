@@ -24,8 +24,8 @@ const entry=fs.readFileSync(path.join(runtime,'apps/song.js'),'utf8')
 const start=entry.indexOf('async function resolvePlay('),end=entry.indexOf('export class qqmusicSong',start)
 assert.ok(start>=0&&end>start)
 const entryFactory=vm.compileFunction(entry.slice(start,end)+';return resolvePlay',
- ['songUrlBest','platformQualityPref','QUALITY_LABEL'])
-const throughEntry=play=>entryFactory(async()=>play,()=> 'flac',{flac:'FLAC'})(
+ ['songUrlBest','songQuality','QUALITY_LABEL'])
+const throughEntry=async play=>entryFactory(async()=>play,(await import(pathToFileURL(path.join(runtime,'utils/source-quality.js')).href)).songQuality,{flac:'FLAC'})(
  {songmid:'QQAUDIOFIX001',songName:'Fixture',singerName:'Artist',interval:18},cfg,'fixture')
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex')
 let server,base,passed=0,direct=0,resolved=0,returnBad=false,lastQuery

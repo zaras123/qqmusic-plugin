@@ -40,8 +40,10 @@
             <div class="row-value">{{data.row.stateText}}{{if data.row.sourceText}} · {{data.row.sourceText}}{{/if}}</div>
           </div>
           <div class="row row--plain">
-            <div class="row-main"><div class="row-title">档位</div></div>
-            <div class="row-value">{{data.row.quality || '-'}}</div>
+            <div class="row-main">
+              <div class="row-title">档位{{if data.row.tiers}} · 偏好：{{data.row.quality}}{{/if}}</div>
+              <div class="row-sub">{{data.row.tiers || data.row.quality || '-'}}</div>
+            </div>
           </div>
           {{if data.row.action}}
           <div class="row row--plain">

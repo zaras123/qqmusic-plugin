@@ -35,7 +35,7 @@
       </div>
       <div class="rows">
         <div class="row"><span class="rail"></span><div class="main"><div class="name">登录状态</div><div class="sub">{{data.row.stateText}}{{if data.row.sourceText}} · {{data.row.sourceText}}{{/if}}</div></div><span class="tag {{if data.row.ready}}on{{else}}off{{/if}}">{{data.row.stateText}}</span></div>
-        <div class="row"><div class="main"><div class="name">档位</div><div class="sub">{{data.row.quality || '-'}}</div></div>{{if data.row.canQr}}<span class="tag">可扫码</span>{{/if}}</div>
+        <div class="row"><div class="main"><div class="name">档位</div><div class="sub">{{data.row.tiers || data.row.quality || '-'}}</div></div>{{if data.row.canQr}}<span class="tag">可扫码</span>{{/if}}</div>
         {{if data.row.action}}
         <div class="row"><div class="main"><div class="name" style="color:#17835a">下一步</div><div class="sub act">{{data.row.action}}</div></div></div>
         {{/if}}

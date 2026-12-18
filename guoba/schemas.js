@@ -139,8 +139,8 @@ export function buildSchemas() {
   },
   {
     field: 'primaryProvider', label: '全局音源（#qqm源）', component: 'Select',
-    bottomHelpMessage: '所有群聊/私聊/MCP默认搜歌、点歌和排行榜共用；显式平台命令优先。网易云需先启用多平台音源。',
-    componentProps: { options: [ { label: '兼容旧音源偏好（默认QQ）', value: '' }, { label: 'QQ音乐', value: 'qq' }, { label: '网易云音乐', value: 'netease' }, { label: '酷狗音乐', value: 'kugou' }, { label: '自建音乐（Navidrome/OpenSubsonic）', value: 'subsonic' } ] },
+    bottomHelpMessage: '群聊、私聊与 MCP 默认音源，外源需启用多平台。排行榜仅支持 QQ、网易云与酷狗。',
+    componentProps: { options: [ { label: '兼容旧音源偏好（默认QQ）', value: '' }, ...VISIBLE_PLATFORMS.map(p => ({ label: p.id === 'subsonic' ? '自建音乐（Navidrome/OpenSubsonic）' : p.label, value: p.id })) ] },
   },
   {"field": "aiSingEnabled", "label": "AI 翻唱 · 开启 #qqm翻唱 与 MCP 演唱（第三方可能计费）", "component": "Switch"},
   {"field": "aiSingAdminOnly", "label": "AI 翻唱 · 仅管理员", "component": "Switch"},

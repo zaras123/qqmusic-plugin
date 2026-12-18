@@ -2,6 +2,7 @@
  * 热搜 / 歌词 / 设置 / 点歌列表 卡片数据装配
  */
 import Config from '../components/Config.js'
+import { qualityView, listSongView } from './source-quality.js'
 import { QUALITY_LABEL } from './quality.js'
 import { publicAccountOf, resolvePublicAccount, isAutoPublicAccount } from './account.js'
 import { request, listAccounts, SOURCE_LABEL, sourceIconOf } from './api.js'
@@ -27,6 +28,8 @@ import { enabledPlatforms } from './v2.js'
 /** 点歌列表卡片 - 统一风格模板，用于歌手/专辑/歌单/排行 */
 export function buildListCardData(keyword, songs, options = {}) {
   const cfg = Config.getConfig('qqmusic') || {}
+  songs = songs.map(s => listSongView(cfg, s))
+  const sourceIds = new Set(songs.filter(s => !s.local).map(s => s.source || 'qq'))
   const hasMv = songs.some((s) => s.mvVid)
   // 常用指令：原卡片底部「小提示」的内容并入此列表
   const commands = [
@@ -89,7 +92,7 @@ export function buildListCardData(keyword, songs, options = {}) {
     hasExternal: songs.some((s) => s.source),
     total: songs.length,
     logo: logoUrl,
-    quality: String(cfg.quality || 'auto').toUpperCase(),
+    quality: sourceIds.size > 1 ? '按平台' : sourceIds.size ? qualityView(cfg, [...sourceIds][0]).current : '原文件',
     apiHint: apiHintFor(),
     singerInfo: options.singerInfo || '',
     albumInfo: options.albumInfo || '',
@@ -319,7 +322,7 @@ function nextActionOf(name, ready) {
  * 平台状态行（**聚合卡与单平台卡共用**，别两处各算一遍 —— 状态词/来源词/下一步
  * 的口径必须一致，否则同一台机器上两张卡会说不一样的话）
  */
-function platformStatusRow(p) {
+function platformStatusRow(p, cfg) {
   const known = platformOf(p.name)
   const short = known ? platformShort(p.name) : p.name === 'qq' ? 'QQ' : p.name
   const color = known ? platformColor(p.name) : p.name === 'qq' ? '#31c27c' : '#8a8a8e'
@@ -338,18 +341,19 @@ function platformStatusRow(p) {
   // 而注册表里它明明是 needsCredential（没配就用不了），以注册表为准 —— 宁可显示得保守，
   // 也别把一个真需要凭据的音源画成"免登录可用"
   const optionalCred = p.kind === 'credential' && p.optional === true && !platformNeedsCredential(p.name)
-  const ready = anonymous ? true : apple ? Boolean(p.configured) : optionalCred ? true : Boolean(p.loggedIn)
+  const ready = anonymous ? true : apple ? Boolean(p.loggedIn) : optionalCred ? true : Boolean(p.loggedIn)
   const stateText = anonymous
     ? '匿名可用'
     : apple
-      ? (p.configured ? '已启用' : '未启用')
+      ? (p.stateText || (p.loggedIn ? '已登录' : p.configured ? '待校验' : '未部署'))
       : p.loggedIn
         ? '已登录'
         : optionalCred
           ? '免登录可用'
           : '未配置'
-  // QQ 是账号级音源，档位由你的会员决定（不是"免登录档位"），这里写它实际能到的顶
-  const quality = p.quality || (p.name === 'qq' ? '无损 / Hi-Res（看会员）' : '')
+  const view = qualityView(cfg, p.name, p.loggedIn, Array.isArray(p.qualityOptions) ? p.qualityOptions : [])
+  const quality = view.tiers ? view.current : p.quality || known?.quality || ''
+  const tiers = !p.loggedIn && known?.needsCredential ? '登录后可选' : view.tiers
   const srcText = p.sourceText && p.sourceText !== '未配置' ? `来源：${p.sourceText}` : ''
   // 可选凭据的那家：在 detail 里点出"还能更高级"，但不把它塞进"下一步"（那不是必须做的）
   const optionalHint = optionalCred && !p.loggedIn && platformCanQrLogin(p.name)
@@ -365,6 +369,7 @@ function platformStatusRow(p) {
     stateText,
     sourceText: p.sourceText || '',
     quality,
+    tiers,
     // 能不能扫码、下一步该发什么，全按**注册表**算（与 #qqm<平台>登录/ck 命令同一份事实）：
     // 用 API 的 canQr 会出现"卡片说可扫码、命令说没这条通道"（两边各有一份清单，必分手）
     canQr: platformCanQrLogin(p.name),
@@ -372,17 +377,17 @@ function platformStatusRow(p) {
     unreliable: p.unreliable || '',
     note: p.note || '',
     // 该做什么（可操作的一步）：能扫码给登录命令，否则给粘贴命令，匿名/已就绪给空
-    action: nextActionOf(p.name, ready),
+    action: apple && !ready && p.stateText ? (p.note || '私聊 #qqm苹果登录') : nextActionOf(p.name, ready),
     // ⚠️ 用上面算好的 quality/srcText —— 直接读 p.quality 会让 QQ 那行（API 不给 quality）
     //    明明有档位却显示空（实测踩过）
-    detail: [srcText, quality ? `档位：${quality}` : '', optionalHint].filter(Boolean).join(' · '),
+    detail: [srcText, quality ? `${view.tiers ? '音质偏好' : '档位'}：${quality}` : '', optionalHint].filter(Boolean).join(' · '),
   }
 }
 
 /**
  * **单平台**状态卡（`#qqm网易状态` / `#qqm酷狗状态` …）
  *
- * 与聚合卡（`#qqm平台状态`）同一份数据源 `GET /platforms`（10s 缓存），
+ * 与聚合卡（`#qqm平台状态`）同一份数据源 `GET /platforms`，
  * 这里只挑出那一家，再把它的**命令清单**补齐 —— 卡的价值是"这一家怎么用、缺什么、下一步点哪"。
  */
 export function buildPlatformCardData(status = {}, platformId = '') {
@@ -390,15 +395,17 @@ export function buildPlatformCardData(status = {}, platformId = '') {
   const list = Array.isArray(status.list) ? status.list : []
   const hit = list.find((x) => x.name === id)
   if (!hit) return null
-  const row = platformStatusRow(hit)
+  const cfg = Config.getConfig('qqmusic') || {}
+  const row = platformStatusRow(hit, cfg)
   const short = row.short
   const isQq = id === 'qq'
   const commands = [
-    { name: '点歌', example: isQq ? '#qqm点歌 关键词' : `#qqm${short} 关键词`, desc: isQq ? 'QQ 曲库（结果尾部自动补其它平台免费曲）' : `只在 ${row.label} 里搜（免登录 ${row.quality || '-'}）` },
+    { name: '点歌', example: isQq ? '#qqm点歌 关键词' : `#qqm${short} 关键词`, desc: isQq ? 'QQ 曲库（结果尾部自动补其它平台免费曲）' : `只在 ${row.label} 里搜（音质偏好 ${row.quality || '-'}）` },
     { name: '播放', example: isQq ? '#qqm播放 关键词' : `#qqm${short}播放 关键词`, desc: '搜第一条直接播' },
     { name: '歌词', example: isQq ? '#qqm歌词 关键词' : `#qqm${short}歌词 关键词`, desc: '按歌取词（也可 #qqm歌词 序号）' },
   ]
-  if (!isQq) commands.push({ name: '设为当前音源', example: `#qqm源 ${short}`, desc: '设一次，之后 #qqm点歌 默认走它（主人=全群、成员=只对自己）' })
+  if (row.tiers) commands.push({ name: '音质选择（主人）', example: `#qqm${short}音质`, desc: '查看可选值，追加档位即可设置' })
+  if (!isQq) commands.push({ name: '设为当前音源', example: `#qqm源 ${short}`, desc: '主人切换全局音源，之后 #qqm点歌 默认走它' })
   // 凭据通道（事实来自注册表）：能扫码的给登录命令（换号也用它），只有粘贴的给粘贴命令。
   // ⚠️ QQ 排除在外 —— 它的登录命令是 #qqm登录/#qqm登录app，不是 `#qqm<平台>登录`
   //   （以前这里按 API 的 canQr 拼出过 `#qqmQQ音乐登录` 这种不存在的命令）
@@ -409,9 +416,8 @@ export function buildPlatformCardData(status = {}, platformId = '') {
   } else if (ckOf) {
     commands.push({ name: '粘贴凭据', example: ckOf.command, desc: '私聊发（这家不能扫码）；从哪拿见帮助卡' })
   }
-  commands.push({ name: '看全部平台', example: '#qqm平台状态', desc: '10 家音源的登录状态一览' })
+  commands.push({ name: '看全部平台', example: '#qqm平台状态', desc: '全部音源的登录状态一览' })
 
-  const cfg = Config.getConfig('qqmusic') || {}
   return {
     title: `${row.label} · 平台状态`,
     subtitle: `${row.kindText}音源 · ${row.stateText}`,
@@ -423,7 +429,7 @@ export function buildPlatformCardData(status = {}, platformId = '') {
     qualities: platformQualities(id),
     tips: [
       row.ready
-        ? (row.detail || '已就绪，可直接用上面的命令')
+        ? (row.tiers ? '实际档位以账号权益和曲目为准，登录不代表有会员权限。' : row.detail || '已就绪，可直接用上面的命令')
         : `下一步：${row.action || (row.kindText === '匿名' ? '无需配置（匿名可用）' : '见上方说明')}`,
       row.unreliable ? `注意：${row.unreliable}` : '',
       row.ownersCount ? `已有 ${row.ownersCount} 人配了自己那份（他们各自用自己的）` : '',
@@ -437,6 +443,7 @@ export function formatPlatformCardText(data) {
   return [
     `【${data.title}${r.ready ? ' ●' : ' ○'}】${data.subtitle}`,
     r.detail || '',
+    r.tiers ? '档位：' + r.tiers : '',
     ...((data.commands || []).map((c) => `${c.example}   →  ${c.desc}`)),
     ...(data.tips || []),
   ].filter(Boolean).join('\n')
@@ -447,7 +454,7 @@ export function buildPlatformsCardData(status = {}) {
   const list = Array.isArray(status.list) ? status.list : []
   const kindText = { account: '账号', credential: '凭据', apple: '音源', anonymous: '匿名' }
 
-  const rows = list.map(platformStatusRow)
+  const rows = list.map(p => platformStatusRow(p, cfg))
 
   const total = rows.length
   const readyCount = rows.filter((r) => r.ready).length

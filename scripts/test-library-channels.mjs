@@ -64,7 +64,7 @@ test('search normalization preserves all three plugin channels', () => {
   const card = buildListCardData('晴天', [local, official, fill], {})
   assert.equal(card.songs[0].sourceTag, '本地库 · B站 · 128k')
   assert.equal(card.songs[1].sourceTag, 'QQ音乐官方')
-  assert.equal(card.songs[2].sourceTag, '填充 · 酷我 · 128k')
+  assert.equal(card.songs[2].sourceTag, '填充 · 酷我 · 偏好 自动')
   assert.deepEqual(card.sourceCounts.map((x) => x.label), ['本地 · B站', 'QQ官方', '填充 · 酷我'])
 })
 

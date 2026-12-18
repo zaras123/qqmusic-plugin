@@ -24,8 +24,8 @@ const start = entry.indexOf('async function resolvePlay(')
 const end = entry.indexOf('export class qqmusicSong', start)
 assert.ok(start >= 0 && end > start)
 const resolvePlay = vm.compileFunction(entry.slice(start, end) + ';return resolvePlay',
-  ['songUrlBest', 'libraryItemPlay', 'platformQualityPref', 'QUALITY_LABEL'])(
-  api.songUrlBest, api.libraryItemPlay, () => 'flac', { flac: 'FLAC', '192k': '192K' })
+  ['songUrlBest', 'libraryItemPlay', 'songQuality', 'QUALITY_LABEL'])(
+  api.songUrlBest, api.libraryItemPlay, (await load('utils/source-quality.js')).songQuality, { flac: 'FLAC', '192k': '192K' })
 const official = { songmid: 'QQSAME001', songname: '同一首歌', source: 'qq', local: false, channelKind: 'official' }
 const local = { ...official, local: true, libraryId: 'lib_selected_variant', quality: '192k', channelKind: 'local' }
 let calls = [], invalidItem = false, passed = 0
