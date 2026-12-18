@@ -43,7 +43,7 @@
   },
   "quality": {
     "type": "string",
-    "description": "最高播放音质",
+    "description": "QQ 音乐最高播放音质",
     "default": "auto",
     "options": [
       "auto",
@@ -69,7 +69,7 @@
       "master 臻品母带",
       "atmos_master 臻品母带4.0"
     ],
-    "hint": "auto 自动匹配歌曲最高可用音质并逐级降级；其余为指定最高档位。也可用指令 #qqm 音质 <档位> 修改。"
+    "hint": "auto 自动匹配歌曲最高可用音质并逐级降级；其余为指定最高档位。也可用指令 #qqmQQ音质 <档位> 修改。"
   },
   "qualityFallback": {
     "type": "bool",
@@ -471,9 +471,15 @@
       "qq",
       "netease",
       "kugou",
+      "bilibili",
+      "qishui",
+      "kuwo",
+      "migu",
+      "youtube",
+      "apple",
       "subsonic"
     ],
-    "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/Navidrome。其他音源需多平台开关和enabledSources；服务器凭据仅在配套API配置。"
+    "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/B站/汽水/酷我/咪咕/YouTube/Apple/Navidrome。其他音源需多平台开关和enabledSources；服务器凭据仅在配套API配置。"
   },
   "mcpAutoConnect": {
     "type": "bool",

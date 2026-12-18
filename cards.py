@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 import time
+
+from .quality import quality_choices, quality_preference, song_source
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -285,6 +287,11 @@ def build_list_card_data(
 ) -> dict:
     cfg = cfg or {}
     options = options or {}
+    sources = {song_source(s) for s in songs if not s.get("local")}
+    labels = {key: quality_choices(key)[quality_preference(cfg, key)] for key in sources}
+    songs = [dict(s, quality="偏好 " + labels[song_source(s)])
+             if not s.get("local") and song_source(s) != "qq" and len(quality_choices(song_source(s))) > 1 else s
+             for s in songs]
     has_mv = any(bool(s.get("mvVid")) for s in songs)
     # 常用指令：原卡片底部「小提示」的内容并入此列表
     commands = [
@@ -362,7 +369,7 @@ def build_list_card_data(
         "hasExternal": any(bool(s.get("source")) for s in songs),
         "total": len(songs),
         "logo": logo_url(),
-        "quality": str(cfg.get("quality") or "auto").upper(),
+        "quality": next(iter(labels.values()), "原文件") if len(labels) <= 1 else "按平台",
         "apiHint": api_hint_for(cfg),
         "singerInfo": options.get("singerInfo") or "",
         "albumInfo": options.get("albumInfo") or "",

@@ -16,25 +16,9 @@ from astrbot.api.event import MessageChain
 from astrbot.api.message_components import Image, Plain
 
 from . import api, cards
-from .primary_provider import configured as configured_primary
+from .primary_provider import ALIAS, PLATFORMS, PREFIX, configured as configured_primary
+from .quality import status_quality
 
-
-PLATFORMS = {
-    "qq": ("QQ音乐", "qq"),
-    "subsonic": ("自建音乐", "自建", "Navidrome", "navidrome", "OpenSubsonic", "opensubsonic", "subsonic"),
-    "netease": ("网易云音乐", "网易云", "网易", "网抑云", "netease", "163"),
-    "kuwo": ("酷我", "kuwo"),
-    "bilibili": ("B站", "哔哩哔哩", "哔哩", "bilibili"),
-    "kugou": ("酷狗音乐", "酷狗", "kugou"),
-    "qishui": ("汽水音乐", "汽水", "qishui", "抖音音乐"),
-    "migu": ("咪咕音乐", "咪咕", "migu"),
-    "youtube": ("YouTube", "油管", "yt"),
-    "apple": ("Apple Music", "apple", "苹果音乐", "苹果", "am"),
-    "jiosaavn": ("JioSaavn", "saavn"),
-    "audius": ("Audius",),
-}
-ALIAS = {s.casefold(): key for key, aliases in PLATFORMS.items() for s in (key, *aliases)}
-PREFIX = "|".join(re.escape(a) for a in sorted(ALIAS, key=len, reverse=True))
 TICKET = r"(?:(近期|未来|往期|历史|全部|进行中))?(演唱会|演出|票务)([\s\S]*)"
 TICKET_STATUS = {"近期": "soon", "未来": "upcoming", "往期": "past", "历史": "past", "全部": "all", "进行中": "ongoing"}
 TICKET_NOTICE = "历史记录仅覆盖已归档场次；时间、票价和余票以购票页为准。"
@@ -73,7 +57,7 @@ EXTRA_RE = re.compile(
     rf"^#?qqm\s*(?:{TICKET}|(?:平台状态|音源状态|平台(?!任务)|海报|试听|界面|主题|ui|默认点歌|补充曲|"
     r"一起听|订阅列表|订阅|退订|定时列表|定时|取消定时|听歌榜|听歌状态|官方时长|听歌|"
     rf"勋章|成就进度|账号操作|登录帮助|{WRITE_NAMES})(?:\s*[\s\S]*)|"
-    rf"(?:{PREFIX})(?:点歌|播放|歌词|状态|登录|登陆|清ck|ck|cookie|\s)[\s\S]*|(?:{PREFIX}))$",
+    rf"(?!(?:{PREFIX})\s*音质)(?:{PREFIX})(?:点歌|播放|歌词|状态|登录|登陆|清ck|ck|cookie|\s)[\s\S]*|(?:{PREFIX}))$",
     re.I,
 )
 
@@ -291,16 +275,21 @@ class FeatureCommands:
             from .primary_provider import command
             return await command(self, event)
         if "状态" in text:
-            status = api.unwrap_data(await self._api.request("/platforms", user_key=self._user_key(event)))
-            rows = []
-            for p in status.get("list", []):
-                if isinstance(p, dict):
-                    status_text = "已配置凭据" if p.get("hasCredential") or p.get("loggedIn") else "未报告登录凭据"
-                    rows.append(f"{p.get('label') or p.get('id') or p.get('source')} · {status_text}")
+            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=self._user_key(event)))
+            rows = [self._status_row(p) for p in status.get("list", []) if isinstance(p, dict)]
             return await self._summary(event, "音源状态", rows or ["API 未报告音源状态"])
         return await self._summary(event, "可用音源", [PLATFORMS[p][0] for p in ["qq", *self._enabled_sources()]
                                                      if p != "qq" or self._cfg().get("qqEnabled", True)],
-                                   "#qqm源 平台 / #qqm<平台>点歌 关键词")
+                                   "#qqm源 b / wyy / kg / qs · #qqm网易音质 无损")
+
+    def _status_row(self, row):
+        source = row.get("name") or row.get("id") or row.get("source") or ""
+        label = row.get("label") or PLATFORMS.get(source, (source,))[0]
+        state = "已配置凭据" if row.get("hasCredential") or row.get("loggedIn") else (
+            "免登录可用" if row.get("optional") or row.get("kind") == "anonymous" else "未报告登录凭据")
+        if source == "apple":
+            state = row.get("stateText") or ("已登录" if row.get("loggedIn") else "待校验" if row.get("configured") else "未部署")
+        return " · ".join(filter(None, (label, state, status_quality(self._cfg(), source, row))))
 
     async def _platform_command(self, event, text):
         match = re.fullmatch(rf"({PREFIX})\s*(点歌|播放|歌词|状态|登录|登陆|清ck|ck|cookie)?(?:\s*([\s\S]+))?", text, re.I)
@@ -308,10 +297,11 @@ class FeatureCommands:
             return False
         source, verb, arg = ALIAS[match[1].casefold()], (match[2] or "点歌").lower(), (match[3] or "").strip()
         if verb == "状态":
-            status = api.unwrap_data(await self._api.request("/platforms", user_key=self._user_key(event)))
-            rows = [p for p in status.get("list", []) if isinstance(p, dict) and source in {p.get("id"), p.get("source")}]
-            await self._summary(event, f"{PLATFORMS[source][0]}状态",
-                                ["已配置凭据" if p.get("hasCredential") or p.get("loggedIn") else "未报告登录凭据" for p in rows] or ["API 未报告该音源状态"])
+            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=self._user_key(event)))
+            rows = [self._status_row(p) for p in status.get("list", []) if isinstance(p, dict)
+                    and source in {p.get("name"), p.get("id"), p.get("source")}]
+            await self._summary(event, f"{PLATFORMS[source][0]}状态", rows or ["API 未报告该音源状态"],
+                                f"#qqm{PLATFORMS[source][0]}音质 · 实际音质取决于账号权益和曲目")
             return True
         if verb in {"登录", "登陆", "ck", "cookie", "清ck"}:
             await self._provider_credentials(event, source, verb, arg)
@@ -336,6 +326,13 @@ class FeatureCommands:
             return await self._reply(event, "凭据和扫码仅在私聊使用。")
         if source not in self._enabled_sources():
             return await self._reply(event, "此音源未启用；QQ 音乐请使用 #qqm登录。")
+        if source == "apple" and verb in ("登录", "登陆"):
+            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=uid))
+            row = next((x for x in status.get("list", []) if x.get("name") == "apple"), {})
+            state = row.get("stateText") or ("待校验，请更新 API" if row.get("configured") else "请在 API 目录一键部署并启用 Apple Music")
+            guide = not row.get("loggedIn") and (not row.get("stateText") or state in ("未登录", "校验未通过"))
+            return await self._reply(event, "\n".join(filter(None, [
+                "Apple Music · " + state, row.get("note"), "本插件不支持 Apple 扫码。请先在 music.apple.com 登录，私聊可信机器人用 #qqm苹果ck 绑定自己的凭据，勿发送密码或验证码。" if guide else "", "#qqm苹果状态 查看订阅"])))
         cookies = {"netease", "kugou", "kuwo", "bilibili", "qishui", "apple"}
         if verb in ("ck", "cookie", "清ck"):
             if source not in cookies or (verb != "清ck" and not 0 < len(arg) < 65536):
@@ -343,8 +340,12 @@ class FeatureCommands:
             try:
                 if source == "apple" and verb == "清ck":
                     await self._api.request("/apple/cookies", method="delete", user_key=uid)
+                elif source == "apple":
+                    result = api.unwrap_data(await self._api.request("/apple/cookies", {"cookies": arg}, "post", uid, timeout_s=70))
+                    return await self._reply(event, "Apple Music 登录成功，订阅已验证。" if result.get("subscription") is True
+                                             else "Apple Music 订阅未验证通过，请先查看 #qqm苹果状态，检查订阅和凭据有效期。")
                 else:
-                    await self._api.request(f"/{source}/cookies", {("cookies" if source == "apple" else "cookie"): arg if verb != "清ck" else ""},
+                    await self._api.request(f"/{source}/cookies", {"cookie": arg if verb != "清ck" else ""},
                                       "post", uid)
             except api.ApiError:
                 return await self._reply(event, "更新凭据失败，请在后端检查配置与 API 版本。")
@@ -355,43 +356,91 @@ class FeatureCommands:
             return await self._reply(event, "此音源没有扫码接口。")
         try:
             await self._start_provider_qr(event, source, uid)
+        except api.ApiError as exc:
+            if exc.code in (403, 429):
+                return await self._reply(event, "扫码受限，请检查 API 权限、在官方客户端完成验证或稍后重试。")
+            await self._reply(event, "获取二维码失败，请检查后端。")
         except Exception as exc:
             self._log_warn(f"外部平台凭据操作失败（{type(exc).__name__}）")
             await self._reply(event, "扫码接口未返回可用二维码，请检查后端。")
 
     async def _start_provider_qr(self, event, source, uid):
-        # Keep one poll task per account, cancelled by Star. Never echo a cookie.
-        data = api.unwrap_data(await self._api.request(f"/{source}/login/qrcode", user_key=uid))
-        image = data.get("img") or data.get("qrcode") or data.get("qrcodeBase64") or data.get("qrimg") or data.get("base64")
-        key = data.get("token") or data.get("qrcodeID") or data.get("key") or data.get("qrcode_key") or data.get("unikey")
-        if not image or not key:
-            raise ValueError("缺少二维码或会话 ID")
-        image = str(image).split(";base64,")[-1]
-        base64.b64decode(image, validate=True)
-        self._stop_poll(uid)
-        await self._send_chain(event, Image.fromBase64(image))
+        # 同一账号只允许一个发码/轮询任务，旧请求返回后不再投递。
         record = {"platform": source}
-
-        async def poll():
-            try:
-                for _ in range(60):
-                    await asyncio.sleep(3)
-                    path = "/qishui/login/status" if source == "qishui" else f"/{source}/login/qrcode/check"
-                    body = await self._api.request(path, {"token" if source == "qishui" else "key": key}, user_key=uid)
-                    status = api.unwrap_data(body)
-                    if status.get("success") is True or status.get("loggedIn") is True or str(status.get("code")) == "803":
-                        await self._reply(event, f"{PLATFORMS[source][0]}扫码成功")
-                        return
-                    if str(status.get("status") or status.get("code")) in ("expired", "800"):
-                        break
-                await self._reply(event, "二维码已过期。")
-            except api.ApiError:
-                await self._reply(event, "扫码状态查询失败。")
-            finally:
+        self._register_task(uid, record)
+        started = time.monotonic()
+        try:
+            data = api.unwrap_data(await self._api.request(f"/{source}/login/qrcode", user_key=uid))
+            image = next((data[k] for k in ("img", "qrcode", "qrcodeBase64", "qrimg", "base64") if data.get(k)), "")
+            key = next((data[k] for k in ("token", "qrcodeID", "key", "qrcode_key", "unikey") if data.get(k)), "")
+            if not image or not key:
+                raise ValueError("缺少二维码或会话 ID")
+            image = str(image).split(";base64,")[-1]
+            base64.b64decode(image, validate=True)
+            if record.get("stopped"):
+                return
+            await self._send_chain(event, Image.fromBase64(image))
+            if record.get("stopped"):
+                return
+            remaining = float(data.get("expiresInMs") or 0) / 1000
+            if not remaining and data.get("expireAt"):
+                expiry = float(data["expireAt"])
+                remaining = (expiry / 1000 if expiry > 1e12 else expiry) - time.time()
+            deadline = started + (min(300, remaining or 240) if source == "qishui" else 180)
+            if source == "qishui":
+                await self._reply(event, "请用抖音 App 扫码，在手机上确认登录。")
+            if not record.get("stopped"):
+                record["task"] = self._run_login_task(self._poll_provider(event, source, uid, record, key, deadline))
+        finally:
+            if "task" not in record:
                 self._pop_task_if_current(uid, record)
 
-        record["task"] = self._run_login_task(poll())
-        self._register_task(uid, record)
+    async def _poll_provider(self, event, source, uid, record, key, deadline):
+        soda = source == "qishui"
+        path = "/qishui/login/status" if soda else f"/{source}/login/qrcode/check"
+        delay, failures, warned, scanned = (5 if soda else 3), 0, False, False
+        try:
+            while not record.get("stopped") and time.monotonic() < deadline:
+                await asyncio.sleep(min(delay, max(0, deadline - time.monotonic())))
+                if time.monotonic() >= deadline:
+                    break
+                try:
+                    body = await self._api.request(path, {"token" if soda else "key": key}, user_key=uid)
+                    failures = 0
+                except api.ApiError as exc:
+                    if exc.code == 410:
+                        break
+                    if soda and exc.code in (502, 503, 504) and failures < 3:
+                        failures += 1
+                        delay = max(delay, 5 * failures)
+                        continue
+                    return await self._reply(event, "扫码状态查询失败，请稍后重试。")
+                status = api.unwrap_data(body)
+                state = str(status.get("status") or status.get("code") or "").lower()
+                if status.get("needVerify") or state == "verify_required":
+                    return await self._reply(event, "请先在官方客户端完成安全验证，再重新扫码。")
+                if state in ("expired", "expire", "800"):
+                    break
+                if status.get("failed") or state in ("failed", "fail", "cancelled", "canceled", "cancel", "rejected", "refused", "invalid"):
+                    return await self._reply(event, "扫码已取消或被拒绝，请重新获取二维码。")
+                # 汽水可能先返回 success，稍后才有登录凭据；以 API 落盘确认为准。
+                if status.get("loggedIn") is True or (not soda and status.get("loggedIn") is not False
+                        and (status.get("success") is True or state in ("803", "success"))):
+                    return await self._reply(event, f"{PLATFORMS[source][0]}扫码成功")
+                delay = max(2, min(20, float(status.get("retryAfterMs") or (5000 if soda else 3000)) / 1000))
+                if status.get("rateLimited") and not warned:
+                    warned = True
+                    await self._reply(event, "上游限流，已自动放慢轮询。")
+                if not scanned and (status.get("scanned") or state in ("scanned", "confirm")):
+                    scanned = True
+                    await self._reply(event, "已扫码，请在手机上确认登录。")
+            if not record.get("stopped"):
+                await self._reply(event, "二维码已过期，请重新获取。")
+        except (TypeError, ValueError, AttributeError):
+            await self._reply(event, "扫码状态异常，请检查 API 版本。")
+        finally:
+            self._pop_task_if_current(uid, record)
+
 
     async def _account_write(self, event, command, arg):
         if not event.is_admin() or not event.is_private_chat():

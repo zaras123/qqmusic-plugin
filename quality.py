@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import math
+import json
+import re
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 QQMUSIC_QUALITY_LIST = [
@@ -39,6 +43,63 @@ QUALITY_LABEL.update(
         if item["value"] != "auto"
     }
 )
+
+
+def quality_key(source):
+    return "quality" if source == "qq" else source + "Quality"
+
+
+@lru_cache(maxsize=1)
+def _options():
+    # WebUI 和聊天命令共用配置文件里的平台档位，避免两份清单漂移。
+    schema = json.loads(Path(__file__).with_name("_conf_schema.json").read_text(encoding="utf8"))
+    return {
+        key: {v: label.partition(" ")[2].split("（")[0] or v
+              for v, label in zip(field["options"], field["labels"])}
+        for key, field in schema.items() if key == "quality" or key.endswith("Quality") and "labels" in field
+    }
+
+
+def quality_choices(source):
+    return _options().get(quality_key(source), {"auto": "自动"})
+
+
+def quality_value(source, text):
+    raw = re.sub(r"^(\d+)k$", r"\1", str(text).strip().casefold()).replace("hi-res", "hires")
+    aliases = {
+        "自动": ("auto",), "最高": ("auto",), "标准": ("128", "standard"),
+        "极高": ("320", "exhigh"), "128": ("standard",), "320": ("exhigh",),
+        "无损": ("flac", "lossless"), "flac": ("lossless",), "lossless": ("flac",),
+        "母带": ("master",), "杜比": ("dolby",),
+    }
+    values = {v.casefold(): v for v in quality_choices(source)}
+    return next((values[k] for k in (raw, *aliases.get(raw, ())) if k in values), "")
+
+
+def quality_preference(cfg, source):
+    return quality_value(source, cfg.get(quality_key(source), "")) or "auto"
+
+
+def song_source(song):
+    prefixes = {"ne": "netease", "ku": "kugou", "kw": "kuwo", "qs": "qishui",
+                "bi": "bilibili", "mg": "migu", "ap": "apple", "yt": "youtube", "ss": "subsonic"}
+    prefix, sep, _ = str(song.get("songmid") or "").partition("_")
+    return (prefixes.get(prefix) if sep else None) or song.get("source") or "qq"
+
+
+def status_quality(cfg, source, row):
+    choices = quality_choices(source)
+    if len(choices) == 1:
+        return row.get("quality") or ""
+    current = choices[quality_preference(cfg, source)]
+    logged = row.get("loggedIn") or row.get("hasCredential")
+    if not logged and source == "kugou":
+        return f"偏好：{current} · 登录后可选"
+    available = {r.get("value"): r.get("available") for r in row.get("qualityOptions") or [] if isinstance(r, dict)}
+    free = {"netease": {"standard"}, "qishui": {"highest"}, "bilibili": {"64", "132", "192"}}
+    tiers = [label for value, label in choices.items() if value == "auto" or
+             available.get(value, logged or source not in free or value in free[source])]
+    return f"偏好：{current} · 候选：" + " / ".join(tiers)
 
 
 def platform_quality_label(play: dict) -> str:

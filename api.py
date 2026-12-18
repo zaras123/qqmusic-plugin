@@ -237,7 +237,7 @@ async def request(
         async with sess.request(method.upper(), url, headers=headers, timeout=timeout, allow_redirects=False, **payload) as res:
             return await _handle_response(res, base, url)
     except (aiohttp.ClientError, TimeoutError) as e:
-        raise ApiError("QQ 音乐 API 连接失败或超时") from e
+        raise ApiError("QQ 音乐 API 连接失败或超时", code=503) from e
     finally:
         if own:
             await sess.close()
@@ -256,7 +256,7 @@ async def _handle_response(res: aiohttp.ClientResponse, base: str, url: str):
     if status == 429:
         raise ApiError("API 限流（429）：请求过于频繁")
     if status >= 400:
-        raise ApiError(f"HTTP {status}")
+        raise ApiError(f"HTTP {status}", code=status)
     try:
         data = await res.json(content_type=None)
     except Exception:
@@ -481,6 +481,8 @@ def _map_song_url_body(body: dict, type_: str, real_media: str) -> dict:
             or (data.get("domain") if isinstance(data, dict) else None),
             "purl": body.get("purl")
             or (data.get("purl") if isinstance(data, dict) else None),
+            **{key: data[key] for key in ("qualityOptions", "qualityLabel", "qualityNote")
+               if isinstance(data, dict) and key in data},
             "quality": body.get("achieved") or body.get("quality") or (data.get("quality") if isinstance(data, dict) else None) or type_,
             "mediaId": body.get("mediaId") or real_media,
             "pay": body.get("pay")

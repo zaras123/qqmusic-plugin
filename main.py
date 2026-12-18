@@ -19,7 +19,7 @@ from . import api as qqapi
 from . import cards as cardlib
 from .ai_sing import Singer
 from .delivery import deliver_song, send_native_music_card
-from .quality import QUALITY_LABEL, platform_quality_label, requested_quality_label
+from .quality import quality_preference, song_source, QUALITY_LABEL, platform_quality_label, requested_quality_label
 from .astrbot_transport import SHARE, inbound_segments, send_chain
 from .render import Renderer
 from .features import EXTRA_RE, FeatureCommands, external_ref
@@ -218,8 +218,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         return QUALITY_LABEL.get(q, q or "")
 
     async def _resolve_play(self, song: dict, cfg: dict, user_key: str = "") -> dict:
-        source = song.get("source") or "qq"
-        quality = (cfg.get(f"{source}Quality") if source != "qq" else cfg.get("quality")) or "auto"
+        source = song_source(song)
+        quality = quality_preference(cfg, source)
         fallback = cfg.get("qualityFallback", True) is not False
         try:
             play = await self._api.song_url_best(
@@ -561,6 +561,9 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             if play.get("url")
             else f"获取播放链接失败{('：' + play['error']) if play.get('error') else ''}\n请 #qqm登录"
         ) + (f" · 🎬 该曲有 MV：#qqmMV 播放/下载 直接操作" if mv_vid else "")
+        note = (play.get("raw") or {}).get("qualityNote") or ""
+        if note:
+            card_data["tip"] = note
         url = await self._render_card(event, card_data, "qqmusic-detail")
         if url:
             try:
@@ -572,7 +575,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             event,
             cardlib.format_detail_text(
                 song, quality_label=q_label, has_url=bool(play.get("url"))
-            ),
+            ) + ("\n" + note if note else ""),
         )
 
     # ══════════════════ 歌词/热搜/帮助 ══════════════════
@@ -1191,7 +1194,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             )
             play = await self._api.song_url_best(
                 song["songmid"],
-                quality=cfg.get("quality") or "auto",
+                quality=quality_preference(cfg, song_source(song)),
+                source=song_source(song),
                 media_id=song.get("media_mid") or song.get("songmid"),
                 fallback=cfg.get("qualityFallback", True) is not False,
                 user_key=user_key,
@@ -1781,8 +1785,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
         play = {
             "url": "",
-            "quality": cfg.get("quality") or "auto",
-            "qualityLabel": self._quality_label(cfg.get("quality") or "auto"),
+            "quality": quality_preference(cfg, song_source(song)),
+            "qualityLabel": "",
         }
         if song.get("songmid"):
             try:
@@ -1812,7 +1816,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                         pass
                 play = await self._api.song_url_best(
                     song["songmid"],
-                    quality=cfg.get("quality") or "auto",
+                    quality=quality_preference(cfg, song_source(song)),
+                    source=song_source(song),
                     media_id=song.get("media_mid") or song.get("songmid"),
                     fallback=cfg.get("qualityFallback", True) is not False,
                     user_key=user_key,
@@ -1863,6 +1868,9 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             if play.get("url")
             else (fail_hint or "未获取到播放链接")
         )
+        note = (play.get("raw") or {}).get("qualityNote") or ""
+        if note:
+            card_data["tip"] = note
         url = await self._render_card(event, card_data, "qqmusic-detail")
         if url:
             await self._send_chain(event, Image.fromFileSystem(url))
@@ -2571,30 +2579,14 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         await self._reply(event, f"已{m.group(1)}{m.group(2)}")
         event.stop_event()
 
-    @filter.regex(
-        r"^#?(qq|QQ)m\s*音质\s*(128|m4a|320|flac|ape|hires|atmos|master|atmos_master)$"
-    )
+    @filter.regex(primary_provider.QUALITY_COMMAND, priority=6)
     @filter.permission_type(filter.PermissionType.ADMIN)
     async def set_quality(self, event: AstrMessageEvent):
-
-        m = re.search(
-            r"音质\s*(128|m4a|320|flac|ape|hires|atmos|master|atmos_master)",
-            event.message_str,
-            re.IGNORECASE,
-        )
-        q = m.group(1).lower() if m else ""
-        if not q:
-            event.stop_event()
-            return
-        self.config["quality"] = q
         try:
-            self.config.save_config()
-        except Exception as e:
-            self._log_warn(f"配置保存失败: {e}")
-        await self._reply(
-            event,
-            f"默认最高音质已设为 {q}\n可选: 128 / m4a / 320 / flac / ape / hires / atmos / master / atmos_master",
-        )
+            message = primary_provider.quality_message(self, event)
+        except qqapi.ApiError as exc:
+            message = str(exc)
+        await self._reply(event, message)
         event.stop_event()
 
     @filter.regex(re.compile(r"^#?(qqm测试|qq音乐测试)$", re.IGNORECASE), priority=6)
