@@ -154,7 +154,10 @@ export declare function enabledPlatforms(cfg: any): ({
         qr?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
+    qualities: {
+        value: string;
+        label: string;
+    }[];
     needsCredential?: undefined;
     hidden?: undefined;
 } | {

@@ -141,7 +141,10 @@ export declare const PLATFORMS: readonly ({
         qr?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
+    qualities: {
+        value: string;
+        label: string;
+    }[];
     needsCredential?: undefined;
     hidden?: undefined;
 } | {
@@ -414,7 +417,10 @@ export declare const PLATFORM_MAP: Readonly<{
             qr?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
+        qualities: {
+            value: string;
+            label: string;
+        }[];
         needsCredential?: undefined;
         hidden?: undefined;
     } | {
@@ -687,7 +693,10 @@ export declare const VISIBLE_PLATFORMS: readonly ({
         qr?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
+    qualities: {
+        value: string;
+        label: string;
+    }[];
     needsCredential?: undefined;
     hidden?: undefined;
 } | {
@@ -959,7 +968,10 @@ export declare const SEARCH_PLATFORMS: readonly ({
         qr?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
+    qualities: {
+        value: string;
+        label: string;
+    }[];
     needsCredential?: undefined;
     hidden?: undefined;
 } | {
@@ -1233,7 +1245,10 @@ export declare function platformOf(name?: string): {
         qr?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
+    qualities: {
+        value: string;
+        label: string;
+    }[];
     needsCredential?: undefined;
     hidden?: undefined;
 } | {
@@ -1511,7 +1526,10 @@ export declare function platformOfMid(songmid?: string): {
         qr?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
+    qualities: {
+        value: string;
+        label: string;
+    }[];
     needsCredential?: undefined;
     hidden?: undefined;
 } | {
@@ -1900,7 +1918,10 @@ export declare function qrPlatforms(): ({
         qr?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
+    qualities: {
+        value: string;
+        label: string;
+    }[];
     needsCredential?: undefined;
     hidden?: undefined;
 } | {
@@ -2172,7 +2193,10 @@ export declare function cookiePlatforms(): ({
         qr?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
+    qualities: {
+        value: string;
+        label: string;
+    }[];
     needsCredential?: undefined;
     hidden?: undefined;
 } | {
@@ -2465,7 +2489,10 @@ declare const _default: {
             qr?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
+        qualities: {
+            value: string;
+            label: string;
+        }[];
         needsCredential?: undefined;
         hidden?: undefined;
     } | {
@@ -2737,7 +2764,10 @@ declare const _default: {
                 qr?: undefined;
                 note?: undefined;
             };
-            qualities?: undefined;
+            qualities: {
+                value: string;
+                label: string;
+            }[];
             needsCredential?: undefined;
             hidden?: undefined;
         } | {
@@ -3009,7 +3039,10 @@ declare const _default: {
             qr?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
+        qualities: {
+            value: string;
+            label: string;
+        }[];
         needsCredential?: undefined;
         hidden?: undefined;
     } | {
@@ -3280,7 +3313,10 @@ declare const _default: {
             qr?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
+        qualities: {
+            value: string;
+            label: string;
+        }[];
         needsCredential?: undefined;
         hidden?: undefined;
     } | {

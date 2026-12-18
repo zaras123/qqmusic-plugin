@@ -43,8 +43,8 @@ export function v2Ready() {
 export function platformEnabled(cfg, id) {
   const key = platformIdOf(id) || String(id || '')
   const p = cfg?.platforms?.[key]
-  if (!p) return true
   if (p === false) return false
+  if (!p) return true
   return p.enabled !== false
 }
 

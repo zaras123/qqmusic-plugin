@@ -13,6 +13,7 @@ import { apiHintFor } from './privacy.js'
 // 版本徽标走 displayVersion：解锁显示 2.0 专属版，未解锁与 2.0 之前逐字一致
 import { displayVersion } from './update.js'
 import { logoUrl } from './path.js'
+import { qualityView } from './source-quality.js'
 import { enabledPlatforms } from './v2.js'
 // 凭据通道（能扫码 / 只能粘贴）的事实来自注册表 —— 帮助卡里不许再手抄一份平台名单
 import { platformCanQrLogin, platformCanCookie, platformQrOf, platformCookieOf, platformAuthTag } from './platforms.js'
@@ -135,7 +136,7 @@ export function buildGuideCardData(e, { currentSource = '', full = false } = {})
       id: p.id,
       label: p.label,
       color: p.color,
-      quality: p.quality,
+      quality: qualityView(cfg, p.id).current,
       ...platformAuthTag(p.id),
     })),
     items: plats.length
@@ -143,11 +144,12 @@ export function buildGuideCardData(e, { currentSource = '', full = false } = {})
           { name: '跨平台补歌', desc: 'QQ 结果尾部自动追加这些平台的可播曲（哪几家参与由 Karin WebUI 决定）', example: '#qqm点歌 关键词' },
           ...plats.map((p) => ({
             name: `${p.label} 点歌 / 播放`,
-            desc: `只在 ${p.label} 里搜（免登录 ${p.quality}）`,
+            desc: `只在 ${p.label} 里搜（偏好 ${qualityView(cfg, p.id).current}）`,
             // 给**最短写法**：动词可以省（平台名 + 空格 + 关键词）
             example: `#qqm${p.short || p.label} 关键词`,
           })),
-          { name: '全局音源', desc: '仅主人切换，全部群私聊共用；支持QQ/网易/酷狗/自建', example: '#qqm源 酷狗 / Navidrome' },
+          { name: '全局音源', desc: '仅主人切换，全部群私聊共用；支持简称 b / wyy / kg / qs / ss', example: '#qqm源 b' },
+          { name: '平台音质', desc: '主人设置；不写平台则修改全局音源的偏好', example: '#qqm网易音质 无损' },
           { name: '平台清单', desc: '列出现在开着的平台与最短写法', example: '#qqm平台' },
           { name: '平台登录状态', desc: '各家配没配、什么来源、下一步该做什么（一张卡看全）', example: '#qqm平台状态' },
         ]
@@ -231,7 +233,7 @@ export function buildGuideCardData(e, { currentSource = '', full = false } = {})
       label: p.label,
       short: p.short || p.label,
       color: p.color,
-      quality: p.quality,
+      quality: qualityView(cfg, p.id).current,
       needsCredential: p.needsCredential === true,
       // 凭据小标（可扫码 / 仅粘贴 / 免凭据）—— 与上面 platforms[] 同一份事实
       ...platformAuthTag(p.id),

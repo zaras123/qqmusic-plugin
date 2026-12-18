@@ -46,8 +46,8 @@ export class qqmusicChart extends (await loadPluginBase()) {
             source = await effectiveProvider(e, cfg, m?.[1] || '');
             if (source === 'subsonic')
                 throw new Error('自建音乐服务器没有统一公共排行榜；请用 #qqm自建 专辑 / 随机 / 收藏');
-            if (!PROVIDER_LABELS[source])
-                throw new Error('该音源暂不支持排行榜；请显式选择 QQ音乐或网易云');
+            if (!['qq', 'netease', 'kugou'].includes(source))
+                throw new Error('该音源暂不支持排行榜；请显式选择 QQ音乐、网易云或酷狗');
         }
         catch (err) {
             await e.reply(err.message);

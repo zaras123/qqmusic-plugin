@@ -224,6 +224,8 @@ export declare function libraryItemPlay(id: any, { userKey }?: {
     purl: any;
     quality: any;
     tried: any;
+    qualityOptions: any;
+    qualityNote: any;
     mediaId: any;
     pay: any;
     refreshed: any;
@@ -282,6 +284,8 @@ export declare function songUrl(songmid: any, { type, quality, fallback, mediaId
     purl: any;
     quality: any;
     tried: any;
+    qualityOptions: any;
+    qualityNote: any;
     mediaId: any;
     pay: any;
     refreshed: any;

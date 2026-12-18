@@ -88,7 +88,7 @@ function logFontProbeOnce(probe) {
 }
 function loadArtTemplate() {
     // Karin 宿主：直接用框架自带的那份，省一次「没装 art-template」的误报
-    if (karinTemplate)
+    if (typeof karinTemplate === 'function')
         return karinTemplate;
     const tries = [
         () => require('art-template'),
@@ -97,7 +97,11 @@ function loadArtTemplate() {
     let last;
     for (const fn of tries) {
         try {
-            return fn();
+            const mod = fn();
+            const art = mod?.default || mod;
+            if (typeof art === 'function')
+                return art;
+            last = new TypeError('art-template 未导出渲染函数');
         }
         catch (e) {
             last = e;

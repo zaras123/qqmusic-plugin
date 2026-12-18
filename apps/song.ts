@@ -27,6 +27,7 @@ import {
 } from '../utils/api.js'
 import { pickSession, getUserSession, setSession } from '../utils/session.js'
 import { deliverSong, sendNativeMusicCard } from '../utils/send.js'
+import { songQuality, qualityView, listSongView } from '../utils/source-quality.js'
 import { QUALITY_LABEL } from '../utils/quality.js'
 import { buildHelpCardData, buildGuideCardData, formatGuideText, RE_CATEGORY_HELP, buildCategoryHelpCardData, formatHelpCardText } from '../utils/help-card.js'
 import { renderHelpCard, renderGuideCard, renderPlatformsCard, renderPlatformCard } from '../utils/render.js'
@@ -45,7 +46,6 @@ import {
   isV2Unlocked,
   platformEnabled,
   platformMaxList,
-  platformQualityPref,
   fillSourceIds,
   qqSourceEnabled,
   standaloneSourceIds,
@@ -80,9 +80,10 @@ const RE_HELP_FULL = /^#?(?:qq|QQ)m?\s*(?:帮助|help)\s*(?:全部|完整|all|fu
  * （2.0 之后来源可能有九家，写死会漏）。
  */
 function formatListText(list, { title = 'QQ音乐点歌结果' } = {}) {
+  const cfg = getCfg()
   const lines = list.map((s, i) => {
     const pay = s.payplay ? ' [付费]' : ''
-    const src = ` [${channelTagOf(s)}]`
+    const src = ` [${channelTagOf(listSongView(cfg, s))}]`
     const mv = s.mvVid ? ' 🎬' : ''
     return `${i + 1}. ${s.songName} - ${s.singerName}${pay}${src}${mv}${s.duration ? ` (${s.duration})` : ''}`
   })
@@ -156,8 +157,7 @@ async function resolvePlay(song, cfg, userKey = '', preferLocal = false) {
    * 页签里的档位选择器就成了摆设。
    * API 侧还会再核一遍"现在能不能兑现"（要账号/会员的档位会如实回落）。
    */
-  const quality =
-    song.source && song.source !== 'qq' ? platformQualityPref(cfg, song.source) : cfg.quality || 'flac'
+  const quality = songQuality(cfg, song)
   const fallback = cfg.qualityFallback !== false
   try {
     // 点歌按菜单所选渠道取流；解析产生的会话仍允许优先匹配本地。
@@ -572,12 +572,12 @@ export class qqmusicSong extends (await loadPluginBase()) {
         // 「可扫码」是注册表里的事实（platforms.js 的 qrLogin），帮助/清单/登录命令共用一份
         ...list.map(
           (p) =>
-            `#qqm${platformShort(p.id)} 关键词　${p.label}（免登录 ${p.quality}${platformCanQrLogin(p.id) ? ' · 可扫码登录' : ''}）`
+            `#qqm${platformShort(p.id)} 关键词　${p.label}（偏好 ${qualityView(cfg, p.id).current}${platformCanQrLogin(p.id) ? ' · 可扫码登录' : ''}）`
         ),
         '',
         '不想每次都带平台名：#qqm源 网易　设一次，之后 #qqm点歌 就默认走它（#qqm源 默认 切回 QQ）',
         cur
-          ? `${cur.own ? '你自己的' : '本群'}当前音源：${cur.p.label}（#qqm点歌 走它）`
+          ? `${cur.global ? '全局' : cur.own ? '你自己的' : '本群'}当前音源：${cur.p.label}（#qqm点歌 走它）`
           : qqSourceEnabled(cfg)
             ? '当前音源：QQ 曲库（#qqm点歌 用 QQ，并把开着的那几家免费曲补进列表尾部）'
             : '当前音源未设置，且已关闭 QQ 音源 —— 请先 #qqm源 <平台>',
@@ -692,7 +692,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
       const cardData = buildDetailCardData(song, {
         qualityLabel: play.qualityLabel || play.quality || '',
         payplay: Boolean(song.payplay),
-        source: `${channelTagOf(song)}${fallback ? ' · 群内最近歌单' : ''}`,
+        source: `${channelTagOf(song.local ? song : { ...song, quality: '' })}${fallback ? ' · 群内最近歌单' : ''}`,
         hasUrl: Boolean(play.url),
         mvVid,
         degradeNote: play.degradeNote || '',
@@ -830,7 +830,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
       const cardData = buildDetailCardData(song, {
         qualityLabel: play.qualityLabel || play.quality || '',
         payplay: Boolean(song.payplay),
-        source: channelTagOf(song),
+        source: channelTagOf(song.local ? song : { ...song, quality: '' }),
         hasUrl: Boolean(play.url),
         mvVid: play.mvVid || '',
         degradeNote: play.degradeNote || '',

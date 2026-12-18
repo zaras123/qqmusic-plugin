@@ -38,7 +38,7 @@
           <div class="row">
             <div class="row-main">
               <div class="row-title truncate">档位</div>
-              <div class="row-sub truncate">{{data.row.quality || '-'}}</div>
+              <div class="row-sub" style="white-space:normal;overflow-wrap:anywhere">{{data.row.tiers || data.row.quality || '-'}}</div>
             </div>
             {{if data.row.canQr}}<span class="pill" style="flex:none;color:var(--accent)">可扫码登录</span>{{/if}}
           </div>

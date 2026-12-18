@@ -116,7 +116,7 @@ export declare function buildPosterCardData({ songName, singerName, albumName, c
 /**
  * **单平台**状态卡（`#qqm网易状态` / `#qqm酷狗状态` …）
  *
- * 与聚合卡（`#qqm平台状态`）同一份数据源 `GET /platforms`（10s 缓存），
+ * 与聚合卡（`#qqm平台状态`）同一份数据源 `GET /platforms`，
  * 这里只挑出那一家，再把它的**命令清单**补齐 —— 卡的价值是"这一家怎么用、缺什么、下一步点哪"。
  */
 export declare function buildPlatformCardData(status?: {}, platformId?: string): {
@@ -132,14 +132,15 @@ export declare function buildPlatformCardData(status?: {}, platformId?: string):
         color: string;
         kindText: any;
         ready: boolean;
-        stateText: string;
+        stateText: any;
         sourceText: any;
         quality: any;
+        tiers: string;
         canQr: boolean;
         ownersCount: any;
         unreliable: any;
         note: any;
-        action: string;
+        action: any;
         detail: string;
     };
     commands: {

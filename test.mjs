@@ -1526,7 +1526,7 @@ function v2Check(name, got, want) {
       true
     )
 // 酷我/YouTube 是真·单档（给选择器只会骗人）；B站 2026-12-11 大会员账号真人登录实测补全六档
-    v2Check('Karin WebUI：单档平台只给"自动"（酷我/YouTube 这类）', [P.platformHasQualityChoice('kuwo'), P.platformHasQualityChoice('youtube')].join(','), 'false,false')
+    v2Check('Karin WebUI：酷我支持多档，YouTube 仍为自动', [P.platformHasQualityChoice('kuwo'), P.platformHasQualityChoice('youtube')].join(','), 'true,false')
 v2Check('Karin WebUI：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（auto/64/132/192/dolby/flac）', P.platformQualities('bilibili').map((x) => x.value).join(','), 'auto,64,132,192,dolby,flac')
     // ── 前缀识别（外源曲不能被当成 QQ 曲）──
     v2Check(
@@ -1927,7 +1927,7 @@ v2Check('Karin WebUI：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（a
       ] }
       const one = CD2.buildPlatformCardData(fake, '网易云')
       v2Check('单平台卡：认中文别名（网易云 → netease 行）', [one.row.name, one.row.label, one.row.stateText].join('|'), 'netease|网易云|已登录')
-      v2Check('单平台卡：命令清单齐（点歌/播放/歌词/设为当前音源/扫码登录/看全部平台）', one.commands.map((c) => c.name).join(','), '点歌,播放,歌词,设为当前音源,扫码登录,看全部平台')
+      v2Check('单平台卡：命令清单齐（点歌/播放/歌词/音质/设为当前音源/扫码登录/看全部平台）', one.commands.map((c) => c.name).join(','), '点歌,播放,歌词,音质选择（主人）,设为当前音源,扫码登录,看全部平台')
       v2Check('单平台卡：最短写法在示例里（#qqm网易 关键词）', one.commands[0].example, '#qqm网易 关键词')
       v2Check('单平台卡：QQ 用 QQ 的命令写法', CD2.buildPlatformCardData(fake, 'qq').commands[0].example, '#qqm点歌 关键词')
       // B站 不是匿名平台了（2026-09-24 起：匿名能播、登录能拿大会员 FLAC）→ 单平台卡要给出扫码命令
@@ -2260,7 +2260,7 @@ v2Check('Karin WebUI：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（a
         v2Check('扫码轮询：间隔夹在 2~20s（上限跟着 API 的退避上限走）', /QR_POLL_MIN_MS = 2000/.test(loginSrc) && /QR_POLL_MAX_MS = 20000/.test(loginSrc), true)
         v2Check('扫码轮询：默认 5s 一轮（3s 会烧光上游预算，实测扫码后立刻被限流）', /const QR_POLL_MS = 5000/.test(loginSrc), true)
         v2Check('扫码轮询：用**总时长**封顶而不是固定次数（退避会把"多少次"算爆）', /QR_TOTAL_MS = 240000/.test(loginSrc) && /Date\.now\(\) < deadline/.test(loginSrc), true)
-        v2Check('扫码轮询：次数上限 ≥ 总时长/最小间隔（否则计数器先于总时长收工）', /QR_MAX_TRIES = 130/.test(loginSrc), true)
+        v2Check('扫码轮询：次数上限 ≥ 总时长/最小间隔（否则计数器先于总时长收工）', Number(loginSrc.match(/QR_MAX_TRIES = (\d+)/)?.[1]) >= 300000 / 2000, true)
         v2Check('扫码轮询：上局限流轻提醒只一次（不刷屏）', /rateWarnedOnce = true/.test(loginSrc) && /if \(d\.rateLimited === true\)/.test(loginSrc), true)
         // 2026-10-03 归因修正：限流来自上游 App 自己的确认请求，不是我们轮询打出来的，
         // 所以重提醒不再劝"等 1~2 分钟"，而是让用户继续点确认 + 给粘贴凭据的兜底。

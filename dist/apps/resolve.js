@@ -8,6 +8,7 @@ import https from 'node:https';
 await loadPluginBase();
 import { parseQQMusicCard, parseQQMusicIds, searchSongs, songUrlBest, songDetail, parseQQMusicExtendedIds, albumSongs, songlistDetail, singerSongs, } from '../utils/api.js';
 import { deliverSong } from '../utils/send.js';
+import { songQuality } from '../utils/source-quality.js';
 import { QUALITY_LABEL } from '../utils/quality.js';
 import { setSession } from '../utils/session.js';
 import { getCfg, isPluginCommandMsg } from '../utils/common.js';
@@ -296,10 +297,11 @@ export class qqmusicResolve extends (await loadPluginBase()) {
             return false;
         }
         // 取最高可用音质并下载发送
+        const quality = songQuality(cfg, song);
         let play = {
             url: '',
-            quality: cfg.quality || 'flac',
-            qualityLabel: QUALITY_LABEL[cfg.quality] || cfg.quality || '',
+            quality,
+            qualityLabel: QUALITY_LABEL[quality] || quality,
         };
         if (song.songmid) {
             try {
@@ -321,7 +323,7 @@ export class qqmusicResolve extends (await loadPluginBase()) {
                     }
                 }
                 play = await songUrlBest(song.songmid, {
-                    quality: cfg.quality || 'flac',
+                    quality,
                     mediaId: song.media_mid || song.songmid,
                     fallback: cfg.qualityFallback !== false,
                     userKey,

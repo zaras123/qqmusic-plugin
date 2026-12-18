@@ -57,22 +57,14 @@ const QR_PLATFORMS = {
  */
 const QR_POLL_MS = 5000;
 /**
- * 总等待上限：**4 分钟**（2026-10-03 从 150s 放宽到 240s）。
- *
- * 依据：汽水上游 `expire_time` 实测**恒为 now+300 秒**（5 分钟），
- * 原来只等 150s 就收工，等于**主动放弃了二维码寿命的后三分之一**。
- * 之前不敢等满，是因为过期态会被状态映射吞成 'waiting'（已修，见下面的映射分支），
- * 于是收工时只能报一句"扫码超时（没等到确认）"，分不清是真超时还是码已作废。
- * 现在 expired / failed 会原样透传、各自有专门提示，所以等满 4 分钟是安全的：
- * 真的过期会**提前**退出，不会白等。
- * 留 60s 余量，避免踩在 300s 边缘上最后一刻才放弃。
+ * 无上游有效期时等 4 分钟；汽水优先使用服务端返回的剩余时长。
  */
 const QR_TOTAL_MS = 240000;
 // 兜底：退避到很大间隔时也不会无限轮。
 // ⚠️ 必须 ≥ QR_TOTAL_MS / QR_POLL_MIN_MS 才不会**先于**总时长收工：
 //    240000 / 2000 = 120，原来配 60 的话，节奏一快就在 2 分钟处被这个计数器截断，
 //    QR_TOTAL_MS 放宽到 4 分钟也就白改了。
-const QR_MAX_TRIES = 130;
+const QR_MAX_TRIES = 155;
 const QR_POLL_MIN_MS = 2000;
 const QR_POLL_MAX_MS = 20000; // 上限跟着 API 的退避上限（已从 60s 压到 20s）走
 /**
@@ -396,6 +388,23 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         // 加平台却忘了同步这里，症状就是"命令没反应/说没这条通道"
         const qr = platformQrOf(p.id);
         const spec = QR_PLATFORMS[p.id];
+        if (p.id === 'apple') {
+            if (e.isGroup || e.group_id) {
+                await e.reply('请私聊 #qqm苹果登录，切勿在群里发送凭据。');
+                return true;
+            }
+            try {
+                const body = await request('/platforms', { appleStatus: 1 }, 'get', String(e.user_id || ''));
+                const row = (body?.data?.list || body?.list || []).find(x => x.name === 'apple');
+                const state = row?.stateText || (row?.configured ? '待校验，请更新 API' : '请在 API 目录一键部署并启用 Apple Music');
+                const guide = !row?.loggedIn && (!row?.stateText || ['未登录', '校验未通过'].includes(state));
+                await e.reply(['Apple Music · ' + state, row?.note, guide ? '本插件不支持 Apple 扫码。请先在 music.apple.com 登录，私聊可信机器人用 #qqm苹果ck 绑定自己的凭据，勿发送密码或验证码。' : '', '#qqm苹果状态 查看订阅'].filter(Boolean).join('\n'));
+            }
+            catch {
+                await e.reply('无法查询 Apple Music。请确认主 API 已启动且鉴权正常，再私聊 #qqm苹果登录。');
+            }
+            return true;
+        }
         if (!qr || !spec) {
             const ck = platformCookieOf(p.id);
             await e.reply([
@@ -415,13 +424,18 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         const task = { stopped: false, timer: null };
         activeLogins.set(userKey, task);
         await e.reply(`正在获取${p.label}二维码，请稍候…`);
+        const startedAt = Date.now();
         let data;
         let body = null;
         try {
             body = await request(spec.start, {}, 'get', userKey);
+            if (task.stopped)
+                return true;
             data = body?.data || body;
         }
         catch (err) {
+            if (task.stopped)
+                return true;
             activeLogins.delete(userKey);
             await e.reply(`获取${p.label}二维码失败：${err.message}`);
             return true;
@@ -433,6 +447,10 @@ export class qqmusicLogin extends (await loadPluginBase()) {
             await e.reply(`获取${p.label}二维码失败：${body?.errMsg || '上游没返回二维码'}`);
             return true;
         }
+        const expiry = Number(data.expireAt);
+        const expiresMs = expiry < 1e12 ? expiry * 1000 : expiry;
+        const remaining = Number(data.expiresInMs) || expiresMs - startedAt;
+        const deadline = startedAt + (spec.qishui && remaining > 0 ? Math.min(300000, remaining) : QR_TOTAL_MS);
         // ① 发二维码（data URL 直接转图片；统一走 adapter，免得某个协议端不认 base64）
         try {
             const base64 = img.replace(/^data:image\/\w+;base64,/, '');
@@ -444,10 +462,12 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         catch (err) {
             await e.reply(`二维码发送失败：${err.message}`);
         }
+        if (task.stopped)
+            return true;
         // 粘贴入口（不是每家都有）：扫码被上游挡住时的第二条路，与"登录"命令共用注册表
         const ck = platformCookieOf(p.id);
         await e.reply([
-            `请用「${qr.app}」扫码登录 ${p.label}（${Math.round(QR_TOTAL_MS / 60000)} 分钟内有效）`,
+            `请用「${qr.app}」扫码登录 ${p.label}（${Math.max(1, Math.ceil((deadline - Date.now()) / 60000))} 分钟内有效）`,
             spec.qishui ? '扫完在手机上确认（汽水上游会限流，机器人会自动放慢轮询，别急）' : '扫完在手机上点一次确认',
             ck ? `扫码被上游挡住时：私聊发 ${ck.command} ${platformCookieValueHint(p.id)}` : '',
         ]
@@ -457,7 +477,7 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         let last = '';
         // 节奏以 API 回的 retryAfterMs 为准（限流退避时会变大）；总时长封顶，到点就停
         let waitMs = QR_POLL_MS;
-        const deadline = Date.now() + QR_TOTAL_MS;
+        let transientErrors = 0;
         // 限流只提醒一次（每一轮都刷屏才是最烦的）
         let rateWarned = false;
         // 首次限流提醒（轻）/ 持续限流提醒（重，带"换条路"的建议）各只说一次
@@ -467,9 +487,11 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         //    用一个专属名字就互不干扰
         for (let tick = 0; tick < QR_MAX_TRIES && Date.now() < deadline; tick += 1) {
             // eslint-disable-next-line no-await-in-loop
-            await sleep(waitMs);
+            await sleep(Math.min(waitMs, Math.max(0, deadline - Date.now())));
             if (task.stopped)
                 return true;
+            if (Date.now() >= deadline)
+                break;
             let st = '';
             let tip = '';
             let errMsg = '';
@@ -482,6 +504,9 @@ export class qqmusicLogin extends (await loadPluginBase()) {
             try {
                 // eslint-disable-next-line no-await-in-loop
                 const body = await request(spec.poll(key), {}, 'get', userKey);
+                if (task.stopped)
+                    return true;
+                transientErrors = 0;
                 const d = body?.data || body || {};
                 st = String(d.status || '');
                 tip = String(d.tip || d.message || '');
@@ -522,27 +547,36 @@ export class qqmusicLogin extends (await loadPluginBase()) {
                     }
                 }
                 if (spec.qishui) {
-                    // 汽水的状态词不同：new/waiting → 待扫；scanned/confirmed → 待确认；success → 成功
-                    // ⚠️ **终止态不能被末尾的 `else st='waiting'` 吃掉**（2026-10-02 修）。
-                    // 原来这条链末尾无条件 `else st = 'waiting'`，于是 API 回的 `status='expired'`
-                    // （以及 TERMINAL_FAIL_STATUS 里任何失败态）都被**改写成 'waiting'** ——
-                    // 下面 `if (st === 'expired')` 那条"二维码已过期，重新发一次"永远进不去。
-                    // 现象：二维码早作废了，机器人还在静候，最后只给"扫码超时（没等到确认）"，
-                    // 看不出真实原因。而汽水的二维码寿命只有 5 分钟（上游 expire_time 实测 300s），
-                    // 限流退避又是 15s→30s→60s，等到过期是常态而非意外。
-                    if (d.loggedIn === true || st === 'success')
+                    // 上游 success 但无 sessionid 时 API 会回 loggedIn:false，不能报成功。
+                    if (d.loggedIn === true)
                         st = 'success';
                     else if (d.needVerify === true || st === 'verify_required')
                         st = 'verify';
-                    else if (d.scanned === true || st === 'confirmed')
+                    else if (st === 'expire' || st === 'expired')
+                        st = 'expired';
+                    else if (upstreamFailed || /^(?:cancel(?:ed|led)?|fail(?:ed)?|rejected|refused|invalid)$/.test(st)) {
+                        upstreamFailed = true;
+                        st = 'failed';
+                    }
+                    else if (['success', 'confirmed', '3'].includes(st))
+                        st = 'saving';
+                    else if (d.scanned === true || st === 'scanned')
                         st = 'confirm';
                     else if (st === 'new' || !st)
                         st = 'waiting';
-                    // 其余（expired / failed / reject…）**原样透传**，交给下面的终止态分支去说人话
                 }
             }
             catch (err) {
-                errMsg = err.message;
+                if (task.stopped)
+                    return true;
+                if (spec.qishui && err.code === 410)
+                    st = 'expired';
+                else if (spec.qishui && /^(?:502|503|504|ECONNRESET|ETIMEDOUT|ECONNABORTED)$/.test(String(err.code)) && ++transientErrors <= 3) {
+                    waitMs = clampPollMs(Math.max(waitMs, QR_POLL_MS * transientErrors));
+                    continue;
+                }
+                else
+                    errMsg = spec.qishui && transientErrors > 3 ? '汽水上游连续无响应，请稍后重试' : err.message;
             }
             if (errMsg) {
                 activeLogins.delete(userKey);
@@ -588,10 +622,14 @@ export class qqmusicLogin extends (await loadPluginBase()) {
             }
             if (st && st !== last) {
                 last = st;
+                if (st === 'saving')
+                    await e.reply('手机已确认，正在等待汽水返回登录凭据');
                 if (st === 'confirm')
                     await e.reply(`已扫码，请在手机上点「确认登录」（${p.label}）`);
             }
         }
+        if (task.stopped)
+            return true;
         activeLogins.delete(userKey);
         await e.reply([
             `${p.label} 扫码超时（没等到确认），重新发一次 ${qr.command}`,
@@ -653,8 +691,13 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         }
         try {
             // 路径 / 字段名都从注册表来（Apple 的字段叫 cookies、别家叫 cookie）
-            const body = await request(ck.post, { [ck.field]: cookie }, 'post', String(e.user_id || ''));
+            const body = await request(ck.post, { [ck.field]: cookie }, 'post', String(e.user_id || ''), p.id === 'apple' ? { timeout: 70000 } : {});
             const d = body?.data || body || {};
+            if (p.id === 'apple') {
+                await e.reply(d.subscription === true ? 'Apple Music 登录成功，订阅已验证。'
+                    : 'Apple Music 订阅未验证通过，请先查看 #qqm苹果状态，检查订阅和凭据有效期。');
+                return true;
+            }
             await e.reply([
                 `✅ ${p.label} 凭据已保存（你自己那份，只对你自己生效）`,
                 d.note ? String(d.note) : '',
@@ -702,6 +745,11 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         try {
             const body = await request(ck.clear.path, {}, ck.clear.method, String(e.user_id || ''));
             const d = body?.data || body || {};
+            if (p.id === 'apple') {
+                await e.reply(d.subscription === true ? 'Apple Music 登录成功，订阅已验证。'
+                    : 'Apple Music 订阅未验证通过，请先查看 #qqm苹果状态，检查订阅和凭据有效期。');
+                return true;
+            }
             await e.reply([
                 `✅ 已清掉你自己那份 ${p.label} 凭据`,
                 d.note ? String(d.note) : '（共享那份与别人的都不受影响）',

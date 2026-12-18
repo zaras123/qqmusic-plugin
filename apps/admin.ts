@@ -15,6 +15,7 @@ import { maskApiBase } from '../utils/privacy.js'
 import { updatePlugin, getUpdateLog, displayVersion, getUpdateMode } from '../utils/update.js'
 import { listThemeIds, describeThemes, resolveTheme, TIME_LABEL } from '../utils/theme.js'
 import { describeBackground } from '../utils/background.js'
+import { RE_QUALITY, qualityCommand } from '../utils/source-quality.js'
 import { isV2Unlocked } from '../utils/v2.js'
 
 export class qqmusicAdmin extends (await loadPluginBase()) {
@@ -54,7 +55,7 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
           permission: 'master',
         },
         {
-          reg: '^#?(qq|QQ)m\\s*音质\\s*(128|m4a|320|flac|ape|hires|atmos|master|atmos_master)$',
+          reg: RE_QUALITY,
           fnc: 'setQuality',
           permission: 'master',
         },
@@ -383,15 +384,10 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
   }
 
   async setQuality(e) {
-    const m = e.msg.match(
-      /音质\s*(128|m4a|320|flac|ape|hires|atmos|master|atmos_master)/i
-    )
-    const q = m?.[1]?.toLowerCase()
-    if (!q) return true
-    Config.mergeConfig('qqmusic', { quality: q })
-    await e.reply(
-      `默认最高音质已设为 ${q}\n可选: 128 / m4a / 320 / flac / ape / hires / atmos / master / atmos_master`
-    )
+    const result = qualityCommand(e.msg, getCfg())
+    if (!result) return false
+    if (result.patch) await Config.mergeConfig('qqmusic', result.patch)
+    await e.reply(result.message)
     return true
   }
 

@@ -1,11 +1,14 @@
 import { getPref } from './pref.js';
 import { isV2Unlocked, platformEnabled, qqSourceEnabled } from './v2.js';
-import { platformOf } from './platforms.js';
-export const PROVIDER_LABELS = { qq: 'QQ音乐', netease: '网易云音乐', kugou: '酷狗音乐', subsonic: '自建音乐（Navidrome/OpenSubsonic）' };
-const aliases = { qq: 'qq', 'qq音乐': 'qq', netease: 'netease', '网易': 'netease', '网易云': 'netease', '网易云音乐': 'netease', '163': 'netease', kugou: 'kugou', '酷狗': 'kugou', '酷狗音乐': 'kugou', subsonic: 'subsonic', navidrome: 'subsonic', opensubsonic: 'subsonic', '自建': 'subsonic', '自建音乐': 'subsonic' };
-export const RE_PRIMARY = /^#?qqm\s*(?:源(?:音源)?|主提供商|主平台)\s*(.*)$/i;
+import { platformOf, platformIdOf, VISIBLE_PLATFORMS } from './platforms.js';
+export const PROVIDER_LABELS = Object.freeze(Object.fromEntries(VISIBLE_PLATFORMS.map(p => [p.id, ({ netease: '网易云音乐', kugou: '酷狗音乐', subsonic: '自建音乐（Navidrome/OpenSubsonic）' })[p.id] || p.label])));
+const choices = 'QQ / 网易云(wyy) / 酷狗(kg) / B站(b) / 汽水(qs) / 酷我(kw) / 咪咕(mg) / yt / am / 自建(ss)';
+export const RE_PRIMARY = /^#?qqm\s*(?:源(?:音源)?|(?:切换)?音源(?!状态)|切换源|主提供商|主平台)\s*(.*)$/i;
 export const RE_CHART = /^#?qqm\s*(?:(QQ音乐|QQ|网易云音乐|网易云|网易|netease|163|酷狗音乐|酷狗|kugou)\s*)?(?:排行榜|排行|榜单)\s*(.*)$/i;
-export const providerId = value => aliases[String(value || '').trim().toLowerCase()] || '';
+export function providerId(value) {
+    const id = platformIdOf(value);
+    return Object.hasOwn(PROVIDER_LABELS, id) ? id : '';
+}
 export function validateProvider(cfg, source) {
     if (!PROVIDER_LABELS[source])
         throw new Error('不支持该主音源');
@@ -58,7 +61,7 @@ export async function switchProvider(e, cfg, provider = '', confirm = false, sav
             return { ok: false, code: 'CONFIRM_REQUIRED', message: '切换影响所有群私聊，需要主人明确要求并确认' };
         const value = String(provider).trim(), source = /^(兼容|legacy)$/i.test(value) ? '' : /^(默认|恢复|重置)$/i.test(value) ? 'qq' : providerId(value);
         if (!source && !/^(兼容|legacy)$/i.test(value))
-            return { ok: false, code: 'INVALID_SOURCE', message: '支持QQ音乐、网易云、酷狗、Navidrome/OpenSubsonic' };
+            return { ok: false, code: 'INVALID_SOURCE', message: '支持：' + choices };
         if (source)
             validateProvider(cfg, source);
         const old = cfg.primaryProvider, existed = Object.hasOwn(cfg, 'primaryProvider');
@@ -81,7 +84,7 @@ export async function switchProvider(e, cfg, provider = '', confirm = false, sav
 export async function primaryProviderCommand(e, cfg, save) {
     const arg = String(String(e.msg || '').match(RE_PRIMARY)?.[1] || '').trim();
     const result = await switchProvider(e, cfg, arg, true, save);
-    await e.reply(result.ok ? `${arg ? '已切换全局音源' : '当前全局音源'}：${result.label}\n#qqm源 QQ音乐 / 网易云 / 酷狗 / Navidrome；#qqm源 兼容 恢复旧偏好` : result.message);
+    await e.reply(result.ok ? `${arg ? '已切换全局音源' : '当前全局音源'}：${result.label}\n#qqm源 ${choices}；#qqm源 兼容 恢复旧偏好` : result.message);
     return true;
 }
 //# sourceMappingURL=primary-provider.js.map

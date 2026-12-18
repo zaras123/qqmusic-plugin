@@ -1,12 +1,9 @@
-export declare const PROVIDER_LABELS: {
-    qq: string;
-    netease: string;
-    kugou: string;
-    subsonic: string;
-};
+export declare const PROVIDER_LABELS: Readonly<{
+    [k: string]: string;
+}>;
 export declare const RE_PRIMARY: RegExp;
 export declare const RE_CHART: RegExp;
-export declare const providerId: (value: any) => any;
+export declare function providerId(value: any): any;
 export declare function validateProvider(cfg: any, source: any): any;
 export declare function configuredProvider(cfg: any): any;
 export declare function currentSourceOf(e: any, cfg: any): Promise<{
@@ -109,7 +106,10 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             qr?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
+        qualities: {
+            value: string;
+            label: string;
+        }[];
         needsCredential?: undefined;
         hidden?: undefined;
     } | {
@@ -374,7 +374,10 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             qr?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
+        qualities: {
+            value: string;
+            label: string;
+        }[];
         needsCredential?: undefined;
         hidden?: undefined;
     } | {
@@ -542,13 +545,10 @@ export declare function effectiveProvider(e: any, cfg: any, explicit?: string): 
 export declare function switchProvider(e: any, cfg: any, provider: string, confirm: boolean, save: any): Promise<{
     ok: boolean;
     provider: any;
-    label: any;
-    available: {
-        qq: string;
-        netease: string;
-        kugou: string;
-        subsonic: string;
-    };
+    label: string;
+    available: Readonly<{
+        [k: string]: string;
+    }>;
     can_switch: boolean;
     code?: undefined;
     changed?: undefined;
@@ -569,7 +569,7 @@ export declare function switchProvider(e: any, cfg: any, provider: string, confi
     ok: boolean;
     changed: boolean;
     provider: any;
-    label: any;
+    label: string;
     message: string;
 }>;
 export declare function primaryProviderCommand(e: any, cfg: any, save: any): Promise<boolean>;

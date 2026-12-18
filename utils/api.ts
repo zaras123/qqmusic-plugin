@@ -102,6 +102,7 @@ function isForceMasterAccount() {
  */
 export function isPerUserScopePath(pathname) {
   const p = String(pathname || '')
+  if (p === '/platforms' || PLATFORMS.some(plat => p.startsWith('/' + plat.id + '/login/'))) return true
   if (p.startsWith('/listening/') || p.startsWith('/login/') || p === '/user/refresh' || p === '/user/liked') return true
   for (const plat of PLATFORMS) {
     const ck = platformCookieOf(plat.id)
@@ -244,7 +245,11 @@ export async function request(
     if (res.status === 429) {
       throw new Error(`API 限流（429）：请求过于频繁`)
     }
-    if (res.status >= 400) throw new Error(`HTTP ${res.status}`)
+    if (res.status >= 400) {
+      const error = new Error(`HTTP ${res.status}`)
+      error.code = res.status
+      throw error
+    }
     if (data?.result && data.result !== 100 && data.result !== 0) {
       const err = new Error(data.errMsg || `API result=${data.result}`)
       err.code = data.result
@@ -347,7 +352,7 @@ export async function listAccounts() {
  * 返回值里**没有凭据内容**，只有"配没配、从哪来、能不能扫码"。
  */
 export async function platformsStatus(userKey = '') {
-  const body = await request('/platforms', {}, 'get', userKey)
+  const body = await request('/platforms', { appleStatus: 1 }, 'get', userKey)
   return body?.data || { list: [], counts: {} }
 }
 
@@ -539,6 +544,8 @@ function mapSongUrlBody(body, type, realMedia) {
       tried: d.tried || body.tried || undefined, // API 侧音质阶梯的逐档记录
       // 外部平台补充曲带回来的标记：来源与档位要能显示出来（别谎报 FLAC）
       qualityLabel: d.qualityLabel || '',
+      qualityOptions: Array.isArray(d.qualityOptions) ? d.qualityOptions : [],
+      qualityNote: d.qualityNote || '',
       source: d.source || '',
       external: Boolean(d.external),
       ...library,
@@ -820,13 +827,13 @@ export async function songUrlBest(
       ...r,
       quality: r.quality,
       qualityLabel: isExt
-        ? platformQualityLabel(r) || '128k'
+        ? platformQualityLabel(r) || '未知档位'
         : r.qualityLabel || QUALITY_LABEL[r.quality] || r.quality,
       mediaId: r.mediaId || realMedia,
       adaptedFrom: preferred,
       tried,
       mvVid: r.mvVid || mvVid,
-      degradeNote: isExt || r.local ? '' : buildDegradeNote(preferred, r.quality, tried),
+      degradeNote: isExt ? r.qualityNote || '' : r.local ? '' : buildDegradeNote(preferred, r.quality, tried),
     }
   }
 
