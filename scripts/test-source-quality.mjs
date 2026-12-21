@@ -148,3 +148,37 @@ test('Apple distinguishes deployment and subscription, including private login g
     server.close()
   }
 })
+
+test('current Netease fills other enabled sources, explicit and disabled requests stay scoped', async () => {
+  const calls = []
+  const server = http.createServer((req, res) => {
+    const q = new URL(req.url, 'http://fixture').searchParams
+    calls.push(q)
+    const main = { songmid: 'ne_1', source: 'netease', songName: '主曲' }
+    const extra = { songmid: 'kw_2', source: 'kuwo', songName: '补曲' }
+    const list = q.has('sources') ? [main, extra, extra, {source:'kugou',songmid:'ku_3'}] : [main]
+    res.setHeader('content-type','application/json')
+    res.end(JSON.stringify({ result: 100, data: { list } }))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const old = { ...cfg }
+  try {
+    Object.assign(cfg, { apiBase: 'http://127.0.0.1:' + server.address().port, primaryProvider:'netease', extraSources:true })
+    const app = new qqmusicSong()
+    let rows
+    app.presentList = async (_, data) => { rows = data.list; return true }
+    await app.pickSong(event('#qqm点歌 测试'))
+    assert.deepEqual(rows.map(x => [x.songmid, x.index]), [['ne_1',1], ['kw_2',2]])
+    const ids = calls.find(q => q.has('sources')).get('sources').split(',')
+    assert.ok(ids.includes('kuwo') && !ids.includes('kugou') && !ids.includes('netease'))
+    await app.pickSong(event('#qqm网易云点歌 测试'))
+    cfg.extraSources = false
+    await app.pickSong(event('#qqm点歌 测试'))
+    assert.equal(calls.filter(q => q.has('sources')).length, 1)
+    assert.equal(calls.filter(q => q.get('source') === 'netease').length, 3)
+  } finally {
+    Object.assign(cfg, old)
+    server.closeAllConnections()
+    server.close()
+  }
+})

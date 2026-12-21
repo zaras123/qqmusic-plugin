@@ -35,8 +35,8 @@ export declare function buildSchemas(): ({
         placeholder: string;
         height?: undefined;
         disabled?: undefined;
-        step?: undefined;
         options?: undefined;
+        step?: undefined;
         min?: undefined;
         max?: undefined;
     };
@@ -51,8 +51,8 @@ export declare function buildSchemas(): ({
         placeholder: string;
         height?: undefined;
         disabled?: undefined;
-        step?: undefined;
         options?: undefined;
+        step?: undefined;
         min?: undefined;
         max?: undefined;
     };
@@ -71,6 +71,25 @@ export declare function buildSchemas(): ({
         height?: undefined;
         disabled?: undefined;
         placeholder?: undefined;
+        step?: undefined;
+        min?: undefined;
+        max?: undefined;
+    };
+    defaultValue?: undefined;
+} | {
+    required?: undefined;
+    field: string;
+    label: string;
+    bottomHelpMessage: string;
+    component: string;
+    componentProps: {
+        options: readonly {
+            label: string;
+            value: string;
+        }[];
+        placeholder: string;
+        height?: undefined;
+        disabled?: undefined;
         step?: undefined;
         min?: undefined;
         max?: undefined;
@@ -120,8 +139,8 @@ export declare function buildSchemas(): ({
         placeholder: string;
         height?: undefined;
         disabled?: undefined;
-        step?: undefined;
         options?: undefined;
+        step?: undefined;
         min?: undefined;
         max?: undefined;
     };
@@ -137,9 +156,9 @@ export declare function buildSchemas(): ({
         max: number;
         height?: undefined;
         disabled?: undefined;
+        options?: undefined;
         placeholder?: undefined;
         step?: undefined;
-        options?: undefined;
     };
     bottomHelpMessage: string;
     defaultValue?: undefined;
@@ -155,8 +174,8 @@ export declare function buildSchemas(): ({
         placeholder: string;
         height?: undefined;
         disabled?: undefined;
-        step?: undefined;
         options?: undefined;
+        step?: undefined;
     };
     defaultValue?: undefined;
 } | {
@@ -169,8 +188,8 @@ export declare function buildSchemas(): ({
         height: number;
         placeholder: string;
         disabled?: undefined;
-        step?: undefined;
         options?: undefined;
+        step?: undefined;
         min?: undefined;
         max?: undefined;
     };
@@ -185,8 +204,8 @@ export declare function buildSchemas(): ({
         height?: undefined;
         disabled: boolean;
         placeholder: string;
-        step?: undefined;
         options?: undefined;
+        step?: undefined;
         min?: undefined;
         max?: undefined;
     };
@@ -200,32 +219,13 @@ export declare function buildSchemas(): ({
         height?: undefined;
         disabled: boolean;
         placeholder: string;
-        step?: undefined;
         options?: undefined;
+        step?: undefined;
         min?: undefined;
         max?: undefined;
     };
     defaultValue?: undefined;
     bottomHelpMessage?: undefined;
-} | {
-    required?: undefined;
-    field: string;
-    label: string;
-    bottomHelpMessage: string;
-    component: string;
-    componentProps: {
-        height?: undefined;
-        disabled?: undefined;
-        options: readonly {
-            label: string;
-            value: string;
-        }[];
-        placeholder: string;
-        step?: undefined;
-        min?: undefined;
-        max?: undefined;
-    };
-    defaultValue?: undefined;
 } | {
     required?: undefined;
     field: string;
@@ -263,11 +263,11 @@ export declare function buildSchemas(): ({
     componentProps: {
         height?: undefined;
         disabled?: undefined;
+        options?: undefined;
         placeholder?: undefined;
         min: number;
         max: number;
         step?: undefined;
-        options?: undefined;
     };
 } | {
     required?: undefined;
@@ -279,11 +279,11 @@ export declare function buildSchemas(): ({
     componentProps: {
         height?: undefined;
         disabled?: undefined;
+        options?: undefined;
         placeholder?: undefined;
         min: number;
         max: number;
         step: number;
-        options?: undefined;
     };
 })[];
 export declare function getConfigData(): any;

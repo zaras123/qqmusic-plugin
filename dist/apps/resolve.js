@@ -2,6 +2,7 @@
  * QQ 音乐分享卡片 / 链接解析
  * 参考 rconsole-plugin apps/tools.js qqMusic
  */
+import { isExternalMid } from '../utils/platforms.js';
 import { loadPluginBase } from '../utils/plugin-base.js';
 import https from 'node:https';
 // 预加载插件基类（支持 ESM + top-level await）
@@ -324,6 +325,8 @@ export class qqmusicResolve extends (await loadPluginBase()) {
                 }
                 play = await songUrlBest(song.songmid, {
                     quality,
+                    // External CDNs may reject QQ preflight requests. Validate the real download.
+                    probe: !song.external && !isExternalMid(song.songmid),
                     mediaId: song.media_mid || song.songmid,
                     fallback: cfg.qualityFallback !== false,
                     userKey,
@@ -358,6 +361,7 @@ export class qqmusicResolve extends (await loadPluginBase()) {
             }
         }
         // 渲染详情卡片
+        let detailSent = false;
         try {
             const { buildDetailCardData } = await import('../utils/card-data.js');
             const { renderDetailCard } = await import('../utils/render.js');
@@ -375,13 +379,7 @@ export class qqmusicResolve extends (await loadPluginBase()) {
             const img = await renderDetailCard(e, cardData);
             if (img) {
                 await e.reply(img);
-                if (cfg.renderPlayerCard !== false) {
-                    try {
-                        const { sendLyricPlayer } = await import('../utils/lyric-player.js');
-                        await sendLyricPlayer(e, song, cfg);
-                    }
-                    catch { /* 附加卡失败不影响原投递 */ }
-                }
+                detailSent = true;
             }
             else {
                 // 卡片渲染失败，纯文本兜底
@@ -406,9 +404,16 @@ export class qqmusicResolve extends (await loadPluginBase()) {
         }
         // 根据用户配置递送音乐（语音 / 群文件 / 原生卡 / 自定义卡）
         // 文本已由详情卡展示，跳过 deliverSong 内的纯文本；卡片/语音/文件按 cfg.sendNativeCard 等正常生效
-        await deliverSong(e, song, play, {
-            skipTextInfo: true,
-        });
+        const receipt = await deliverSong(e, song, play, { skipTextInfo: true });
+        if (receipt?.reason === 'send_fail')
+            await e.reply('音频发送失败，请检查适配器日志和文件大小限制。');
+        if (detailSent && cfg.renderPlayerCard !== false) {
+            try {
+                const { sendLyricPlayer } = await import('../utils/lyric-player.js');
+                await sendLyricPlayer(e, song, cfg);
+            }
+            catch { /* 附加卡失败不影响已发送的音频 */ }
+        }
         return true;
     }
     async cardToSong(card, userKey = '') {

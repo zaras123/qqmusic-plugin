@@ -22,7 +22,7 @@ function failure(message, cause) {
   return error
 }
 
-async function probeSeconds(file) {
+async function probeSeconds(file, expected = 0) {
   try {
     const { stdout } = await run('ffprobe', [
       '-v', 'error', '-select_streams', 'a:0', '-show_entries',
@@ -30,6 +30,9 @@ async function probeSeconds(file) {
     ], processOptions)
     const data = JSON.parse(stdout)
     const seconds = positive(data.streams?.[0]?.duration) || positive(data.format?.duration)
+    // Streaming FLAC may omit total samples. Require an independent reference
+    // duration and still decode the entire audio with -xerror below.
+    if (data.streams?.length && !seconds && expected > 0) return expected
     if (!data.streams?.length || !seconds) throw new Error('音轨或时长无法识别')
     return seconds
   } catch (error) {
@@ -60,8 +63,8 @@ export async function validateAndPrepareVocal(filePath, {
   if (ext === 'silk' && directExt?.has(ext) && size > 0) {
     return { filePath: abs, converted: false, nativeSilk: true }
   }
-  const sourceSeconds = await probeSeconds(abs)
   const expected = positive(expectedSeconds)
+  const sourceSeconds = await probeSeconds(abs, expected)
   const direct = !lowQuality && directExt?.has(ext) && size <= maxBytes
   // A unique target prevents stale/partial cache reuse and concurrent writes to one file.
   const out = direct ? '' : path.join(path.dirname(abs),

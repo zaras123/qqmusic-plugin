@@ -249,6 +249,25 @@ export function buildSchemas() {
     bottomHelpMessage: '群聊、私聊与 MCP 默认音源，外源需启用多平台。排行榜仅支持 QQ、网易云与酷狗。',
     componentProps: { options: [ { label: '兼容旧音源偏好（默认QQ）', value: '' }, ...VISIBLE_PLATFORMS.map(p => ({ label: p.id === 'subsonic' ? '自建音乐（Navidrome/OpenSubsonic）' : p.label, value: p.id })) ] },
   },
+  ...(unlocked ? visibleOthers.filter(p => platformHasQualityChoice(p.id))
+    .sort((a, b) => Number(b.id === cfg.primaryProvider) - Number(a.id === cfg.primaryProvider))
+    .map(p => ({
+      field: `platforms.${p.id}.quality`,
+      label: `${p.label} · 音质`,
+      bottomHelpMessage: '按歌曲所属平台独立保存。实际音质取决于账号权益和曲目。',
+      component: 'Select',
+      componentProps: { options: platformQualities(p.id), placeholder: '默认自动' },
+    })) : []),
+  {
+    field: 'quality',
+    label: 'QQ 音乐 · 最高音质',
+    bottomHelpMessage: '推荐选「自动」：按歌曲实际文件选最高可用音质',
+    component: 'Select',
+    componentProps: {
+      options: QQMUSIC_QUALITY_LIST,
+      placeholder: '请选择最高音质或自动',
+    },
+  },
   {"field": "aiSingEnabled", "label": "AI 翻唱 · 开启 #qqm翻唱 与 MCP 演唱（第三方可能计费）", "component": "Switch"},
   {"field": "aiSingAdminOnly", "label": "AI 翻唱 · 仅管理员", "component": "Switch"},
   {"field": "aiSingProvider", "label": "AI 翻唱 · 服务：本地 RVC / 翻唱网关 / MiMo 演唱 / 兼容语音朗读", "component": "Select", "componentProps": {"options": [{"label": "rvc", "value": "rvc"}, {"label": "gateway", "value": "gateway"}, {"label": "mimo", "value": "mimo"}, {"label": "speech", "value": "speech"}]}},
@@ -415,16 +434,6 @@ export function buildSchemas() {
   },
   // ── 音质 / 点歌 / 一起听：都属于"基础设置"，不再各分一组（分组太细反而难找）──
   {
-    field: 'quality',
-    label: '最高音质',
-    bottomHelpMessage: '推荐选「自动」：按歌曲实际文件选最高可用音质',
-    component: 'Select',
-    componentProps: {
-      options: QQMUSIC_QUALITY_LIST,
-      placeholder: '请选择最高音质或自动',
-    },
-  },
-  {
     field: 'qualityFallback',
     label: '音质自动降级',
     bottomHelpMessage: '开启：从最高档向下尝试，直到可播',
@@ -448,7 +457,7 @@ export function buildSchemas() {
     field: 'extraSources',
     label: '其它平台补充曲',
     bottomHelpMessage:
-      '开启后：点歌列表尾部追加其它平台的免费曲（免登录、实测能播的才返回）。' +
+      '开启后：点歌列表尾部追加其它平台的补充曲（不重复当前主音源）。' +
       '补歌来源由各平台配置决定（每家的「参与跨平台补歌」）。默认开启',
     component: 'Switch',
   },
@@ -792,22 +801,6 @@ export function buildSchemas() {
             bottomHelpMessage: '开启：点歌结果尾部补上这家的免费曲；关闭：只在自己页签里出现',
             component: 'Switch',
           },
-          // 音质档位：只有真有多档可选的平台才显示（数据源与 API 的 QUALITY_OPTIONS 对齐）
-          ...(platformHasQualityChoice(p.id)
-            ? [
-                {
-                  field: `platforms.${p.id}.quality`,
-                  label: '音质档位',
-                  bottomHelpMessage:
-                    '标"要账号/会员"的档位在没配时会自动回落（响应里写明实际档位），不会点了没声',
-                  component: 'Select',
-                  componentProps: {
-                    options: platformQualities(p.id),
-                    placeholder: '默认自动',
-                  },
-                },
-              ]
-            : []),
           {
             field: `platforms.${p.id}.maxList`,
             label: '列表条数',

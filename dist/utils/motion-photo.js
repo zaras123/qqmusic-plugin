@@ -64,7 +64,7 @@ export async function animatePhoto(page, el, still) {
         const client = page.createCDPSession ? await page.createCDPSession() : await page.target().createCDPSession();
         const capture = async (clip, file) => {
             const { data } = await client.send('Page.captureScreenshot', {
-                clip, format: 'png', captureBeyondViewport: true, optimizeForSpeed: true,
+                clip, format: 'png', captureBeyondViewport: file === 'base.png', optimizeForSpeed: true,
             });
             await writeFile(path.join(cwd, file), Buffer.from(data, 'base64'));
             return data;
@@ -73,6 +73,9 @@ export async function animatePhoto(page, el, still) {
             const png = await capture(base, 'base.png');
             await page.evaluate(data => window.qqmAtlas(data), png);
             const area = { x: 0, y: 0, width: w * cols, height: h * rows, scale: 1 };
+            await client.send('Emulation.setDeviceMetricsOverride', {
+                width: area.width, height: area.height, deviceScaleFactor: 1, mobile: false,
+            });
             for (let i = 0; i < 60 / batch; i++) {
                 if (Date.now() >= deadline)
                     throw new Error('实况截图超时');
