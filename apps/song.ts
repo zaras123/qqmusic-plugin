@@ -785,7 +785,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
       const cur = await currentSourceOf(e, cfg)
       if (cur) return await this.playDirectOnPlatform(e, cur.p.id, keyword, { viaSource: true })
 
-      const list = await searchSongs(keyword, { pageSize: 1, userKey, local: false })
+      const list = await searchSongs(keyword, { pageSize: 1, userKey, local: cfg.localLibrary !== false })
       if (!list.length) {
         await e.reply('没有搜到相关歌曲')
         return true
@@ -814,7 +814,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
     const userKey = String(e.user_id || '')
     try {
       if (viaSource) await e.reply(`正在搜索（当前音源 ${p.label}）：${keyword}`)
-      const res = await searchPlatformSongs(keyword, p.id, { pageSize: 1, userKey, local: false })
+      const res = await searchPlatformSongs(keyword, p.id, { pageSize: 1, userKey, local: cfg.localLibrary !== false })
       if (!res.list.length) {
         await e.reply(
           res.error
@@ -1003,7 +1003,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
         )
         return true
       }
-    } else if (!/^[0-9A-Za-z]{10,}$/.test(key) || /[一-龥]/.test(key)) {
+    } else if (!lyricPlat && (!/^[0-9A-Za-z]{10,}$/.test(key) || /[一-龥]/.test(key))) {
       // 关键词搜索分支也需捕获 API 异常，避免静默无响应
       try {
         const list = await searchSongs(key, { pageSize: 1, userKey: String(e.user_id || ''), local: cfg.localLibrary !== false })

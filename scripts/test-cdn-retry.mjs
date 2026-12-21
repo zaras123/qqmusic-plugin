@@ -22,7 +22,7 @@ function harness(relative, api, head = url => url === renewed.url ? 206 : 404) {
   const calls=[];
   const lookups=[];
   const sandbox = {
-    Buffer, Error, UA:'fixture', QUALITY_LABEL:{}, QUALITY_LADDER:qualityLadder,
+    URL, Buffer, Error, UA:'fixture', QUALITY_LABEL:{}, QUALITY_LADDER:qualityLadder,
     isExternalPlatformMid:id=>id.startsWith('ne_'), songDetail:async()=>({}),
     summarizeFileSizes:()=>({}), logInfo:()=>{}, logWarn:()=>{},
     mapSongUrlBody:body=>body,

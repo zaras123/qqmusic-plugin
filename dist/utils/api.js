@@ -612,7 +612,9 @@ export async function refreshLogin(userKey = '') {
 async function probeUrlAlive(url, timeout = 6000) {
     if (!url)
         return false;
-    const headers = { 'User-Agent': UA, Referer: 'https://y.qq.com/', Origin: 'https://y.qq.com' };
+    const host = new URL(url).hostname;
+    const origin = /(^|\.)music\.126\.net$/i.test(host) ? 'https://music.163.com' : 'https://y.qq.com';
+    const headers = { 'User-Agent': UA, Referer: origin + '/', Origin: origin };
     let headOk = false;
     try {
         const head = await axios.head(url, {
@@ -698,7 +700,7 @@ export function buildPlayFailMessage(payload = {}, pay = null, tried = [], detai
         ? `${detail}${payHint}${hint}`
         : `所有音质均无可用链接（可 #qqm登录 重新扫码）${payHint}${hint}`;
 }
-export async function songUrlBest(songmid, { quality = 'flac', mediaId, fallback = true, probe = true, userKey = '', local = true } = {}) {
+export async function songUrlBest(songmid, { quality = 'flac', mediaId, fallback = true, probe = true, userKey = '', local = true, fresh = false } = {}) {
     const preferred = String(quality || 'flac').toLowerCase();
     let realMedia = mediaId || songmid;
     let mvVid = '';
@@ -737,6 +739,7 @@ export async function songUrlBest(songmid, { quality = 'flac', mediaId, fallback
                 mediaId: realMedia,
                 userKey,
                 local,
+                fresh,
             });
         }
         catch (e) {

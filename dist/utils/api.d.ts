@@ -303,8 +303,9 @@ export declare function refreshLogin(userKey?: string): Promise<any>;
  * 登录/会员都解决不了 —— 再追加会员提示是自相矛盾，会把用户往错方向带（实测踩过）。
  */
 export declare function buildPlayFailMessage(payload?: {}, pay?: any, tried?: any[], detailFallback?: string): string;
-export declare function songUrlBest(songmid: any, { quality, mediaId, fallback, probe, userKey, local }?: {
+export declare function songUrlBest(songmid: any, { quality, mediaId, fallback, probe, userKey, local, fresh }?: {
     fallback?: boolean;
+    fresh?: boolean;
     local?: boolean;
     probe?: boolean;
     quality?: string;

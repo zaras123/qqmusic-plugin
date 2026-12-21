@@ -224,7 +224,7 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
   // 优先直连截图：可控底色/清晰度
   try {
     const { outFile } = renderHtmlFile(data, card, theme, { bgUrl })
-    const vw = viewportWidthOf(theme, card)
+    const vw = card === 'qqmusic-player' ? Math.max(920, Math.min(1760, Number(data.cardWidth) || 920)) : viewportWidthOf(theme, card)
     // 格式跟着配置走（默认 jpeg：实测同样一张卡 4.98s/9.75MB → 0.56s/1.44MB）
     const motion = cfg.cardOutputMode === 'motion' && ['qqmusic-list', 'qqmusic-detail', 'qqmusic-player'].includes(card)
     const format = motion ? 'jpeg' : imageFormatOf(cfg)
