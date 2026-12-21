@@ -279,7 +279,7 @@ class FeatureCommands:
                 return []
 
         songs, extra = await asyncio.gather(primary, extra_rows())
-        rows = [s for s in songs if not s.get("source") or s["source"] == "qq" or s["source"] in enabled]
+        rows = [s for s in songs if s.get("local") or not s.get("source") or s["source"] == "qq" or s["source"] in enabled]
         if not rows:
             return []
         seen = {s.get("songmid") for s in rows}
@@ -370,8 +370,11 @@ class FeatureCommands:
                     return await self._reply(event, "Apple Music 登录成功，订阅已验证。" if result.get("subscription") is True
                                              else "Apple Music 订阅未验证通过，请先查看 #qqm苹果状态，检查订阅和凭据有效期。")
                 else:
-                    await self._api.request(f"/{source}/cookies", {"cookie": arg if verb != "清ck" else ""},
-                                      "post", uid)
+                    if verb == "清ck":
+                        self._stop_poll(uid)
+                        await self._api.request(f"/{source}/cookies/clear", {}, "post", uid)
+                    else:
+                        await self._api.request(f"/{source}/cookies", {"cookie": arg}, "post", uid)
             except api.ApiError:
                 return await self._reply(event, "更新凭据失败，请在后端检查配置与 API 版本。")
             return await self._reply(event, "凭据已更新。")

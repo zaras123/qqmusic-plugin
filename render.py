@@ -277,6 +277,63 @@ def _redraw(card, target, cfg, cover):
     canvas.save(path, **options)
 
 
+def _redraw_player(data, target, cfg):
+    """Wide, centered fallback using the same complete column plan as Chromium."""
+    accent, panel, ink, subtle, border = "#f0f4ff", "#161c29", "#fafbf7", "#ced4e1", "#495061"
+    scale = 2
+    width = max(920, min(1760, int(data.get("cardWidth") or 920)))
+    columns = data.get("columns") or [data.get("left") or [{"text":"暂无可用歌词"}]]
+    columns = columns[:4]
+    size = int(data.get("lyricFontSize") or 22)
+    normal, small = _font(cfg, size * scale), _font(cfg, 15 * scale)
+    title_font, artist_font, brand = _font(cfg, 34 * scale), _font(cfg, 22 * scale), _font(cfg, 17 * scale)
+    margin, gap = 48, 36
+    column_width = (width - margin * 2 - gap * (len(columns)-1)) / len(columns)
+    titles = _wrap(data.get("songName") or "未知歌曲", title_font, (width-160)*scale, 3)
+    artists = _wrap(data.get("singerName") or "未知歌手", artist_font, (width-160)*scale, 2)
+    head = 108 + len(titles)*48 + len(artists)*32 + 64
+    plans, heights = [], []
+    for column in columns:
+        plan, used = [], 0
+        for row in column:
+            font = small if row.get("credit") else normal
+            lines = _wrap(row.get("text") or "", font, (column_width-24)*scale, 360)
+            line_height = 24 if row.get("credit") else math.ceil(size * 1.65)
+            before = 17 if row.get("lead") and plan else 0
+            plan.append((lines, font, line_height, before, row.get("credit")))
+            used += before + len(lines)*line_height + 9
+        plans.append(plan)
+        heights.append(used)
+    height = head + max(heights, default=0) + 66
+    canvas = Image.new("RGB", (width*scale, height*scale), panel)
+    draw = ImageDraw.Draw(canvas)
+    draw.text((width*scale/2, 30*scale), "QQ MUSIC  /  LYRIC PLAYER", font=brand, fill=accent, anchor="mt")
+    cursor = 80
+    for title in titles:
+        draw.text((width*scale/2,cursor*scale),title,font=title_font,fill=ink,anchor="mt")
+        cursor += 48
+    for artist in artists:
+        draw.text((width*scale/2,cursor*scale),artist,font=artist_font,fill=subtle,anchor="mt")
+        cursor += 32
+    draw.text((width*scale/2,(head-42)*scale),data.get("countLabel") or "歌词",font=brand,fill=accent,anchor="mt")
+    for i, plan in enumerate(plans):
+        x = margin + i*(column_width+gap) + column_width/2
+        cursor = head
+        if i:
+            rule = (margin+i*(column_width+gap)-gap/2)*scale
+            draw.line((rule,head*scale,rule,(height-66)*scale),fill=border,width=1)
+        for lines,font,line_height,before,credit in plan:
+            cursor += before
+            for line in lines:
+                draw.text((x*scale,cursor*scale),line,font=font,fill=subtle if credit else ink,anchor="mt")
+                cursor += line_height
+            cursor += 9
+    draw.text((width*scale/2,(height-40)*scale),data.get("footer") or "QQM / MUSIC COLLECTION",font=brand,fill=subtle,anchor="mt")
+    if Path(target).suffix.lower()==".png":
+        canvas.save(target,format="PNG",compress_level=4)
+    else:
+        canvas.save(target,format="JPEG",quality=89)
+
 async def _artwork(raw: str):
     """Fetch one public artwork only when opted in; don't forward tokens/redirects."""
     try:
@@ -689,7 +746,7 @@ class Renderer:
                     logger.warning("[qqmusic] HTML 卡片渲染未产出文件，回退 Pillow")
 
             card = describe(kind, data)
-            job = asyncio.create_task(self._render_pillow(card, str(target), cfg))
+            job = asyncio.create_task(self._render_pillow(card, str(target), cfg, data if kind.removeprefix("qqmusic-") == "player" else None))
             self._active.add(job)
             job.add_done_callback(self._active.discard)
             try:
@@ -699,7 +756,10 @@ class Renderer:
                 target.unlink(missing_ok=True)
                 raise
 
-    async def _render_pillow(self, card, target, cfg):
+    async def _render_pillow(self, card, target, cfg, player_data=None):
+        if player_data is not None:
+            await asyncio.to_thread(_redraw_player, player_data, target, cfg)
+            return
         cover = (
             await _artwork(card.cover)
             if card.cover and cfg.get("renderCover", False)
@@ -756,7 +816,7 @@ class Renderer:
         target: str,
         motion: bool = False,
     ):
-        width = theme.viewport_width
+        width = max(920, min(1760, int(data.get("cardWidth") or 920))) if tpl_path.name == "qqmusic-player.html" else theme.viewport_width
         context = await browser.new_context(
             viewport={"width": width, "height": 2200},
             device_scale_factor=dpr,

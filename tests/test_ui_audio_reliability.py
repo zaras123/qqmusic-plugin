@@ -45,6 +45,30 @@ class Response:
 
 
 class UIAudioReliabilityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_netease_expired_download_refreshes_once_in_same_source(self):
+        client = SimpleNamespace(song_url=AsyncMock(return_value={
+            "url": "https://cdn.example/fresh", "quality": "standard"}))
+        plugin = SimpleNamespace(_api=client, _user_key=lambda e: "u", _reply=AsyncMock(),
+            _send_chain=AsyncMock(), _plain=lambda s: s, _log_warn=lambda s: None,
+            _runtime_record=AsyncMock())
+        event = SimpleNamespace(get_platform_name=lambda: "webchat")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "song.mp3"
+            path.write_bytes(b"ID3" + bytes(4096))
+            with patch.object(delivery, "download_audio", AsyncMock(side_effect=[
+                RuntimeError("下载失败 HTTP 403"), {"filePath": str(path)}])) as download, \
+                patch.object(delivery, "_audio_ok", AsyncMock(return_value=True)):
+                result = await delivery.deliver_song(plugin, event,
+                    {"songName": "test", "songmid": "ne_1"},
+                    {"url": "https://cdn.example/old", "quality": "standard"},
+                    cfg={"sendVocal": False, "uploadFile": True}, plugin_dir=tmp)
+                self.assertTrue(result["audioSent"])
+                self.assertEqual(download.await_count, 2)
+                self.assertEqual(client.song_url.await_count, 1)
+                self.assertEqual(client.song_url.await_args.kwargs["source"], "netease")
+                self.assertEqual(client.song_url.await_args.kwargs["type_"], "standard")
+                self.assertTrue(client.song_url.await_args.kwargs["official_only"])
+
     async def test_fragmented_flac_header_is_not_rejected(self):
         payload = b"fLaC" + bytes(4092)
         response = Response(payload)

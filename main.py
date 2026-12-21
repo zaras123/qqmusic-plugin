@@ -28,7 +28,7 @@ from .plugin_tools import QQMusicTools
 from .mcp_bridge import MCPBridge
 from .mcp_host import MCPHost
 from .help_navigation import HELP_RE, handle as help_center
-from . import primary_provider, subsonic
+from . import primary_provider, subsonic, provider_features
 from .login_flow import LoginDomain
 from .listening import COMMAND_RE as LISTENING_RE, ListeningClient, error_text as listening_error_text, parse_command as parse_listening_command
 
@@ -88,70 +88,8 @@ def _collect_message_text(event: AstrMessageEvent) -> str:
 
 
 def player_pages(song, raw):
-    """Keep every lyric and credit. Budget by wrapped lines, not character truncation."""
-    stamps = re.compile(r"\[(\d{1,4}):(\d{2})(?:[.:](\d{1,3}))?\]")
-    records = []
-    for line in str(raw or "").splitlines():
-        line = line.strip().lstrip("\ufeff")
-        if re.fullmatch(r"\[(?:ar|al|ti|by|offset|length|re|ve|id|language):[^\]]*\]", line, re.I):
-            continue
-        times = []
-        while match := stamps.match(line):
-            minute, second, fraction = match.groups()
-            times.append(60 * int(minute) + int(second) + int((fraction or "").ljust(3, "0")) / 1000)
-            line = line[match.end():].lstrip()
-        text = re.sub(r"<\d+,\d+(?:,\d+)?>", "", line).strip()
-        if text:
-            records.extend((time, text) for time in times or [None])
-    if all(time is not None for time, _ in records):
-        records.sort(key=lambda item: item[0])
-
-    def clock(t):
-        return f"{int(t) // 60}:{int(t) % 60:02d}"
-
-    parts = re.fullmatch(r"(\d+):(\d{2})", str(song.get("duration") or ""))
-    total = _safe_int(song.get("interval")) or (int(parts[1]) * 60 + int(parts[2]) if parts else 0)
-    cover = str(song.get("cover") or "")
-    pages = [[]]
-    units = 0
-    for time, text in records:
-        for pos in range(0, len(text), 360):
-            part = text[pos:pos + 360]
-            cost = (len(part) + 12) // 13
-            if units + cost > 112:
-                pages.append([])
-                units = 0
-            credit = bool(re.match(r"^(?:作词|作曲|编曲|制作人|混音|录音|词|曲)\s*[:：]", text))
-            pages[-1].append(dict(text=part, time=time, cost=cost, credit=credit))
-            units += cost
-    for number, rows in enumerate(pages, 1):
-        weight = sum(row["cost"] for row in rows)
-        split = len(rows)
-        if weight > 24 and len(rows) > 1:
-            used = 0
-            for split, row in enumerate(rows[:-1], 1):
-                used += row["cost"]
-                if used * 2 >= weight:
-                    break
-        for column in (rows[:split], rows[split:]):
-            last, previous = 0, None
-            for i, row in enumerate(column):
-                time = row["time"]
-                gap = time is not None and previous is not None and time - previous >= 7
-                if not row["credit"] and (i == 0 or column[i-1]["credit"] or gap or i-last >= 6):
-                    row["lead"] = True
-                    row["mark"] = clock(time) if time is not None else ""
-                    last = i
-                previous = time
-        yield {
-            "songName": song.get("songName") or "未知歌曲", "singerName": song.get("singerName") or "未知歌手",
-            "albumName": song.get("albumName") or "", "cover": cover if re.match("https?://", cover, re.I) else "",
-            "duration": clock(total) if total else "--:--",
-            "left": rows[:split] or [{"text": "暂无可用歌词"}], "right": rows[split:],
-            "lines": [row["text"] for row in rows] or ["暂无可用歌词"],
-            "countLabel": f"共 {len(records)} 行" if records else "",
-            "footer": f"{number:02d} / {len(pages):02d}" if len(pages) > 1 else "",
-        }
+    from .lyric_layout import player_pages as layout_pages
+    yield from layout_pages(song, raw)
 
 
 # 每个命令仍使用自己的正则和权限过滤器；未开启时不唤醒短命令。
@@ -479,6 +417,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
     # ══════════════════ 点歌 ══════════════════
 
+    @_command(provider_features.COMMAND, priority=9)
+    async def platform_features(self, event: AstrMessageEvent):
+        await provider_features.command(self, event)
+
     @_command(r"^#?(qq|QQ)m\s*点歌\s*(.+)$")
     async def pick_song(self, event: AstrMessageEvent):
 
@@ -761,7 +703,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         card_data["tip"] = (
             f"正在下载并发送语音（{q_label or '默认音质'}）..."
             if play.get("url")
-            else f"获取播放链接失败{('：' + play['error']) if play.get('error') else ''}\n请 #qqm登录"
+            else f"获取播放链接失败{('：' + play['error']) if play.get('error') else ''}\n请检查当前音源账号权益、音质及 API 配置"
         ) + (f" · 🎬 该曲有 MV：#qqmMV 播放/下载 直接操作" if mv_vid else "")
         note = play["raw"].get("qualityNote") if isinstance(play.get("raw"), dict) else ""
         if note:
@@ -809,7 +751,9 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             }
             if re.fullmatch(r"[1-9]\d?", key):
                 lst = [await self._song_arg(event, key)]
-            elif not re.match(r"^[0-9A-Za-z]{10,}$", key):
+            elif song_source({"songmid": key}) != "qq":
+                lst = None
+            elif (await self._source_for(event) or "qq") != "qq" or not re.match(r"^[0-9A-Za-z]{10,}$", key):
                 lst = await self._search(event, key, size=1)
             else:
                 lst = None

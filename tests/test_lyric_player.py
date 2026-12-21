@@ -2,19 +2,44 @@
 import unittest
 from unittest.mock import AsyncMock
 
-import test_astrbot as fixture
+from tests import test_astrbot as fixture
 
 
 class PaginationTests(unittest.TestCase):
+    def test_short_and_long_columns(self):
+        for n, expected in [(2, 2), (24, 2), (88, 2), (89, 3), (240, 3)]:
+            page = next(fixture.main.player_pages({}, "x\n" * n))
+            self.assertEqual(page["columnCount"], expected)
+            self.assertEqual(len(page["columns"]), expected)
+            self.assertEqual(sum(map(len, page["columns"])), n)
+
     def test_entire_lyrics_across_pages(self):
         lines = ["作词：南岸", "[Verse]"] + [f"第{i}句" for i in range(240)] + ["长" * 725 + "尾句"]
         pages = list(fixture.main.player_pages({}, "\n".join(lines)))
-        self.assertGreater(len(pages), 1)
+        self.assertEqual(len(pages), 1)
         self.assertTrue(pages[0]["left"][0]["credit"])
         rows = [row["text"] for page in pages for row in page["left"] + page["right"]]
         self.assertEqual(rows[:-3], lines[:-1])
         self.assertEqual("".join(rows[-3:]), lines[-1])
         self.assertEqual(rows, [line for page in pages for line in page["lines"]])
+
+    def test_kana_metadata_does_not_become_giant_lyric_paragraph(self):
+        raw = "[kana:" + "あ1" * 1600 + "]\n[ar:fixture]\n" + "\n".join(f"[00:{i%60:02d}]第{i}句 夜明けの風" for i in range(95))
+        pages = list(fixture.main.player_pages({}, raw))
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(len(pages[0]["lines"]), 95)
+        self.assertGreaterEqual(pages[0]["cardWidth"], 1120)
+        self.assertNotIn("kana:", str(pages))
+        columns = pages[0]["columns"]
+        costs = [sum(row["cost"] for row in col) for col in columns]
+        self.assertLessEqual(max(costs)-min(costs), 1)
+
+    def test_extreme_input_is_bounded_but_not_truncated(self):
+        lines = [f"第{i}句" for i in range(1400)]
+        pages = list(fixture.main.player_pages({}, "\n".join(lines)))
+        self.assertGreater(len(pages), 1)
+        self.assertEqual([line for page in pages for line in page["lines"]], lines)
+        self.assertTrue(all(page["columnCount"] in (2, 3) for page in pages))
 
     def test_repeated_timestamps_and_untimed_sections(self):
         page = next(fixture.main.player_pages({}, "[00:14.1][00:01.0]回来\n[00:07.2]出发"))

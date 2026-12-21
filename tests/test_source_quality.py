@@ -8,6 +8,14 @@ class SourceQualityTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = f.AstrBotTests.asyncSetUp
     api = f.AstrBotTests.api
 
+    async def test_shared_local_rows_do_not_require_original_online_source_enabled(self):
+        self.config.update(unlockV2=True, primaryProvider="netease", enabledSources=["netease"])
+        local = {"songmid": "bi_local", "source": "bilibili", "local": True,
+                 "libraryId": "lib_fixture", "songName": "本地歌"}
+        with patch.object(self.star._api, "search_songs", AsyncMock(return_value=[local])):
+            rows = await self.star._search(f.FakeEvent(), "本地歌")
+        self.assertEqual(rows[0]["libraryId"], "lib_fixture")
+
     async def test_switch_and_play(self):
         self.config.update(unlockV2=True, enabledSources=["netease", "kugou", "bilibili", "qishui"])
         for alias, source in [("WYY", "netease"), ("kg", "kugou"), ("qs", "qishui"), ("B", "bilibili")]:

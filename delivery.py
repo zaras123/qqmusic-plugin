@@ -12,7 +12,7 @@ import aiohttp
 from astrbot.api.message_components import File, Record
 
 from . import api as qqapi
-from .quality import platform_quality_label
+from .quality import platform_quality_label, song_source
 from .astrbot_transport import onebot, supports
 from .features import safe_page
 
@@ -126,6 +126,10 @@ async def download_audio(
     headers = {"User-Agent": UA, "Referer": "https://y.qq.com/", "Accept-Encoding": "identity"}
     if parsed.hostname == "music.126.net" or parsed.hostname.endswith(".music.126.net"):
         headers["Referer"] = "https://music.163.com/"
+    if parsed.hostname == "bilivideo.com" or parsed.hostname.endswith((".bilivideo.com", ".bilivideo.cn", ".hdslb.com")):
+        headers["Referer"] = "https://www.bilibili.com/"
+    elif parsed.hostname.endswith((".kugou.com", ".kugou.net", ".kgimg.com")):
+        headers["Referer"] = "https://www.kugou.com/"
     origin = urlsplit(base)
     authenticated = (parsed.scheme, parsed.netloc) == (origin.scheme, origin.netloc) and parsed.path.rsplit("/", 1)[-1] in {"file", "download"}
     if authenticated:
@@ -332,7 +336,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
     platform = event.get_platform_name()
     preview = options.get("preview", False)
     media = play.get("raw") if isinstance(play.get("raw"), dict) else play
-    source = song.get("source") or "qq"
+    source = song_source(song)
     user_key = play.get("userKey") or plugin._user_key(event)
     if source != "apple" and cfg.get("forceMasterAccount", True):
         user_key = cfg.get("publicAccount") or cfg.get("lastLoginUserKey") or user_key
@@ -378,13 +382,15 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
 
         try:
             dl = await fetch_audio(url, play.get("quality"))
-        except Exception:
-            if not (media.get("local") and source == "qq" and re.fullmatch(r"[A-Za-z0-9]{10,20}", mid)):
+        except Exception as exc:
+            local_qq = media.get("local") and source == "qq" and re.fullmatch(r"[A-Za-z0-9]{10,20}", mid)
+            expired_link = not media.get("local") and mid and re.search(r"HTTP (?:401|403|404|410)\b", str(exc))
+            if not (local_qq or expired_link):
                 raise
             # A failed local file must not suppress a legitimate official
             # source. Retry once without local cache; never overwrite the library.
-            fresh = await qqapi.for_plugin(plugin).song_url(mid, type_=str(cfg.get("quality") or "auto"), user_key=user_key,
-                                         fallback=cfg.get("qualityFallback", True), official_only=True)
+            fresh = await qqapi.for_plugin(plugin).song_url(mid, type_=str(play.get("quality") or "auto"), user_key=user_key,
+                                         fallback=cfg.get("qualityFallback", True), official_only=True, source=source)
             if not fresh.get("url") or fresh.get("local") or fresh["url"] == url:
                 raise
             dl = await fetch_audio(fresh["url"], fresh.get("quality"))
@@ -536,6 +542,13 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             "voice_send_failed": "语音发送被适配器拒绝，请检查适配器日志和文件发送开关。",
             "file_send_failed": "音频文件发送失败，请检查适配器日志和文件大小限制。",
         }.get(reason, "音频未能投递，请检查适配器日志。")
+        if reason == "download_failed":
+            if media.get("local"):
+                hint = "本地曲库下载失败，请检查 API 曲库文件及访问权限。"
+            elif source == "netease":
+                hint = "网易云音频下载失败，请检查网易账号权益、链接有效期和服务器网络；可 #qqm网易登录 或降低音质重试，QQ 登录对此音源无效。"
+            elif source != "qq":
+                hint = "当前音源下载失败，请检查该音源账号权益、链接有效期和服务器网络，或换音质重试。"
         await plugin._reply(event, "\n".join(x for x in [text, hint, page] if x))
     return _publish_receipt(event, {"ok": sent or card_ok, "audioSent": sent, "cardSent": card_ok, "downloaded": bool(files),
             "stage": "sent" if sent else stage, "reason": "" if sent else reason}, "audio")
