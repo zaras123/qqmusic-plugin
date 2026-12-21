@@ -42,6 +42,12 @@ try {
   await check('小文件直传也必须完整解码',async()=>{
     await assert.rejects(prepareVocalFile(truncated,{...opts,directExt:new Set(['flac']),maxBytes:Infinity}),/音频不完整/)
   })
+  await check('流式 FLAC 无头部时长：按曲目时长验收，拒绝缺段',async()=>{
+    const stream = path.join(root,'stream.flac')
+    fs.writeFileSync(stream,execFileSync('ffmpeg',['-v','error','-i',source,'-c:a','flac','-f','flac','pipe:1'],{windowsHide:true}))
+    assert.ok(seconds(await prepareVocalFile(stream,{...opts,expectedSeconds:18})) > 17.8)
+    await assert.rejects(prepareVocalFile(stream,{...opts,expectedSeconds:60}),/音频不完整/)
+  })
   await check('完整音源转码保留18秒',async()=>{
     assert.ok(Math.abs(seconds(await prepareVocalFile(source,opts))-18)<.3)
   })

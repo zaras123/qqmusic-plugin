@@ -2071,10 +2071,12 @@ v2Check('锅巴：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（auto/6
       v2Check('文本兜底：不再写"QQ 音乐本体"（多平台后不是唯一主干）', !/QQ 音乐本体/.test(txt), true)
     }
     v2Check(
-      '锅巴：段内不再有平台字段（都被分到各自页签了）',
+      '锅巴：基础区仅前置平台音质，账号和开关保留在各自页签',
       (() => {
         const basic = unlockedSchemas.slice(0, unlockedSchemas.findIndex((s) => s.component === 'SOFT_GROUP_BEGIN' && s.label === '？？？'))
-        return basic.some((s) => String(s.field || '').startsWith('platforms.'))
+        const platforms = basic.filter(s => String(s.field || '').startsWith('platforms.'))
+        return !platforms.some(s => s.field === 'platforms.netease.quality') ||
+          platforms.some(s => !s.field.endsWith('.quality'))
       })(),
       false
     )

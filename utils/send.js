@@ -303,6 +303,11 @@ function requireMediaAccepted(receipt) {
  *           m4a 等会先转 mp3，避免整首走 silk
  */
 export async function sendVocal(e, fileOrUrl, httpFallback) {
+  return sendVocalImpl(e, fileOrUrl, httpFallback, false)
+}
+
+// Only the internal delivery path has already validated the entire local stream.
+async function sendVocalImpl(e, fileOrUrl, httpFallback, prepared) {
   if (!fileOrUrl) return false
   await ensureSegment()
   const adapter = detectAdapter(e)
@@ -315,7 +320,7 @@ export async function sendVocal(e, fileOrUrl, httpFallback) {
 
     // QQBot：m4a 等先转 mp3，再交给适配器（避免 makeRecord 强制 silk）
     if (adapter.kind === 'qqbot') {
-      if (isLocalPath(file) && fs.existsSync(file)) {
+      if (!prepared && isLocalPath(file) && fs.existsSync(file)) {
         file = await prepareVocalFile(file, { directExt: QQBOT_DIRECT_AUDIO_EXT })
       }
       if (global.segment?.record) {
@@ -500,6 +505,8 @@ export async function downloadAudio(url, saveDir, filename = 'song', timeout = 9
 
   for (const tryUrl of candidates) {
     try {
+      const host = new URL(tryUrl).hostname
+      const origin = /(^|\.)music\.126\.net$/i.test(host) ? 'https://music.163.com' : 'https://y.qq.com'
       const res = await axios.get(tryUrl, {
         responseType: 'arraybuffer',
         timeout,
@@ -507,8 +514,8 @@ export async function downloadAudio(url, saveDir, filename = 'song', timeout = 9
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          Referer: 'https://y.qq.com/',
-          Origin: 'https://y.qq.com',
+          Referer: origin + '/',
+          Origin: origin,
           Accept: '*/*',
           'Accept-Encoding': 'identity',
           Connection: 'keep-alive',
@@ -1072,7 +1079,7 @@ export async function deliverSong(e, song, play, options = {}) {
 
   if (!play?.url) return publishMcpDelivery(e, { ok: false, reason: 'no_url', adapter: adapter.kind })
 
-  const needDownload = cfg.sendVocal || cfg.uploadFile
+  const needDownload = cfg.sendVocal !== false || cfg.uploadFile !== false
   if (!needDownload) {
     // 只发文案/音乐卡也属于「发出去了」，同样同步一起听
     await syncTogetherAfterSend(e, song, cfg)
@@ -1237,14 +1244,14 @@ export async function deliverSong(e, song, play, options = {}) {
   let vocalPath = ''
   let vocalError = null
   const needCompress =
-    localPath && (cfg.sendVocal || cfg.uploadFile)
+    localPath && needDownload
   if (needCompress) {
     const prepareOptions = {
       directExt: adapter.kind === 'qqbot' ? QQBOT_DIRECT_AUDIO_EXT : VOCAL_DIRECT_EXT,
       lowQuality: cfg.sendVocal && cfg.disableHighQualityVocal === true,
       expectedSeconds: Number(repairState?.song?.interval) || Number(song.interval) || Number(song.durationSeconds) || 0,
       // File-only delivery validates the original stream without creating an MP3.
-      ...(!cfg.sendVocal && adapter.kind !== 'onebot' ? {
+      ...(cfg.sendVocal === false && adapter.kind !== 'onebot' ? {
         directExt: new Set([path.extname(localPath).slice(1).toLowerCase()]), maxBytes: Infinity,
       } : {}),
     }
@@ -1339,12 +1346,12 @@ export async function deliverSong(e, song, play, options = {}) {
     }
     if (vocalPath && vocalPath !== localPath) cleanupPaths.add(vocalPath)
   }
-  if (cfg.sendVocal && localPath && !vocalError) {
+  if (cfg.sendVocal !== false && localPath && !vocalError) {
     const vocalSend = vocalPath || localPath
     let ok = false
     try {
       // 仅发送本次验收通过的文件，协议端重试也不改回远程 URL
-      ok = await withRetry(() => sendVocal(e, vocalSend), {
+      ok = await withRetry(() => sendVocalImpl(e, vocalSend, undefined, true), {
         times: adapter.kind === 'qqbot' ? 3 : 1,
         retryIf: (_e, msg) => adapter.kind === 'qqbot' && QQ_RETRYABLE.test(msg),
         tag: '语音 ',
@@ -1356,7 +1363,7 @@ export async function deliverSong(e, song, play, options = {}) {
     if (!ok) logWarn('语音发送失败，保留本地校验结果，不发送未经本次校验的远程URL')
   }
 
-  if (cfg.uploadFile && (!vocalError || vocalError.code === 'VOCAL_TOOL_MISSING')) {
+  if (cfg.uploadFile !== false && (!vocalError || vocalError.code === 'VOCAL_TOOL_MISSING')) {
     // 群：上传群文件；私聊：发好友文件 / segment.file
     const hasCompressed = Boolean(vocalPath && vocalPath !== localPath && fs.existsSync(vocalPath))
     const compressedName = displayName

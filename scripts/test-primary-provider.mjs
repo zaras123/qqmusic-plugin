@@ -94,14 +94,17 @@ test('disabled global provider reports error without requests or silent fallback
     assert.ok(e.text.some(t=>/未启用/.test(t)))
   }finally{cfg.unlockV2=true}
 })
-test('global QQ disables third-party fill and does not switch platforms on empty results',async()=>{
+test('global QQ respects third-party fill and does not switch platforms on empty results',async()=>{
   cfg.primaryProvider='qq';cfg.extraSources=true;emptySearch=true;calls.length=0
   try{
     await new qqmusicSong().pickSong(event('#qqm点歌 没有这首'))
     assert.equal(calls.filter(u=>u.pathname==='/search').length,1)
+    assert.equal(calls.find(u=>u.pathname==='/search').searchParams.get('fill'),'1')
+    cfg.extraSources=false;calls.length=0
+    await new qqmusicSong().pickSong(event('#qqm点歌 没有这首'))
     assert.equal(calls.find(u=>u.pathname==='/search').searchParams.has('fill'),false)
     assert.equal(calls.some(u=>u.searchParams.has('sources')||u.searchParams.get('source')==='netease'),false)
-  }finally{cfg.primaryProvider='netease';emptySearch=false}
+  }finally{cfg.primaryProvider='netease';emptySearch=false;cfg.extraSources=true}
 })
 test('existing search reference retains original source after global provider switches',async()=>{
   const e=event('自然语言','reference-group')

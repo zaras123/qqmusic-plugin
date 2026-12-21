@@ -8,6 +8,7 @@
  *   #qqm热搜
  */
 
+import { isExternalMid } from '../utils/platforms.js'
 import { loadPluginBase } from '../utils/plugin-base.js'
 
 // 预加载插件基类（支持 ESM + top-level await）
@@ -165,6 +166,8 @@ async function resolvePlay(song, cfg, userKey = '', preferLocal = false) {
       ? await libraryItemPlay(song.libraryId, { userKey })
       : await songUrlBest(song.songmid, {
         quality,
+        // External CDNs may reject QQ preflight requests. Validate the real download.
+        probe: !song.external && !isExternalMid(song.songmid),
         mediaId: song.media_mid || song.songmid,
         fallback,
         userKey,
@@ -348,7 +351,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
         pageSize: Math.min(Number(cfg.maxList) || 10, 20),
         userKey,
         // 补充曲：默认开启，锅巴里显式关掉才不补（老配置没有该键 → 视为开）
-        fill: !cfg.primaryProvider && cfg.extraSources !== false,
+        fill: cfg.extraSources !== false,
         // 2.0：只补"参与了跨平台补歌"的那几家（未解锁时传 null = 不过滤，与 1.x 一致）
         fillSources: isV2Unlocked(cfg) ? fillSourceIds(cfg) : null,
         local: cfg.localLibrary !== false,
@@ -459,11 +462,17 @@ export class qqmusicSong extends (await loadPluginBase()) {
     try {
       // viaSource：这回用的是"当前音源"，先说清是哪个（免得用户忘了自己设过）
       await e.reply(viaSource ? `正在搜索（当前音源 ${p.label}）：${keyword}` : `正在搜索 ${p.label}：${keyword}`)
-      const res = await searchPlatformSongs(keyword, p.id, {
-        pageSize: platformMaxList(cfg, p.id),
-        userKey,
-        local: cfg.localLibrary !== false,
-      })
+      // Explicit platform searches stay scoped. Fill never replaces a failed primary.
+      const extra = viaSource && cfg.extraSources !== false
+        ? fillSourceIds(cfg).filter(id => id !== p.id) : []
+      const [res, supplement] = await Promise.all([
+        searchPlatformSongs(keyword, p.id, {
+          pageSize: platformMaxList(cfg, p.id), userKey, local: cfg.localLibrary !== false,
+        }),
+        extra.length
+          ? searchMultiSongs(keyword, extra, { pageSize: 5, userKey, local: false })
+          : null,
+      ])
       if (!res.list.length) {
         // 三种"空"要分开说，别都回一句"没搜到"（那会把 401/超时伪装成"歌不存在"）：
         //   ① 请求本身失败（鉴权/超时/上游 5xx）→ 报原因
@@ -477,6 +486,14 @@ export class qqmusicSong extends (await loadPluginBase()) {
             : `${p.label} 没有搜到「${keyword}」`
         )
         return true
+      }
+      const seen = new Set(res.list.map(row => row.songmid))
+      let added = 0
+      for (const row of supplement?.list || []) {
+        if (!row.songmid || row.local || !extra.includes(row.source) || seen.has(row.songmid)) continue
+        seen.add(row.songmid)
+        res.list.push({ ...row, index: res.list.length + 1 })
+        if (++added === 5) break
       }
       return await this.presentList(e, {
         keyword,
@@ -686,6 +703,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     // 渲染详情卡片（与解析功能统一风格）
+    let detailSent = false
     try {
       const { buildDetailCardData } = await import('../utils/card-data.js')
       const { renderDetailCard } = await import('../utils/render.js')
@@ -702,12 +720,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
       const img = await renderDetailCard(e, cardData)
       if (img) {
         await e.reply(img)
-        if (cfg.renderPlayerCard !== false) {
-          try {
-            const { sendLyricPlayer } = await import('../utils/lyric-player.js')
-            await sendLyricPlayer(e, song, cfg)
-          } catch { /* 附加卡失败不影响原投递 */ }
-        }
+        detailSent = true
       } else {
         // 纯文本兜底
         const { formatDetailText } = await import('../utils/card-data.js')
@@ -729,13 +742,21 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     if (!play.url) {
-      if (cfg.sendNativeCard && song.songid) {
+      if (detailSent) await e.reply('未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。')
+      if (cfg.sendNativeCard && song.songid && !song.external && (!song.source || song.source === 'qq')) {
         await sendNativeMusicCard(e, 'qq', song.songid)
       }
       return true
     }
 
-    await deliverSong(e, song, play)
+    const receipt = await deliverSong(e, song, play, { skipTextInfo: true })
+    if (receipt?.reason === 'send_fail') await e.reply('音频发送失败，请检查适配器日志和文件大小限制。')
+    if (detailSent && cfg.renderPlayerCard !== false) {
+      try {
+        const { sendLyricPlayer } = await import('../utils/lyric-player.js')
+        await sendLyricPlayer(e, song, cfg)
+      } catch { /* 附加卡失败不影响已发送的音频 */ }
+    }
     return true
   }
 
@@ -830,6 +851,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     // 渲染详情卡片（与解析功能统一风格）
+    let detailSent = false
     try {
       const { buildDetailCardData } = await import('../utils/card-data.js')
       const { renderDetailCard } = await import('../utils/render.js')
@@ -846,12 +868,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
       const img = await renderDetailCard(e, cardData)
       if (img) {
         await e.reply(img)
-        if (cfg.renderPlayerCard !== false) {
-          try {
-            const { sendLyricPlayer } = await import('../utils/lyric-player.js')
-            await sendLyricPlayer(e, song, cfg)
-          } catch { /* 附加卡失败不影响原投递 */ }
-        }
+        detailSent = true
       } else {
         const { formatDetailText } = await import('../utils/card-data.js')
         if (play.url) {
@@ -872,13 +889,21 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     if (!play.url) {
+      if (detailSent) await e.reply('未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。')
       // 原生音乐卡只对 QQ 曲目有意义（外源没有 QQ 的 songid）
       if (cfg.sendNativeCard && song.songid && !song.source) {
         await sendNativeMusicCard(e, 'qq', song.songid)
       }
       return true
     }
-    await deliverSong(e, song, play)
+    const receipt = await deliverSong(e, song, play, { skipTextInfo: true })
+    if (receipt?.reason === 'send_fail') await e.reply('音频发送失败，请检查适配器日志和文件大小限制。')
+    if (detailSent && cfg.renderPlayerCard !== false) {
+      try {
+        const { sendLyricPlayer } = await import('../utils/lyric-player.js')
+        await sendLyricPlayer(e, song, cfg)
+      } catch { /* 附加卡失败不影响已发送的音频 */ }
+    }
     return true
   }
 
