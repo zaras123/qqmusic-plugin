@@ -395,7 +395,7 @@ def _normalize_search_item(item: dict, idx: int = 0) -> dict | None:
     singer = singer_text(raw)
 
     album = raw.get("album") if isinstance(raw.get("album"), dict) else {}
-    albummid = raw.get("albummid") or album.get("mid") or ""
+    albummid = raw.get("albummid") or album.get("mid") or raw.get("albumMID") or ""
     if albummid:
         cover = cover_url(albummid)
     else:

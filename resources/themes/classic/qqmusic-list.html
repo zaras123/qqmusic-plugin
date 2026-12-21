@@ -273,7 +273,7 @@
 
     .song {
       display: grid;
-      grid-template-columns: 40px 48px 1fr auto;
+      grid-template-columns: 40px 56px minmax(0,1fr) auto;
       gap: 10px;
       align-items: center;
       padding: 12px 14px;
@@ -302,39 +302,6 @@
       text-align: center;
       padding-left: 4px;
       font-family: "Cascadia Code", "Consolas", "SF Mono", monospace, "QQM CJK";
-    }
-
-    .song-cover {
-      width: 48px;
-      height: 48px;
-      border-radius: 12px;
-      object-fit: cover;
-      background: linear-gradient(135deg, #eaf8f0, #d8f0e4);
-      flex-shrink: 0;
-      display: block;
-    }
-
-    .song-cover.ph {
-      background: linear-gradient(135deg, #c6ecd6, #a4ddc1);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #fff;
-      font-size: 20px;
-      font-weight: 800;
-    }
-
-    /* 封面：占位图打底，真图盖在上面；图挂了（404）自动移除 → 露出占位，不留破图 */
-    .song-cover.ph {
-      position: relative;
-      overflow: hidden;
-    }
-    .song-cover.ph .cover-img {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
     }
 
     /* 来源标签里的小 app 图标 */
@@ -469,6 +436,7 @@
       opacity: 0.9;
     }
   </style>
+  <link rel="stylesheet" href="resources/shared/pick-deck.css" />
 </head>
 <body>
   <div class="page">
@@ -510,13 +478,10 @@
             {{each data.songs song}}
             <div class="song">
               <div class="song-idx">{{song.index}}</div>
-              {{if song.cover}}
-              <div class="song-cover ph">
-                ♪<img class="cover-img" src="{{song.cover}}" referrerpolicy="no-referrer" onerror="this.remove()" />
-              </div>
-              {{else}}
-              <div class="song-cover ph">♪</div>
-              {{/if}}
+              <div data-media="{{data.pickMediaStyle}}" class="qm-sleeve qm-mini">
+              <div class="qm-record" aria-hidden="true"><div class="qm-sticker"><img src="resources/img/logo.png" alt="" />{{if song.cover}}<img src="{{song.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div></div>
+              <div class="qm-jacket"><img src="resources/img/logo.png" alt="" />{{if song.cover}}<img src="{{song.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div>
+            </div>
               <div class="song-main">
                 <div class="song-name">{{song.songName}}</div>
                 <div class="song-singer">{{song.singerName}}{{song.albumName ? '  ·  ' + song.albumName : ''}}</div>

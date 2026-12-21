@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import wraps
 import json
 import os
 import random
@@ -21,7 +22,7 @@ from .ai_sing import Singer
 from .delivery import deliver_song, send_native_music_card
 from .quality import quality_preference, song_source, QUALITY_LABEL, platform_quality_label, requested_quality_label
 from .astrbot_transport import SHARE, inbound_segments, send_chain
-from .render import Renderer
+from .render import Renderer, motion_enabled
 from .features import EXTRA_RE, FeatureCommands, external_ref
 from .plugin_tools import QQMusicTools
 from .mcp_bridge import MCPBridge
@@ -85,6 +86,126 @@ def _collect_message_text(event: AstrMessageEvent) -> str:
     ])
 
 
+
+def player_pages(song, raw):
+    """Keep every lyric and credit. Budget by wrapped lines, not character truncation."""
+    stamps = re.compile(r"\[(\d{1,4}):(\d{2})(?:[.:](\d{1,3}))?\]")
+    records = []
+    for line in str(raw or "").splitlines():
+        line = line.strip().lstrip("\ufeff")
+        if re.fullmatch(r"\[(?:ar|al|ti|by|offset|length|re|ve|id|language):[^\]]*\]", line, re.I):
+            continue
+        times = []
+        while match := stamps.match(line):
+            minute, second, fraction = match.groups()
+            times.append(60 * int(minute) + int(second) + int((fraction or "").ljust(3, "0")) / 1000)
+            line = line[match.end():].lstrip()
+        text = re.sub(r"<\d+,\d+(?:,\d+)?>", "", line).strip()
+        if text:
+            records.extend((time, text) for time in times or [None])
+    if all(time is not None for time, _ in records):
+        records.sort(key=lambda item: item[0])
+
+    def clock(t):
+        return f"{int(t) // 60}:{int(t) % 60:02d}"
+
+    parts = re.fullmatch(r"(\d+):(\d{2})", str(song.get("duration") or ""))
+    total = _safe_int(song.get("interval")) or (int(parts[1]) * 60 + int(parts[2]) if parts else 0)
+    cover = str(song.get("cover") or "")
+    pages = [[]]
+    units = 0
+    for time, text in records:
+        for pos in range(0, len(text), 360):
+            part = text[pos:pos + 360]
+            cost = (len(part) + 12) // 13
+            if units + cost > 112:
+                pages.append([])
+                units = 0
+            credit = bool(re.match(r"^(?:作词|作曲|编曲|制作人|混音|录音|词|曲)\s*[:：]", text))
+            pages[-1].append(dict(text=part, time=time, cost=cost, credit=credit))
+            units += cost
+    for number, rows in enumerate(pages, 1):
+        weight = sum(row["cost"] for row in rows)
+        split = len(rows)
+        if weight > 24 and len(rows) > 1:
+            used = 0
+            for split, row in enumerate(rows[:-1], 1):
+                used += row["cost"]
+                if used * 2 >= weight:
+                    break
+        for column in (rows[:split], rows[split:]):
+            last, previous = 0, None
+            for i, row in enumerate(column):
+                time = row["time"]
+                gap = time is not None and previous is not None and time - previous >= 7
+                if not row["credit"] and (i == 0 or column[i-1]["credit"] or gap or i-last >= 6):
+                    row["lead"] = True
+                    row["mark"] = clock(time) if time is not None else ""
+                    last = i
+                previous = time
+        yield {
+            "songName": song.get("songName") or "未知歌曲", "singerName": song.get("singerName") or "未知歌手",
+            "albumName": song.get("albumName") or "", "cover": cover if re.match("https?://", cover, re.I) else "",
+            "duration": clock(total) if total else "--:--",
+            "left": rows[:split] or [{"text": "暂无可用歌词"}], "right": rows[split:],
+            "lines": [row["text"] for row in rows] or ["暂无可用歌词"],
+            "countLabel": f"共 {len(records)} 行" if records else "",
+            "footer": f"{number:02d} / {len(pages):02d}" if len(pages) > 1 else "",
+        }
+
+
+# 每个命令仍使用自己的正则和权限过滤器；未开启时不唤醒短命令。
+class CommandMode:
+    config = None
+
+
+def _command(pattern, **options):
+    regex = re.compile(pattern)
+
+    def canonical(text, config):
+        if regex.match(text):
+            return text
+        if not (config and config.get("defaultPickSong") is True):
+            return None
+        if text.startswith("#") and not text.lower().startswith("#qqm"):
+            candidate = "#qqm" + text[1:]
+        elif text.startswith("点歌"):  # 兼容原来的无井号点歌
+            candidate = "#qqm" + text
+        else:
+            return None
+        return candidate if regex.match(candidate) else None
+
+    class CommandFilter(filter.CustomFilter):
+        def filter(self, event, cfg):
+            return canonical(event.message_str or "", CommandMode.config) is not None
+
+    def register(handler):
+        @wraps(handler)
+        async def dispatch(self, event, *args, **kwargs):
+            original = event.message_str
+            text = canonical(original or "", self.config)
+            if text is None:
+                return
+            if text == original:
+                return await handler(self, event, *args, **kwargs)
+            event.message_str = text
+            try:
+                return await handler(self, event, *args, **kwargs)
+            finally:
+                event.message_str = original
+
+        return filter.custom_filter(CommandFilter, **options)(dispatch)
+
+    return register
+
+
+class QQMusicButton(filter.CustomFilter):
+    def filter(self, event, cfg):
+        click = event.get_button_interaction()
+        return bool(click and click.action_id.startswith("qqmusic.") and
+                    event.get_platform_name() in ("qq_official", "qq_official_webhook"))
+
+
 class MusicShares(filter.CustomFilter):
     def filter(self, event: AstrMessageEvent, cfg: AstrBotConfig) -> bool:
         if _is_plugin_command_msg(event.message_str):
@@ -96,6 +217,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.config = config
+        CommandMode.config = config
         self._active_logins = {}
         self._login_tasks = set()
         self._sessions = {}
@@ -169,12 +291,14 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             event.qqmusic_mcp_session = session
         scope = self._scope(event)
         own = f"{scope}:user:{self._user_key(event)}"
+        if event.get_platform_name() in ("qq_official", "qq_official_webhook"):
+            session = {**session, "button_id": session.get("button_id") or uuid4().hex}
         await cardlib.SessionStore.set(self, own, session)
         if not getattr(event, "qqmusic_mcp", False):
             await cardlib.SessionStore.set(self, scope, session)
 
-    @filter.regex(LISTENING_RE, priority=6)
     @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(LISTENING_RE, priority=6)
     async def listening_commands(self, event: AstrMessageEvent):
         if not self._cfg().get("enable", True):
             return
@@ -198,21 +322,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         await self._reply(event, text)
         event.stop_event()
 
-    @filter.regex(EXTRA_RE, priority=5)
+    @_command(EXTRA_RE, priority=5)
     async def migrated_commands(self, event: AstrMessageEvent):
         if LISTENING_RE.fullmatch(str(event.message_str or "").strip()):
             return
         await self._dispatch_extra(event)
-
-    @filter.regex(r"^#?点歌\s*.+$")
-    async def optional_default_pick(self, event: AstrMessageEvent):
-        if self._cfg().get("defaultPickSong"):
-            original = event.message_str
-            event.message_str = "#qqm" + original.lstrip("#")
-            try:
-                await self.pick_song(event)
-            finally:
-                event.message_str = original
 
     def _quality_label(self, q: str) -> str:
         return QUALITY_LABEL.get(q, q or "")
@@ -258,16 +372,80 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             return None
         from .delivery import get_temp_dir, _schedule_cleanup
 
-        ext = "png" if self._cfg().get("imageFormat") == "png" else "jpg"
+        cfg = self._cfg()
+        ext = "png" if cfg.get("imageFormat") == "png" else "jpg"
+        if motion_enabled(tpl_name, cfg):
+            ext = "MP.jpg"
         out = Path(get_temp_dir(self._cfg(), PLUGIN_DIR)) / f"card_{uuid4().hex}.{ext}"
         try:
-            await self._renderer.render(tpl_name, data, out, self._cfg())
+            await self._renderer.render(tpl_name, data, out, cfg)
             _schedule_cleanup(str(out), 120)
             return str(out)
         except Exception as exc:
             out.unlink(missing_ok=True)
             self._log_warn(f"{tpl_name} 本地绘图失败（{type(exc).__name__}），回退文本")
             return None
+
+    async def _qq_buttons(self, event, template):
+        if template not in ("qqmusic-list", "qqmusic-help") or not hasattr(filter, "button_action"):
+            return
+        if getattr(event, "qqmusic_mcp", False) or event.get_platform_name() not in ("qq_official", "qq_official_webhook"):
+            return
+        try:
+            from astrbot.api.message_components import ActionRow, Button
+
+            session = await self._session_get(event) if template == "qqmusic-list" else None
+            count = min(20, len((session or {}).get("data") or []))
+            prefix = "歌单" if (session or {}).get("type") == "recommend" else "听"
+            if prefix == "歌单":
+                count = min(count, 15)
+
+            def button(label, key):
+                return Button(id="qqmusic." + key, label=label,
+                              action=Button.CallbackAction(data=session.get("button_id") if session else None))
+
+            rows = [ActionRow(buttons=[button(f"{prefix}{i}", str(i))
+                                       for i in range(start, min(start + 5, count + 1))],
+                              action_timeout=600) for start in range(1, count + 1, 5)]
+            nav = [("热搜", "hot"), ("新歌", "new"), ("排行榜", "chart"), ("推荐", "recommend"),
+                   ("帮助", "help") if count else ("点歌帮助", "guide")]
+            rows.append(ActionRow(buttons=[button(*item) for item in nav], action_timeout=600))
+            await self._send_chain(event, self._plain("选择歌曲或功能" if count else "快捷功能"), *rows)
+        except Exception as exc:
+            self._log_warn(f"QQ 按钮不可用，保留原消息：{type(exc).__name__}")
+
+    async def _reply_list(self, event, text):
+        await self._reply(event, text)
+        await self._qq_buttons(event, "qqmusic-list")
+
+    if hasattr(filter, "button_action"):
+        @filter.button_action()
+        @filter.custom_filter(QQMusicButton)
+        async def qq_button(self, event: AstrMessageEvent):
+            if not self._cfg().get("enable", True):
+                return
+            click = event.get_button_interaction()
+            key = click.action_id.removeprefix("qqmusic.")
+            # 仅允许固定的只读入口和当前用户列表序号，不把回调内容当作命令执行。
+            actions = {"hot": ("热搜", self.hot_search), "new": ("新歌", self.new_songs),
+                       "chart": ("排行榜", self.chart), "recommend": ("推荐", self.recommend),
+                       "help": ("帮助", self.help), "guide": ("点歌帮助", self.help)}
+            if key in actions:
+                command, handler = actions[key]
+            elif re.fullmatch(r"(?:[1-9]|1[0-9]|20)", key):
+                own = f"{self._scope(event)}:user:{self._user_key(event)}"
+                session = await cardlib.SessionStore.get(self, own)
+                if not click.data or not session or session.get("button_id") != click.data:
+                    return await self._reply(event, "列表已更新或不属于你，请重新点歌。")
+                command, handler = "听" + key, self.choose_song
+            else:
+                return
+            original = event.message_str
+            try:
+                event.message_str = "#qqm" + command
+                await handler(event)
+            finally:
+                event.message_str = original
 
     async def _reply_card_or_text(
         self,
@@ -285,6 +463,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             url = await self._render_card(event, data, tpl_name)
             if url:
                 await self._send_chain(event, Image.fromFileSystem(url))
+                await self._qq_buttons(event, tpl_name)
                 return True
         except Exception as e:
             self._log_warn(f"{tpl_name} 卡片渲染失败，回退文本: {e}")
@@ -292,6 +471,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             text = format_text(data)
             if text:
                 await self._send_chain(event, self._plain(text))
+                await self._qq_buttons(event, tpl_name)
                 return True
         except Exception as e:
             self._log_warn(f"{tpl_name} 文本兜底失败: {e}")
@@ -299,7 +479,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
     # ══════════════════ 点歌 ══════════════════
 
-    @filter.regex(r"^#?(qq|QQ)m\s*点歌\s*(.+)$")
+    @_command(r"^#?(qq|QQ)m\s*点歌\s*(.+)$")
     async def pick_song(self, event: AstrMessageEvent):
 
 
@@ -350,14 +530,14 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                     format_text=lambda d: cardlib.format_list_text(lst),
                 ):
                     return
-            await self._reply(event, cardlib.format_list_text(lst))
+            await self._reply_list(event, cardlib.format_list_text(lst))
         except Exception as err:
             self._log_warn(f"点歌失败: {err}")
             await self._reply(event, f"点歌失败：{err}")
         finally:
             event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*(推荐)?听\s*([1-9][0-9]?)$|^#?听\s*([1-9][0-9]?)$")
+    @_command(r"^#?(qq|QQ)m\s*(推荐)?听\s*([1-9][0-9]?)$|^#?听\s*([1-9][0-9]?)$")
     async def choose_song(self, event: AstrMessageEvent):
 
 
@@ -478,10 +658,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             ):
                 event.stop_event()
                 return
-        await self._reply(event, cardlib.format_song_list(songs, title))
+        await self._reply_list(event, cardlib.format_song_list(songs, title))
         event.stop_event()
 
-    @filter.regex(r"(?i)^#?qqm\s*(?:ai)?翻唱\s*.+$")
+    @_command(r"(?i)^#?qqm\s*(?:ai)?翻唱\s*.+$")
     async def sing_direct(self, event: AstrMessageEvent):
         if not self._cfg().get("enable", True):
             return
@@ -490,7 +670,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         result = json.loads(await self._tools.sing_direct(event, term))
         await self._reply(event, result["message"])
 
-    @filter.regex(r"^#?(qq|QQ)m\s*播放\s*(.+)$")
+    @_command(r"^#?(qq|QQ)m\s*播放\s*(.+)$")
     async def play_direct(self, event: AstrMessageEvent):
 
 
@@ -537,6 +717,24 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"播放失败：{err}")
         event.stop_event()
 
+    async def _send_player(self, event, song):
+        if not self._cfg().get("renderPlayerCard", True) or getattr(event, "qqmusic_mcp", False):
+            return
+        try:
+            raw = song.get("lyric") or ""
+            if not raw and song.get("songmid") and not song.get("local"):
+                try:
+                    result = await asyncio.wait_for(self._api.lyric(song["songmid"], self._user_key(event)), 2.5)
+                    raw = (result or {}).get("lyric") or ""
+                except Exception:
+                    pass  # 无歌词时仍展示封面与播放信息
+            for page in player_pages(song, raw):
+                path = await self._render_card(event, page, "qqmusic-player")
+                if path:
+                    await self._send_chain(event, Image.fromFileSystem(path))
+        except Exception as exc:
+            self._log_warn(f"歌词播放器卡片不可用（{type(exc).__name__}），继续音频投递")
+
     async def _send_detail_card(
         self,
         event: AstrMessageEvent,
@@ -568,6 +766,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         if url:
             try:
                 await self._send_chain(event, Image.fromFileSystem(url))
+                await self._send_player(event, song)
                 return
             except Exception as exc:
                 self._log_warn(f"详情图片投递失败（{type(exc).__name__}），回退文本")
@@ -580,7 +779,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
     # ══════════════════ 歌词/热搜/帮助 ══════════════════
 
-    @filter.regex(r"^#?(qq|QQ)m\s*歌词\s*(.+)$")
+    @_command(r"^#?(qq|QQ)m\s*歌词\s*(.+)$")
     async def get_lyric(self, event: AstrMessageEvent):
 
 
@@ -651,7 +850,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"歌词失败：{err}")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*热搜$")
+    @_command(r"^#?(qq|QQ)m\s*热搜$")
     async def hot_search(self, event: AstrMessageEvent):
 
 
@@ -673,13 +872,13 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"热搜失败：{err}")
         event.stop_event()
 
-    @filter.regex(HELP_RE, priority=4)
+    @_command(HELP_RE, priority=4)
     async def help(self, event: AstrMessageEvent):
         await help_center(self, event)
 
     # ══════════════════ 排行/推荐/电台/日推/收藏 ══════════════════
 
-    @filter.regex(primary_provider.CHART)
+    @_command(primary_provider.CHART)
     async def chart(self, event: AstrMessageEvent):
 
 
@@ -790,7 +989,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 ):
                     event.stop_event()
                     return
-            await self._reply(
+            await self._reply_list(
                 event, cardlib.format_song_list(songs, match.get("label", ""))
             )
         except Exception as err:
@@ -803,7 +1002,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             return None
         singer = qqapi.singer_text(item)
         album = item.get("album") if isinstance(item.get("album"), dict) else {}
-        albummid = item.get("albummid") or album.get("mid") or ""
+        albummid = item.get("albummid") or album.get("mid") or item.get("albumMID") or ""
         interval = _safe_int(item.get("interval") or item.get("songTime") or 0)
         duration = f"{interval // 60:02d}:{interval % 60:02d}" if interval > 0 else ""
         payplay = qqapi.payplay_of(item)
@@ -823,14 +1022,14 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             "singerName": singer,
             "albumName": item.get("albumname") or album.get("name") or "",
             "albummid": albummid,
-            "cover": qqapi.cover_url(albummid) if albummid else "",
+            "cover": qqapi.cover_url(albummid) if albummid else (item.get("cover") or album.get("pic") or album.get("cover") or ""),
             "duration": duration,
             "interval": interval,
             "payplay": payplay,
             "raw": item,
         }
 
-    @filter.regex(r"^#?(qq|QQ)m\s*新歌(?:\s*(\d+))?$")
+    @_command(r"^#?(qq|QQ)m\s*新歌(?:\s*(\d+))?$")
     async def new_songs(self, event: AstrMessageEvent):
         """新歌速递：type 1 内地 / 2 欧美 / 3 日本 / 4 韩国 / 5 最新 / 6 港台，默认 5"""
 
@@ -871,7 +1070,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 ):
                     event.stop_event()
                     return
-            await self._reply(event, cardlib.format_song_list(songs, title))
+            await self._reply_list(event, cardlib.format_song_list(songs, title))
         except Exception as err:
             self._log_warn(f"新歌失败: {err}")
             await self._reply(event, "新歌速递获取失败，请稍后重试")
@@ -879,7 +1078,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
     # ══════════════════ MV ══════════════════
 
-    @filter.regex(r"^#?(qq|QQ)m\s*(MV|mv)\s*(.*)$")
+    @_command(r"^#?(qq|QQ)m\s*(MV|mv)\s*(.*)$")
     async def mv(self, event: AstrMessageEvent):
         """MV：搜索 / 播放 / 下载 / 分类浏览"""
 
@@ -1124,7 +1323,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"MV 分类浏览失败：{err}")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*推荐$")
+    @_command(r"^#?(qq|QQ)m\s*推荐$")
     async def recommend(self, event: AstrMessageEvent):
 
 
@@ -1165,15 +1364,16 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                     data=data,
                     format_text=lambda d: "\n".join(lines),
                 ):
+                    await self._qq_buttons(event, "qqmusic-list")
                     event.stop_event()
                     return
-            await self._reply(event, "\n".join(lines))
+            await self._reply_list(event, "\n".join(lines))
         except Exception as err:
             self._log_warn(f"推荐失败: {err}")
             await self._reply(event, "推荐失败，请稍后重试")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*(来首歌|随机|放一首|来一首)$")
+    @_command(r"^#?(qq|QQ)m\s*(来首歌|随机|放一首|来一首)$")
     async def random_song(self, event: AstrMessageEvent):
 
 
@@ -1212,7 +1412,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, "推荐失败，请稍后重试")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*电台$")
+    @_command(r"^#?(qq|QQ)m\s*电台$")
     async def radio(self, event: AstrMessageEvent):
 
 
@@ -1235,13 +1435,13 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                     "data": songs,
                 },
             )
-            await self._reply(event, cardlib.format_song_list(songs, "个性电台"))
+            await self._reply_list(event, cardlib.format_song_list(songs, "个性电台"))
         except Exception as err:
             self._log_warn(f"电台失败: {err}")
             await self._reply(event, "电台失败，请稍后重试")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*(日推|每日推荐)$")
+    @_command(r"^#?(qq|QQ)m\s*(日推|每日推荐)$")
     async def daily(self, event: AstrMessageEvent):
 
 
@@ -1279,7 +1479,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 ):
                     event.stop_event()
                     return
-            await self._reply(event, cardlib.format_song_list(songs, title))
+            await self._reply_list(event, cardlib.format_song_list(songs, title))
         except Exception as err:
             self._log_warn(f"日推失败: {err}")
             # 对应 JS chart.js: err.code === -1 || 文案含登录（API result=-1 表示未登录）
@@ -1293,7 +1493,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 await self._reply(event, f"日推失败：{err}")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*收藏$")
+    @_command(r"^#?(qq|QQ)m\s*收藏$")
     async def favorites(self, event: AstrMessageEvent):
 
 
@@ -1331,7 +1531,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 ):
                     event.stop_event()
                     return
-            await self._reply(event, cardlib.format_song_list(songs, title))
+            await self._reply_list(event, cardlib.format_song_list(songs, title))
         except Exception as err:
             self._log_warn(f"收藏失败: {err}")
             # 对应 JS chart.js: err.code === -1 || 文案含登录
@@ -1347,7 +1547,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
     # ══════════════════ 歌手/专辑/歌单/评论 ══════════════════
 
-    @filter.regex(r"^#?(qq|QQ)m\s*歌手\s+(.+)$")
+    @_command(r"^#?(qq|QQ)m\s*歌手\s+(.+)$")
     async def artist(self, event: AstrMessageEvent):
 
 
@@ -1408,7 +1608,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                     await self._send_singer_desc(event, singer, user_key)
                     event.stop_event()
                     return
-            await self._reply(event, cardlib.format_song_list(result["list"], title))
+            await self._reply_list(event, cardlib.format_song_list(result["list"], title))
             await self._send_singer_desc(event, singer, user_key)
         except Exception as err:
             self._log_warn(f"歌手搜索失败: {err}")
@@ -1430,7 +1630,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         except Exception:
             pass
 
-    @filter.regex(r"^#?(qq|QQ)m\s*专辑\s+(.+)$")
+    @_command(r"^#?(qq|QQ)m\s*专辑\s+(.+)$")
     async def album(self, event: AstrMessageEvent):
 
 
@@ -1486,7 +1686,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                         await self._reply(event, f"发行时间：{alb['publicTime']}")
                     event.stop_event()
                     return
-            await self._reply(event, cardlib.format_song_list(result["list"], title))
+            await self._reply_list(event, cardlib.format_song_list(result["list"], title))
             if alb.get("publicTime"):
                 await self._reply(event, f"发行时间：{alb['publicTime']}")
         except Exception as err:
@@ -1494,7 +1694,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, "专辑搜索失败，请稍后重试")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*歌单\s+(.+)$")
+    @_command(r"^#?(qq|QQ)m\s*歌单\s+(.+)$")
     async def playlist(self, event: AstrMessageEvent):
 
 
@@ -1544,13 +1744,13 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 ):
                     event.stop_event()
                     return
-            await self._reply(event, cardlib.format_song_list(songs, title))
+            await self._reply_list(event, cardlib.format_song_list(songs, title))
         except Exception as err:
             self._log_warn(f"歌单搜索失败: {err}")
             await self._reply(event, "歌单搜索失败，请稍后重试")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*评论\s+(.+)$")
+    @_command(r"^#?(qq|QQ)m\s*评论\s+(.+)$")
     async def get_comment(self, event: AstrMessageEvent):
 
 
@@ -1874,6 +2074,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         url = await self._render_card(event, card_data, "qqmusic-detail")
         if url:
             await self._send_chain(event, Image.fromFileSystem(url))
+            await self._send_player(event, song)
         else:
             text_block = [
                 f"{prefix}QQ音乐 · 解析下载中",
@@ -1988,6 +2189,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                     "songName": name,
                     "singerName": singer,
                     "albumName": album.get("name") or "",
+                    "interval": _safe_int(track.get("interval") or track.get("songTime")),
                     "albummid": albummid,
                     "cover": qqapi.cover_url(albummid) if albummid else "",
                 }
@@ -2018,11 +2220,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             }
         return None
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(r"^#?(?:qqm|qq音乐)(?:登录|登陆)(?:qq|app|微信|wx)$", re.IGNORECASE),
         priority=6,
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def start_qr_login(self, event: AstrMessageEvent):
         if not event.is_private_chat():
             await self._reply(event, "请在私聊操作扫码或绑定。")
@@ -2098,14 +2300,14 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"扫码登录失败：{err}")
         event.stop_event()
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(
             r"^#?(?:qqm|qq音乐)(?:登录|登陆)$",
             re.IGNORECASE,
         ),
         priority=6,
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def start_webqr_login(self, event: AstrMessageEvent):
         if not event.is_private_chat():
             await self._reply(event, "请在私聊操作扫码或绑定。")
@@ -2147,7 +2349,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"扫码登录失败：{err}")
         event.stop_event()
 
-    @filter.regex(
+    @_command(
         re.compile(
             r"^#?(qqm状态|qqm登录状态|qqm登陆状态|qq音乐状态|qq状态|qms)$",
             re.IGNORECASE,
@@ -2190,13 +2392,13 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"获取状态失败：{err}")
         event.stop_event()
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(
             r"^#?(qqm登出|qqm注销|qqm解绑|qq音乐登出|qq音乐解绑)$", re.IGNORECASE
         ),
         priority=6,
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def logout(self, event: AstrMessageEvent):
 
 
@@ -2209,11 +2411,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"登出失败：{err}")
         event.stop_event()
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(r"^#?qqm(同步|拉取|sync)(登录态)?$", re.IGNORECASE),
         priority=6,
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def sync_from_api(self, event: AstrMessageEvent):
 
 
@@ -2240,11 +2442,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"查询失败：{err}")
         event.stop_event()
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(r"^#?qqm(刷新|续期|refresh)(登录|key)?$", re.IGNORECASE),
         priority=6,
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def refresh_key(self, event: AstrMessageEvent):
 
 
@@ -2277,10 +2479,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"刷新失败：{err}\n请重新 #qqm登录")
         event.stop_event()
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(r"^#?(qqm绑定|qqm导入)(?:\s.*)?$", re.IGNORECASE), priority=6
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def bind_manual(self, event: AstrMessageEvent):
         if not event.is_private_chat():
             await self._reply(event, "请在私聊操作扫码或绑定。")
@@ -2334,7 +2536,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
     # ══════════════════ 管理 ══════════════════
 
-    @filter.regex(
+    @_command(
         re.compile(r"^#?(qqm设置|qqm配置|qq音乐设置)$", re.IGNORECASE), priority=6
     )
     async def show_config(self, event: AstrMessageEvent):
@@ -2531,8 +2733,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             "tip": "详细开关可在 AstrBot 管理面板修改",
         }
 
-    @filter.regex(r"^#?(qq|QQ)m\s*api\s*(https?://\S+)$")
     @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(r"^#?(qq|QQ)m\s*api\s*(https?://\S+)$")
     async def set_api(self, event: AstrMessageEvent):
 
 
@@ -2560,8 +2762,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         await self._reply(event, "API 地址已更新")
         event.stop_event()
 
-    @filter.regex(r"^#?(qq|QQ)m\s*(开启|关闭)(点歌|解析)$")
     @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(r"^#?(qq|QQ)m\s*(开启|关闭)(点歌|解析)$")
     async def toggle(self, event: AstrMessageEvent):
 
 
@@ -2579,8 +2781,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         await self._reply(event, f"已{m.group(1)}{m.group(2)}")
         event.stop_event()
 
-    @filter.regex(primary_provider.QUALITY_COMMAND, priority=6)
     @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(primary_provider.QUALITY_COMMAND, priority=6)
     async def set_quality(self, event: AstrMessageEvent):
         try:
             message = primary_provider.quality_message(self, event)
@@ -2589,8 +2791,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         await self._reply(event, message)
         event.stop_event()
 
-    @filter.regex(re.compile(r"^#?(qqm测试|qq音乐测试)$", re.IGNORECASE), priority=6)
     @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(re.compile(r"^#?(qqm测试|qq音乐测试)$", re.IGNORECASE), priority=6)
     async def ping(self, event: AstrMessageEvent):
 
 
@@ -2604,10 +2806,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             await self._reply(event, f"API 不可用：{err}")
         event.stop_event()
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(r"^#?qqm\s*(账号|accounts|已登录)$", re.IGNORECASE), priority=6
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def list_accounts(self, event: AstrMessageEvent):
 
 
@@ -2632,8 +2834,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
     # ──────────── 更新（git） ────────────
 
-    @filter.regex(re.compile(r"^#?(qqm更新|qq音乐更新)$", re.IGNORECASE), priority=6)
     @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(re.compile(r"^#?(qqm更新|qq音乐更新)$", re.IGNORECASE), priority=6)
     async def update(self, event: AstrMessageEvent):
 
 
@@ -2648,10 +2850,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         )
         event.stop_event()
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(r"^#?(qqm强制更新|qq音乐强制更新)$", re.IGNORECASE), priority=6
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def force_update(self, event: AstrMessageEvent):
 
 
@@ -2668,10 +2870,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         )
         event.stop_event()
 
-    @filter.regex(
+    @filter.permission_type(filter.PermissionType.ADMIN)
+    @_command(
         re.compile(r"^#?(qqm更新日志|qq音乐更新日志)$", re.IGNORECASE), priority=6
     )
-    @filter.permission_type(filter.PermissionType.ADMIN)
     async def update_log(self, event: AstrMessageEvent):
 
 
@@ -2681,11 +2883,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         await self._reply(event, ret.get("message") or "暂无更新日志")
         event.stop_event()
 
-    @filter.regex(primary_provider.COMMAND, priority=5)
+    @_command(primary_provider.COMMAND, priority=5)
     async def primary_provider_command(self, event: AstrMessageEvent):
         await primary_provider.command(self, event)
 
-    @filter.regex(subsonic.COMMAND, priority=5)
+    @_command(subsonic.COMMAND, priority=5)
     async def subsonic_command(self, event: AstrMessageEvent):
         await subsonic.command(self, event)
 
@@ -2699,7 +2901,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
     async def mcp_request(self, event: AstrMessageEvent, req):
         await self._mcp_host.attach(event, req)
 
-    @filter.regex(r"^#?qqm\s*[Mm][Cc][Pp](?:\s+(?:开启|关闭|状态|重连))?\s*$", priority=5)
+    @_command(r"^#?qqm\s*[Mm][Cc][Pp](?:\s+(?:开启|关闭|状态|重连))?\s*$", priority=5)
     async def mcp_manage(self, event: AstrMessageEvent):
         await self._mcp_host.command(event)
 

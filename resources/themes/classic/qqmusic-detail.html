@@ -144,18 +144,16 @@
       opacity: 0.7;
     }
   </style>
+  <link rel="stylesheet" href="resources/shared/pick-deck.css" />
 </head>
 <body>
   <div class="page">
     <div class="card">
       <div class="hero">
-        <div class="cover-wrap">
-          {{if data.cover}}
-          <img src="{{data.cover}}" referrerpolicy="no-referrer" />
-          {{else}}
-          <div class="ph">♪</div>
-          {{/if}}
-        </div>
+        <div data-media="{{data.pickMediaStyle}}" class="qm-sleeve qm-large">
+              <div class="qm-record" aria-hidden="true"><div class="qm-sticker"><img src="resources/img/logo.png" alt="" />{{if data.cover}}<img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div></div>
+              <div class="qm-jacket"><img src="resources/img/logo.png" alt="" />{{if data.cover}}<img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div>
+            </div>
         <div class="info">
           <div class="tag-row">
             {{if data.qualityLabel}}<div class="tag">{{data.qualityLabel}}</div>{{/if}}

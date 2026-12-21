@@ -1,11 +1,25 @@
 name: astrbot_plugin_qqmusic
 display_name: "QQ音乐点歌/解析插件"
+category: media
+tags:
+  - 点歌
+  - 音乐解析
+  - QQ音乐
+  - 网易云音乐
+  - 酷狗音乐
+  - B站
+  - 汽水音乐
+  - Apple Music
+  - 歌词
+  - AI翻唱
+  - 本地曲库
+  - MCP
 short_desc: MCP 自然语言点歌与本地曲库 WebUI，支持多音源点歌、歌词、MV 与演出票务。
 desc: |
   对接 qqmusic-api-enhanced，支持多音源点歌、歌词、MV、音乐分享解析、演出票务和定时点歌。
   提供标准 MCP 工具服务，复用框架已配置的模型查询信息、搜索歌曲和向当前私聊/群聊点歌；不开放凭据；仅主人确认后可切换全局音源。
   卡片与 Yunzai/Karin 共用四套 HTML 主题，浏览器缺失时回退本地绘图；语音、视频与文件按适配器能力投递。
-version: v2.2.1
+version: v2.2.2
 author: zaras123
 repo: https://github.com/zaras123/astrbot_plugin_qqmusic
 astrbot_version: ">=4.29.4,<5"

@@ -126,6 +126,24 @@
     "description": "QQ 官方消息合并与媒体适配",
     "default": true
   },
+  "pickMediaStyle": {
+    "type": "string",
+    "description": "卡片播放设备",
+    "hint": "vinyl 黑胶唱片 / cd 光盘 / cassette 磁带，三选一，应用于点歌列表、详情和歌词播放器",
+    "default": "vinyl",
+    "options": ["vinyl", "cd", "cassette"]
+  },
+  "cardOutputMode": {
+    "type": "bool",
+    "description": "实况照片",
+    "hint": "默认关闭，关闭时发送静态照片。开启需 HTML 渲染和支持 libx264 的 FFmpeg；生成失败回退静态照片，聊天平台压缩可能丢失动效。",
+    "default": false
+  },
+  "renderPlayerCard": {
+    "type": "bool",
+    "description": "歌曲详情卡后追加封面歌词播放器卡片",
+    "default": true
+  },
   "renderListCard": {
     "type": "bool",
     "description": "将点歌/列表结果渲染为图片卡片（关闭则纯文本）",
@@ -143,7 +161,8 @@
   },
   "unlockV2": {
     "type": "bool",
-    "description": "开启第三方音源",
+    "description": "？？？",
+    "hint": "🎁 惊喜彩蛋，打开并保存试试。",
     "default": false
   },
   "qqEnabled": {
@@ -153,13 +172,14 @@
   },
   "enabledSources": {
     "type": "list",
-    "description": "第三方音源 ID（须同时开启第三方音源）",
+    "description": "第三方音源 ID",
     "default": [],
     "hint": "可选：netease、kuwo、bilibili、kugou、qishui、migu、youtube、apple、jiosaavn、audius、subsonic（Navidrome/OpenSubsonic）"
   },
   "defaultPickSong": {
     "type": "bool",
-    "description": "接管无 qqm 前缀的点歌",
+    "description": "去掉 qqm 前缀",
+    "hint": "开启后，所有 #qqm 命令都可省略 qqm，例如 #点歌 晴天、#歌词 晴天、#帮助。原写法仍可用，权限不变。默认关闭，避免与其他插件冲突。",
     "default": false
   },
   "extraSources": {
@@ -224,7 +244,7 @@
   },
   "imageFormat": {
     "type": "string",
-    "description": "卡片图片格式",
+    "description": "静态照片格式（实况固定为 JPG）",
     "default": "jpeg",
     "options": [
       "jpeg",
@@ -479,7 +499,7 @@
       "apple",
       "subsonic"
     ],
-    "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/B站/汽水/酷我/咪咕/YouTube/Apple/Navidrome。其他音源需多平台开关和enabledSources；服务器凭据仅在配套API配置。"
+    "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/B站/汽水/酷我/咪咕/YouTube/Apple/Navidrome。其他音源需配置 enabledSources；服务器凭据仅在配套API配置。"
   },
   "mcpAutoConnect": {
     "type": "bool",

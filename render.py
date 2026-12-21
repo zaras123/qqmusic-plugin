@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import math
 import os
@@ -80,6 +81,9 @@ def _commands(rows, commands):
 def describe(kind: str, data: dict) -> Card:
     """Normalize card payloads into bounded text, sections and safe optional cover."""
     kind = kind.removeprefix("qqmusic-")
+    is_player = kind == "player"
+    if is_player:
+        kind = "lyric"  # 无 Chromium 时使用已有歌词绘图兜底
     if kind == "help":
         card = Card("使用指南", _s(data.get("title")) or "QQ 音乐", _join(data.get("version"), data.get("statQuality"), data.get("statMode")))
         for section in _dicts(data.get("sections"), 10):
@@ -113,7 +117,11 @@ def describe(kind: str, data: dict) -> Card:
             if data.get("showPay") and data.get("payplay"):
                 card.rows.append(Row("播放权限", "该版本可能需要会员"))
         elif kind in ("lyric", "poster"):
-            card.rows = [Row(_s(line)) for line in (data.get("lines") or ())[:36] if _s(line)]
+            lines = data.get("lines") or ()
+            if is_player:
+                card.label = "歌词播放器"
+                card.tip = data.get("footer", "")
+            card.rows = [Row(_s(line)) for line in (lines if is_player else lines[:36]) if _s(line)]
         else:
             card.rows = [Row(_s(c.get("nick")) or "匿名", _s(c.get("content")),
                              _join(c.get("time"), f"赞 {c.get('likes')}" if c.get("likes") else "")[:23])
@@ -134,7 +142,7 @@ def describe(kind: str, data: dict) -> Card:
     else:
         card = Card("音乐与演出", _s(data.get("title")) or "QQ 音乐", _s(data.get("subtitle")))
         card.rows = [Row(_s(row)) for row in (data.get("rows") or ())[:30] if _s(row)]
-    card.tip = _join(data.get("tip"), data.get("apiHint"))
+    card.tip = _join(card.tip or data.get("tip"), data.get("apiHint"))
     return card
 
 
@@ -195,13 +203,14 @@ def _redraw(card, target, cfg, cover):
     tip = _wrap(card.tip, small, inner - 44, 4)
     available = HEIGHT_LIMIT - 185 - header_height - len(tip) * 26
     planned = []
-    for row in card.rows[:80]:
+    player = card.label == "歌词播放器"
+    for row in (card.rows if player else card.rows[:80]):
         tag = _wrap(row.badge, brand, 180, 1)
         space = inner - 54 - (int(brand.getlength(tag[0])) + 56 if tag else 0)
-        top_lines = _wrap(row.title, main, space, 3)
+        top_lines = _wrap(row.title, main, space, 360 if player else 3)
         bottom_lines = _wrap(row.detail, small, space, 4)
         height = 21 + 32 * len(top_lines) + 27 * len(bottom_lines) + (6 if bottom_lines else 0)
-        if height + 7 > available:
+        if not player and height + 7 > available:
             tip = ["内容较长，更多内容可用对应文字指令查看。", *tip[:2]]
             break
         planned.append((row, tag, top_lines, bottom_lines, height))
@@ -632,6 +641,14 @@ class _TextCache:
             self._items.clear()
 
 
+def motion_enabled(kind, cfg):
+    return (
+        cfg.get("cardOutputMode") in (True, "motion")
+        and kind.removeprefix("qqmusic-") in ("list", "detail", "player")
+        and str(cfg.get("renderEngine", "html")).strip().lower() != "pillow"
+    )
+
+
 class Renderer:
     def __init__(self):
         self._limit = asyncio.Semaphore(2)
@@ -698,6 +715,8 @@ class Renderer:
             return False
         card = kind if kind.startswith("qqmusic-") else f"qqmusic-{kind}"
         theme = resolve_theme(cfg)
+        if card in ("qqmusic-list", "qqmusic-detail", "qqmusic-player"):
+            data = {**data, "pickMediaStyle": cfg.get("pickMediaStyle", "vinyl")}
         tpl_path = THEMES_DIR / theme.id / f"{card}.html"
         if not tpl_path.is_file():
             tpl_path = THEMES_DIR / DEFAULT_THEME / f"{card}.html"
@@ -714,15 +733,11 @@ class Renderer:
             logger.warning(f"[qqmusic] 读取卡片模板失败: {exc}")
             return False
         res_url = RESOURCES.as_uri().rstrip("/") + "/"
+        motion = motion_enabled(card, cfg) and target.lower().endswith(".jpg")
         try:
             box = await self._capture(
-                browser, 3, tpl_path, source, runtime, data, theme, res_url, target
+                browser, 3, tpl_path, source, runtime, data, theme, res_url, target, motion
             )
-            if box and box[0] * box[1] * 9 > CARD_PIXEL_BUDGET:
-                # 与 Yunzai 的 deviceScaleFor() 同口径：长卡降到 2x，控制图片体积。
-                box = await self._capture(
-                    browser, 2, tpl_path, source, runtime, data, theme, res_url, target
-                )
             return bool(box) and Path(target).is_file()
         except Exception as exc:  # noqa: BLE001
             Path(target).unlink(missing_ok=True)
@@ -739,6 +754,7 @@ class Renderer:
         theme: Theme,
         res_url: str,
         target: str,
+        motion: bool = False,
     ):
         width = theme.viewport_width
         context = await browser.new_context(
@@ -801,8 +817,24 @@ class Renderer:
                 if not box:
                     raise RuntimeError("调整视口后卡片尺寸为 0")
 
+            # Choose the final DPR before encoding. Reuse the loaded fonts and covers.
             suffix = Path(target).suffix.lower()
-            if suffix == ".png":
+            if dpr == 3 and box["width"] * box["height"] * 9 > CARD_PIXEL_BUDGET:
+                session = await context.new_cdp_session(page)
+                await session.send("Emulation.setDeviceMetricsOverride", {
+                    **page.viewport_size, "deviceScaleFactor": 2, "mobile": False,
+                })
+                options = {"format": "png"} if suffix == ".png" else {
+                    "format": "jpeg", "quality": IMAGE_QUALITY,
+                }
+                shot = await session.send("Page.captureScreenshot", {
+                    **options, "captureBeyondViewport": True,
+                    "clip": {**box, "scale": 1, "width": math.ceil(box["width"]),
+                             "height": math.ceil(box["height"])},
+                })
+                Path(target).write_bytes(base64.b64decode(shot["data"]))
+                await session.detach()
+            elif suffix == ".png":
                 await element.screenshot(
                     path=target, type="png", omit_background=False
                 )
@@ -813,6 +845,12 @@ class Renderer:
                     quality=IMAGE_QUALITY,
                     omit_background=False,
                 )
+            if motion:
+                try:
+                    from .motion_photo import animate
+                    await asyncio.wait_for(animate(page, Path(target)), timeout=20)
+                except Exception as exc:
+                    logger.warning(f"[qqmusic] 实况生成失败，保留静态照片: {type(exc).__name__}: {exc}")
             return (box["width"], box["height"])
         finally:
             try:
