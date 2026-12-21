@@ -352,10 +352,10 @@ async def refresh_login(user_key: str = ""):
 
 async def search_songs(
     keyword: str, *, page_no: int = 1, page_size: int = 10, user_key: str = "",
-    source: str = "", sources: list[str] | None = None, fill: bool = False,
+    source: str = "", sources: list[str] | None = None, fill: bool = False, local: bool = True,
 ) -> list:
     params = {"key": keyword, "t": 0, "pageNo": page_no, "pageSize": page_size,
-              "local": int(_cfg().get("localLibrary", True))}
+              "local": int(local and _cfg().get("localLibrary", True))}
     if source or sources:
         params.update({"source" if source else "sources": source or ",".join(sources or ()), "limit": page_size})
     if fill:

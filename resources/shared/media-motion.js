@@ -175,6 +175,10 @@
     document.body.replaceChildren(atlas)
     await Promise.allSettled([...atlas.querySelectorAll('img')].map(img => img.decode()))
   }
-  window.qqmBatch = offset => tiles.forEach((tile,i)=>paint(tile,(offset+i)/60))
+  window.qqmBatch = async offset => {
+    tiles.forEach((tile,i)=>paint(tile,(offset+i)/60))
+    // Let Chromium commit every tile, including offscreen composited layers.
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  }
   return {x,y,w,h,cols,rows,base:{x:rect.left+scrollX,y:rect.top+scrollY,width,height,scale:1}}
 })()

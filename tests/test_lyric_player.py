@@ -27,7 +27,7 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = fixture.AstrBotTests.asyncSetUp
     api = fixture.AstrBotTests.api
 
-    async def test_player_follows_detail_before_audio(self):
+    async def test_player_follows_audio_without_blocking_delivery(self):
         await self.star.pick_song(fixture.FakeEvent("#qqm点歌 星光"))
         self.config["renderListCard"] = True
         rendered = []
@@ -57,6 +57,9 @@ class PlayerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(fixture.C.Record, kinds, mode)
             expected = ["qqmusic-detail"] + ([] if mode == "disabled" else ["qqmusic-player"])
             self.assertEqual([name for name, _ in rendered], expected, mode)
-            self.assertEqual(kinds[:kinds.index(fixture.C.Record)].count(fixture.C.Image), len(expected), mode)
+            self.assertEqual(kinds[:kinds.index(fixture.C.Record)].count(fixture.C.Image), 1, mode)
+            self.assertEqual(kinds.count(fixture.C.Image), len(expected), mode)
+            if mode != "disabled":
+                self.assertIs(kinds[-1], fixture.C.Image)
             if mode != "disabled":
                 self.assertEqual(rendered[1][1]["lines"], ["暂无可用歌词" if mode == "failure" else "测试歌词"])

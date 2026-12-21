@@ -124,6 +124,8 @@ async def download_audio(
     if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
         raise RuntimeError("无效的媒体 URL")
     headers = {"User-Agent": UA, "Referer": "https://y.qq.com/", "Accept-Encoding": "identity"}
+    if parsed.hostname == "music.126.net" or parsed.hostname.endswith(".music.126.net"):
+        headers["Referer"] = "https://music.163.com/"
     origin = urlsplit(base)
     authenticated = (parsed.scheme, parsed.netloc) == (origin.scheme, origin.netloc) and parsed.path.rsplit("/", 1)[-1] in {"file", "download"}
     if authenticated:
@@ -526,7 +528,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             plugin._log_warn(f"本地听歌统计写入失败（{type(exc).__name__}）")
     if not sent:
         reason = reason or "delivery_failed"
-    if not sent and not card_ok:
+    if not sent:
         hint = {
             "download_failed": "音频下载失败，请检查音源链接有效期和服务器网络。",
             "invalid_audio": "音源文件无法解码，请换音质或音源重试。",

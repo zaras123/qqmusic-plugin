@@ -17,6 +17,31 @@ class PrimaryProviderTests(unittest.IsolatedAsyncioTestCase):
             return web.json_response({'result': 100, 'data': data, 'source': source})
         return await f.AstrBotTests.api(self, req)
 
+    async def test_primary_fill_then_choose_netease_voice_file_before_player(self):
+        self.config.update(primaryProvider="netease", unlockV2=True, enabledSources=["netease", "kuwo"],
+                           neteaseQuality="lossless", sendVocal=True, uploadFile=True, extraSources=True,
+                           sendTextInfo=False, keepFileSec=0)
+        song = dict(songmid="ne_123", source="netease", songName="测试", interval=1)
+        extra = dict(songmid="kw_2", source="kuwo")
+        event = f.FakeEvent("#听1", platform="qq_official", group="12345")
+        search = AsyncMock(side_effect=[[song], [song, extra, extra]])
+        with patch.object(f.main.qqapi, "search_songs", search):
+            rows = await self.star._search(event, "测试", fill=True)
+        self.assertEqual([x["songmid"] for x in rows], ["ne_123", "kw_2"])
+        self.assertEqual(search.await_args_list[1].kwargs["sources"], ["kuwo"])
+        await self.star._session_set(event, {"keyword": "测试", "data": rows})
+        resolve = AsyncMock(return_value={"url": self.base + "/audio", "quality": "lossless"})
+        async def player(*args):
+            parts = [c for msg in event.sent for c in msg.chain]
+            self.assertTrue(any(isinstance(c, f.C.Record) for c in parts))
+            self.assertTrue(any(isinstance(c, f.C.File) for c in parts))
+        with patch.object(f.main.qqapi, "song_url_best", resolve), patch.object(
+            self.star, "_send_detail_card", AsyncMock(return_value=True)
+        ), patch.object(self.star, "_send_player", AsyncMock(side_effect=player)) as render:
+            await self.star.choose_song(event)
+        self.assertEqual(resolve.await_args.kwargs["quality"], "lossless")
+        render.assert_awaited_once()
+
     async def test_global_netease_search_and_charts_for_private_and_groups(self):
         self.config.update(primaryProvider='netease', unlockV2=True, enabledSources=['netease'])
         for group in ('', 'group1', 'group2'):

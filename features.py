@@ -261,9 +261,34 @@ class FeatureCommands:
             raise api.ApiError("QQ 音源已关闭")
         if not chosen and not cfg.get("qqEnabled", True):
             return await self._api.search_songs(keyword, page_size=size, user_key=uid, sources=enabled) if enabled else []
-        songs = await self._api.search_songs(keyword, page_size=size, user_key=uid, source=(chosen if chosen != "qq" else ""),
-                                      fill=bool(fill and not chosen and enabled and cfg.get("extraSources", True)))
-        return [s for s in songs if not s.get("source") or s["source"] == "qq" or s["source"] in enabled]
+        supplement = fill and not source and enabled and cfg.get("extraSources", True)
+        primary = self._api.search_songs(
+            keyword, page_size=size, user_key=uid, source=chosen if chosen != "qq" else "",
+            fill=bool(supplement and chosen in ("", "qq", None)),
+        )
+        others = [p for p in enabled if p != chosen] if supplement and chosen and chosen != "qq" else []
+
+        async def extra_rows():
+            if not others:
+                return []
+            try:
+                return await self._api.search_songs(keyword, page_size=5, user_key=uid,
+                                                    sources=others, local=False)
+            except Exception as exc:
+                self._log_warn(f"补充曲搜索失败（{type(exc).__name__}），保留主音源结果")
+                return []
+
+        songs, extra = await asyncio.gather(primary, extra_rows())
+        rows = [s for s in songs if not s.get("source") or s["source"] == "qq" or s["source"] in enabled]
+        if not rows:
+            return []
+        seen = {s.get("songmid") for s in rows}
+        for row in extra[:5]:
+            mid = row.get("songmid")
+            if mid and mid not in seen and not row.get("local") and row.get("source") in others:
+                rows.append(dict(row, index=len(rows) + 1))
+                seen.add(mid)
+        return rows
 
     def _enabled_sources(self):
         cfg = self._cfg()
@@ -469,10 +494,12 @@ class FeatureCommands:
 
         cfg = self._cfg()
         play = await self._resolve_play(song, cfg, self._user_key(event))
-        await self._send_detail_card(event, song, play, source=reason, mv_vid=play.get("mvVid") or "")
+        detail = await self._send_detail_card(event, song, play, source=reason, mv_vid=play.get("mvVid") or "")
         if play.get("url"):
             await deliver_song(self, event, song, play, cfg=cfg, plugin_dir=str(self._data_dir),
                                options={"skipTextInfo": True})
+        if detail:
+            await self._send_player(event, song)
 
     async def _song_arg(self, event, arg):
         if not arg or re.fullmatch(r"[1-9]\d?", arg):

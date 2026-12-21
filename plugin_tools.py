@@ -315,7 +315,7 @@ class QQMusicTools:
             "quality": text("quality"),
         }
 
-    async def _search(self, event, keyword, source, limit):
+    async def _search(self, event, keyword, source, limit, *, fill=True):
         if source == "local":
             body = api.unwrap_data(
                 await api.for_plugin(self.plugin).request(
@@ -355,7 +355,7 @@ class QQMusicTools:
             return songs
         return (
             await self.plugin._search(
-                event, keyword, size=limit, source=source, fill=not source
+                event, keyword, size=limit, source=source, fill=fill and not source
             )
         )[:limit]
 
@@ -432,7 +432,7 @@ class QQMusicTools:
                 )
             songs = cached["songs"]
         else:
-            songs = await self._search(event, term, chosen, n)
+            songs = await self._search(event, term, chosen, n, fill=False)
         if n > len(songs):
             raise ToolInputError(
                 "NO_SONG", "没有该序号的歌曲，请先搜索并确认选择。"

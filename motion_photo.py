@@ -74,7 +74,7 @@ async def animate(page, target: Path):
 
     async def snapshot(rect):
         shot = await session.send("Page.captureScreenshot", {
-            "clip": rect, "format": "png", "captureBeyondViewport": True,
+            "clip": rect, "format": "png", "captureBeyondViewport": rect is not area,
             "optimizeForSpeed": True,
         })
         return shot["data"]
@@ -85,6 +85,10 @@ async def animate(page, target: Path):
         base = await snapshot(region["base"])
         (work / "base.png").write_bytes(base64.b64decode(base))
         await page.evaluate("s => window.qqmAtlas(s)", base)
+        # Keep the whole atlas onscreen instead of resizing the surface on every capture.
+        await session.send("Emulation.setDeviceMetricsOverride", {
+            "width": area["width"], "height": area["height"], "deviceScaleFactor": 1, "mobile": False,
+        })
         for i in range(60 // batch):
             await page.evaluate("offset => window.qqmBatch(offset)", i * batch)
             (work / f"{i}.png").write_bytes(base64.b64decode(await snapshot(area)))

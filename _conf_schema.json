@@ -41,6 +41,30 @@
     "description": "点歌列表最大显示条数（1-20）",
     "default": 10
   },
+  "primaryProvider": {
+    "type": "string",
+    "description": "全局主提供商（主人设置，私聊/群聊/MCP默认点歌与排行榜共用）",
+    "default": "",
+    "options": [
+      "",
+      "qq",
+      "netease",
+      "kugou",
+      "bilibili",
+      "qishui",
+      "kuwo",
+      "migu",
+      "youtube",
+      "apple",
+      "subsonic"
+    ],
+    "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/B站/汽水/酷我/咪咕/YouTube/Apple/Navidrome。其他音源需配置 enabledSources；服务器凭据仅在配套API配置。"
+  },
+  "extraSources": {
+    "type": "bool",
+    "description": "点歌列表允许补充其他启用的音源",
+    "default": true
+  },
   "quality": {
     "type": "string",
     "description": "QQ 音乐最高播放音质",
@@ -70,231 +94,6 @@
       "atmos_master 臻品母带4.0"
     ],
     "hint": "auto 自动匹配歌曲最高可用音质并逐级降级；其余为指定最高档位。也可用指令 #qqmQQ音质 <档位> 修改。"
-  },
-  "qualityFallback": {
-    "type": "bool",
-    "description": "音质自动降级（逐级降档直至拿到可用链接）",
-    "default": true
-  },
-  "sendNativeCard": {
-    "type": "bool",
-    "description": "发送 OneBot 原生音乐卡片（go-cqhttp 风格，部分协议支持）",
-    "default": false
-  },
-  "sendCustomCard": {
-    "type": "bool",
-    "description": "发送自定义音乐卡片（部分协议支持）",
-    "default": false
-  },
-  "sendVocal": {
-    "type": "bool",
-    "description": "以语音消息方式发送音频",
-    "default": true
-  },
-  "uploadFile": {
-    "type": "bool",
-    "description": "以群/好友文件方式发送音频",
-    "default": true
-  },
-  "tempDir": {
-    "type": "string",
-    "description": "媒体临时路径（相对 AstrBot 插件数据目录）",
-    "default": "tmp"
-  },
-  "downloadTimeout": {
-    "type": "int",
-    "description": "音频下载超时（毫秒）",
-    "default": 90000
-  },
-  "keepFileSec": {
-    "type": "int",
-    "description": "临时文件保留秒数（0 表示立即删除）",
-    "default": 60
-  },
-  "identifyPrefix": {
-    "type": "string",
-    "description": "识别提示前缀",
-    "default": "识别："
-  },
-  "qrLoginEnable": {
-    "type": "bool",
-    "description": "允许使用 #qqm登录 扫码登录命令",
-    "default": true
-  },
-  "qqofficialAdapt": {
-    "type": "bool",
-    "description": "QQ 官方消息合并与媒体适配",
-    "default": true
-  },
-  "pickMediaStyle": {
-    "type": "string",
-    "description": "卡片播放设备",
-    "hint": "vinyl 黑胶唱片 / cd 光盘 / cassette 磁带，三选一，应用于点歌列表、详情和歌词播放器",
-    "default": "vinyl",
-    "options": ["vinyl", "cd", "cassette"]
-  },
-  "cardOutputMode": {
-    "type": "bool",
-    "description": "实况照片",
-    "hint": "默认关闭，关闭时发送静态照片。开启需 HTML 渲染和支持 libx264 的 FFmpeg；生成失败回退静态照片，聊天平台压缩可能丢失动效。",
-    "default": false
-  },
-  "renderPlayerCard": {
-    "type": "bool",
-    "description": "歌曲详情卡后追加封面歌词播放器卡片",
-    "default": true
-  },
-  "renderListCard": {
-    "type": "bool",
-    "description": "将点歌/列表结果渲染为图片卡片（关闭则纯文本）",
-    "default": true
-  },
-  "sendTextInfo": {
-    "type": "bool",
-    "description": "投递音频时附带文本信息（歌名/歌手/音质）",
-    "default": true
-  },
-  "localLibrary": {
-    "type": "bool",
-    "description": "允许 API 本地曲库",
-    "default": true
-  },
-  "unlockV2": {
-    "type": "bool",
-    "description": "？？？",
-    "hint": "🎁 惊喜彩蛋，打开并保存试试。",
-    "default": false
-  },
-  "qqEnabled": {
-    "type": "bool",
-    "description": "启用 QQ 音乐",
-    "default": true
-  },
-  "enabledSources": {
-    "type": "list",
-    "description": "第三方音源 ID",
-    "default": [],
-    "hint": "可选：netease、kuwo、bilibili、kugou、qishui、migu、youtube、apple、jiosaavn、audius、subsonic（Navidrome/OpenSubsonic）"
-  },
-  "defaultPickSong": {
-    "type": "bool",
-    "description": "去掉 qqm 前缀",
-    "hint": "开启后，所有 #qqm 命令都可省略 qqm，例如 #点歌 晴天、#歌词 晴天、#帮助。原写法仍可用，权限不变。默认关闭，避免与其他插件冲突。",
-    "default": false
-  },
-  "extraSources": {
-    "type": "bool",
-    "description": "点歌列表允许补充其他启用的音源",
-    "default": true
-  },
-  "resolveExternal": {
-    "type": "bool",
-    "description": "解析 Spotify / Apple Music 分享",
-    "default": true
-  },
-  "publicAccount": {
-    "type": "string",
-    "description": "公共播放账号槽（空为最近一次管理员登录）",
-    "default": ""
-  },
-  "forceMasterAccount": {
-    "type": "bool",
-    "description": "公共播放使用管理员账号槽",
-    "default": true
-  },
-  "lastLoginUserKey": {
-    "type": "string",
-    "description": "最近管理员登录账号槽（插件维护）",
-    "default": ""
-  },
-  "uiTheme": {
-    "type": "string",
-    "description": "卡片主题色",
-    "default": "classic",
-    "options": [
-      "classic",
-      "apple",
-      "nebula",
-      "multi"
-    ]
-  },
-  "uiDark": {
-    "type": "string",
-    "description": "卡片颜色模式",
-    "default": "浅色",
-    "options": [
-      "浅色",
-      "深色",
-      "自动"
-    ]
-  },
-  "uiTimeColor": {
-    "type": "bool",
-    "description": "主题底色跟随时间段（清晨/白天/黄昏/夜晚；仅 2.0 主题生效）",
-    "default": true
-  },
-  "renderEngine": {
-    "type": "string",
-    "description": "卡片渲染引擎（html 与 Yunzai/Karin 同源；缺少浏览器时自动回退 pillow）",
-    "default": "html",
-    "options": [
-      "html",
-      "pillow"
-    ]
-  },
-  "imageFormat": {
-    "type": "string",
-    "description": "静态照片格式（实况固定为 JPG）",
-    "default": "jpeg",
-    "options": [
-      "jpeg",
-      "png"
-    ]
-  },
-  "previewSec": {
-    "type": "int",
-    "description": "试听秒数（5–60 秒）",
-    "default": 30
-  },
-  "subScanHours": {
-    "type": "int",
-    "description": "歌手订阅扫描间隔（小时，0 关闭）",
-    "default": 6
-  },
-  "subMaxPerGroup": {
-    "type": "int",
-    "description": "每会话订阅上限",
-    "default": 10
-  },
-  "scheduleMaxPerGroup": {
-    "type": "int",
-    "description": "每会话定时播放上限",
-    "default": 10
-  },
-  "statsEnable": {
-    "type": "bool",
-    "description": "统计本地播放记录（仅成功投递）",
-    "default": true
-  },
-  "statsKeepDays": {
-    "type": "int",
-    "description": "本地播放记录保留天数",
-    "default": 60
-  },
-  "statsMaxUsersPerGroup": {
-    "type": "int",
-    "description": "每会话最多记录用户数",
-    "default": 100
-  },
-  "medalEnable": {
-    "type": "bool",
-    "description": "勋章只读查询",
-    "default": true
-  },
-  "medalActID": {
-    "type": "string",
-    "description": "QQ 音乐活动 ID（可选）",
-    "default": ""
   },
   "neteaseQuality": {
     "type": "string",
@@ -450,6 +249,230 @@
       "auto 自动适配"
     ]
   },
+  "qualityFallback": {
+    "type": "bool",
+    "description": "音质自动降级（逐级降档直至拿到可用链接）",
+    "default": true
+  },
+  "sendNativeCard": {
+    "type": "bool",
+    "description": "发送 OneBot 原生音乐卡片（go-cqhttp 风格，部分协议支持）",
+    "default": false
+  },
+  "sendCustomCard": {
+    "type": "bool",
+    "description": "发送自定义音乐卡片（部分协议支持）",
+    "default": false
+  },
+  "sendVocal": {
+    "type": "bool",
+    "description": "以语音消息方式发送音频",
+    "default": true
+  },
+  "uploadFile": {
+    "type": "bool",
+    "description": "以群/好友文件方式发送音频",
+    "default": true
+  },
+  "tempDir": {
+    "type": "string",
+    "description": "媒体临时路径（相对 AstrBot 插件数据目录）",
+    "default": "tmp"
+  },
+  "downloadTimeout": {
+    "type": "int",
+    "description": "音频下载超时（毫秒）",
+    "default": 90000
+  },
+  "keepFileSec": {
+    "type": "int",
+    "description": "临时文件保留秒数（0 表示立即删除）",
+    "default": 60
+  },
+  "identifyPrefix": {
+    "type": "string",
+    "description": "识别提示前缀",
+    "default": "识别："
+  },
+  "qrLoginEnable": {
+    "type": "bool",
+    "description": "允许使用 #qqm登录 扫码登录命令",
+    "default": true
+  },
+  "qqofficialAdapt": {
+    "type": "bool",
+    "description": "QQ 官方消息合并与媒体适配",
+    "default": true
+  },
+  "pickMediaStyle": {
+    "type": "string",
+    "description": "卡片播放设备",
+    "hint": "vinyl 黑胶唱片 / cd 光盘 / cassette 磁带，三选一，应用于点歌列表、详情和歌词播放器",
+    "default": "vinyl",
+    "options": [
+      "vinyl",
+      "cd",
+      "cassette"
+    ]
+  },
+  "cardOutputMode": {
+    "type": "bool",
+    "description": "实况照片",
+    "hint": "默认关闭，关闭时发送静态照片。开启需 HTML 渲染和支持 libx264 的 FFmpeg；生成失败回退静态照片，聊天平台压缩可能丢失动效。",
+    "default": false
+  },
+  "renderPlayerCard": {
+    "type": "bool",
+    "description": "歌曲详情卡后追加封面歌词播放器卡片",
+    "default": true
+  },
+  "renderListCard": {
+    "type": "bool",
+    "description": "将点歌/列表结果渲染为图片卡片（关闭则纯文本）",
+    "default": true
+  },
+  "sendTextInfo": {
+    "type": "bool",
+    "description": "投递音频时附带文本信息（歌名/歌手/音质）",
+    "default": true
+  },
+  "localLibrary": {
+    "type": "bool",
+    "description": "允许 API 本地曲库",
+    "default": true
+  },
+  "unlockV2": {
+    "type": "bool",
+    "description": "？？？",
+    "hint": "🎁 惊喜彩蛋，打开并保存试试。",
+    "default": false
+  },
+  "qqEnabled": {
+    "type": "bool",
+    "description": "启用 QQ 音乐",
+    "default": true
+  },
+  "enabledSources": {
+    "type": "list",
+    "description": "第三方音源 ID",
+    "default": [],
+    "hint": "可选：netease、kuwo、bilibili、kugou、qishui、migu、youtube、apple、jiosaavn、audius、subsonic（Navidrome/OpenSubsonic）"
+  },
+  "defaultPickSong": {
+    "type": "bool",
+    "description": "去掉 qqm 前缀",
+    "hint": "开启后，所有 #qqm 命令都可省略 qqm，例如 #点歌 晴天、#歌词 晴天、#帮助。原写法仍可用，权限不变。默认关闭，避免与其他插件冲突。",
+    "default": false
+  },
+  "resolveExternal": {
+    "type": "bool",
+    "description": "解析 Spotify / Apple Music 分享",
+    "default": true
+  },
+  "publicAccount": {
+    "type": "string",
+    "description": "公共播放账号槽（空为最近一次管理员登录）",
+    "default": ""
+  },
+  "forceMasterAccount": {
+    "type": "bool",
+    "description": "公共播放使用管理员账号槽",
+    "default": true
+  },
+  "lastLoginUserKey": {
+    "type": "string",
+    "description": "最近管理员登录账号槽（插件维护）",
+    "default": ""
+  },
+  "uiTheme": {
+    "type": "string",
+    "description": "卡片主题色",
+    "default": "classic",
+    "options": [
+      "classic",
+      "apple",
+      "nebula",
+      "multi"
+    ]
+  },
+  "uiDark": {
+    "type": "string",
+    "description": "卡片颜色模式",
+    "default": "浅色",
+    "options": [
+      "浅色",
+      "深色",
+      "自动"
+    ]
+  },
+  "uiTimeColor": {
+    "type": "bool",
+    "description": "主题底色跟随时间段（清晨/白天/黄昏/夜晚；仅 2.0 主题生效）",
+    "default": true
+  },
+  "renderEngine": {
+    "type": "string",
+    "description": "卡片渲染引擎（html 与 Yunzai/Karin 同源；缺少浏览器时自动回退 pillow）",
+    "default": "html",
+    "options": [
+      "html",
+      "pillow"
+    ]
+  },
+  "imageFormat": {
+    "type": "string",
+    "description": "静态照片格式（实况固定为 JPG）",
+    "default": "jpeg",
+    "options": [
+      "jpeg",
+      "png"
+    ]
+  },
+  "previewSec": {
+    "type": "int",
+    "description": "试听秒数（5–60 秒）",
+    "default": 30
+  },
+  "subScanHours": {
+    "type": "int",
+    "description": "歌手订阅扫描间隔（小时，0 关闭）",
+    "default": 6
+  },
+  "subMaxPerGroup": {
+    "type": "int",
+    "description": "每会话订阅上限",
+    "default": 10
+  },
+  "scheduleMaxPerGroup": {
+    "type": "int",
+    "description": "每会话定时播放上限",
+    "default": 10
+  },
+  "statsEnable": {
+    "type": "bool",
+    "description": "统计本地播放记录（仅成功投递）",
+    "default": true
+  },
+  "statsKeepDays": {
+    "type": "int",
+    "description": "本地播放记录保留天数",
+    "default": 60
+  },
+  "statsMaxUsersPerGroup": {
+    "type": "int",
+    "description": "每会话最多记录用户数",
+    "default": 100
+  },
+  "medalEnable": {
+    "type": "bool",
+    "description": "勋章只读查询",
+    "default": true
+  },
+  "medalActID": {
+    "type": "string",
+    "description": "QQ 音乐活动 ID（可选）",
+    "default": ""
+  },
   "renderFontPath": {
     "type": "string",
     "description": "自定义本地字体路径（空为内置 Noto Sans SC）",
@@ -481,25 +504,6 @@
     "type": "bool",
     "description": "允许 MCP 发送歌曲与 MV",
     "default": true
-  },
-  "primaryProvider": {
-    "type": "string",
-    "description": "全局主提供商（主人设置，私聊/群聊/MCP默认点歌与排行榜共用）",
-    "default": "",
-    "options": [
-      "",
-      "qq",
-      "netease",
-      "kugou",
-      "bilibili",
-      "qishui",
-      "kuwo",
-      "migu",
-      "youtube",
-      "apple",
-      "subsonic"
-    ],
-    "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/B站/汽水/酷我/咪咕/YouTube/Apple/Navidrome。其他音源需配置 enabledSources；服务器凭据仅在配套API配置。"
   },
   "mcpAutoConnect": {
     "type": "bool",

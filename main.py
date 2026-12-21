@@ -588,7 +588,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 event,
                 {**session, "lastMvVid": mv_vid},
             )
-        await self._send_detail_card(event, song, play, source="点歌", mv_vid=mv_vid)
+        detail = await self._send_detail_card(event, song, play, source="点歌", mv_vid=mv_vid)
         if not play.get("url"):
             if (cfg.get("sendNativeCard") and song.get("songid")
                     and (song.get("source") or "qq") == "qq"
@@ -605,6 +605,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             plugin_dir=PLUGIN_DIR,
             options=_SKIP_TEXT,
         )
+        if detail:
+            await self._send_player(event, song)
         event.stop_event()
 
     async def _expand_recommend(self, event: AstrMessageEvent, session: dict, n: int):
@@ -694,7 +696,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             song = lst[0]
             user_key = self._user_key(event)
             play = await self._resolve_play(song, cfg, user_key)
-            await self._send_detail_card(
+            detail = await self._send_detail_card(
                 event, song, play, source="播放", mv_vid=play.get("mvVid") or ""
             )
             if not play.get("url"):
@@ -713,6 +715,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                 plugin_dir=PLUGIN_DIR,
                 options=_SKIP_TEXT,
             )
+            if detail:
+                await self._send_player(event, song)
         except Exception as err:
             await self._reply(event, f"播放失败：{err}")
         event.stop_event()
@@ -759,15 +763,16 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             if play.get("url")
             else f"获取播放链接失败{('：' + play['error']) if play.get('error') else ''}\n请 #qqm登录"
         ) + (f" · 🎬 该曲有 MV：#qqmMV 播放/下载 直接操作" if mv_vid else "")
-        note = (play.get("raw") or {}).get("qualityNote") or ""
+        note = play["raw"].get("qualityNote") if isinstance(play.get("raw"), dict) else ""
         if note:
             card_data["tip"] = note
         url = await self._render_card(event, card_data, "qqmusic-detail")
         if url:
             try:
                 await self._send_chain(event, Image.fromFileSystem(url))
-                await self._send_player(event, song)
-                return
+                if not play.get("url"):
+                    await self._reply(event, "未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。")
+                return True
             except Exception as exc:
                 self._log_warn(f"详情图片投递失败（{type(exc).__name__}），回退文本")
         await self._reply(
@@ -2068,13 +2073,12 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             if play.get("url")
             else (fail_hint or "未获取到播放链接")
         )
-        note = (play.get("raw") or {}).get("qualityNote") or ""
+        note = play["raw"].get("qualityNote") if isinstance(play.get("raw"), dict) else ""
         if note:
             card_data["tip"] = note
         url = await self._render_card(event, card_data, "qqmusic-detail")
         if url:
             await self._send_chain(event, Image.fromFileSystem(url))
-            await self._send_player(event, song)
         else:
             text_block = [
                 f"{prefix}QQ音乐 · 解析下载中",
@@ -2095,6 +2099,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             plugin_dir=PLUGIN_DIR,
             options=_SKIP_ALL,
         )
+        if url:
+            await self._send_player(event, song)
         return True
 
     async def _card_to_song(self, card: dict, user_key: str = "") -> dict | None:
