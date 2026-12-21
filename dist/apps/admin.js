@@ -40,7 +40,7 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
                     permission: 'master',
                 },
                 {
-                    // 点歌增强开关：接管无前缀 #点歌 / 其它平台补充曲 / 一起听（及其自动同步）
+                    // 点歌增强开关：去掉 qqm 前缀 / 其它平台补充曲 / 一起听（及其自动同步）
                     reg: '^#?(qq|QQ)m\\s*(默认点歌|补充曲|一起听同步|一起听)\\s*(开启|关闭|开|关)$',
                     fnc: 'toggleExtra',
                     permission: 'master',
@@ -135,7 +135,7 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
             `音质: ${c.quality}（自动降级: ${c.qualityFallback !== false}）  列表: ${c.maxList}`,
             `语音: ${c.sendVocal}  群文件: ${c.uploadFile}`,
             `原生卡: ${c.sendNativeCard}  自定义卡: ${c.sendCustomCard}`,
-            `默认点歌: ${c.defaultPickSong === true ? '开' : '关'}（接管无前缀 #点歌）  补充曲: ${c.extraSources !== false ? '开' : '关'}（其它平台免费曲）`,
+            `去掉 qqm 前缀: ${c.defaultPickSong === true ? '开' : '关'}  补充曲: ${c.extraSources !== false ? '开' : '关'}（其它平台免费曲）`,
             `一起听: ${c.togetherEnable === true ? '开' : '关'}${c.togetherEnable === true ? `（点歌后自动同步 ${c.togetherAuto === true ? '开' : '关'}）` : ''}`,
             `界面: ${themeNow.manifest.name}（${themeNow.id} · ${themeNow.useTimeColor ? `${TIME_LABEL[themeNow.period] || themeNow.period}配色` : '固定配色'} · ${themeNow.dark ? '深色' : '浅色'}${themeNow.darkPref === 'auto' ? '·跟随时间' : ''}）${themeNow.fallback ? ` ⚠️ 配置的主题「${themeNow.requested}」不存在，已回落` : ''}`,
             '',
@@ -146,7 +146,7 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
             '#qqm绑定 qqmusic://...  （DeepLink 导入）',
             '#qqm api <地址>   （设置 API 地址）',
             '#qqm 开启点歌 / #qqm 关闭解析',
-            '#qqm 默认点歌 开/关   接管无前缀「#点歌」',
+            '#qqm 默认点歌 开/关   所有命令可省略 qqm',
             '#qqm 补充曲 开/关     其它平台免费曲补进列表',
             '#qqm 一起听 开/关     启用群里的一起听（仅 ICQQ）',
             '#qqm 一起听同步 开/关 点歌后自动同步进一起听',
@@ -196,10 +196,10 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
                     : { togetherEnable: on };
         Config.mergeConfig('qqmusic', patch);
         const texts = {
-            默认点歌: () => `已${on ? '开启' : '关闭'}「接管无前缀 #点歌」` +
+            默认点歌: () => `已${on ? '开启' : '关闭'}「去掉 qqm 前缀」` +
                 (on
-                    ? '\n现在发送「#点歌 关键词」由本插件处理（若其它点歌插件优先级更高，仍可能被它们先接走）'
-                    : '\n不加 #qqm 前缀的点歌交还给其它插件'),
+                    ? '\n所有 #qqm 命令均可省略 qqm，例如 #点歌 晴天、#歌词 晴天、#帮助。原写法仍可用。'
+                    : '\n已恢复原来的命令格式'),
             补充曲: () => `已${on ? '开启' : '关闭'}「其它平台补充曲」` +
                 (on
                     ? '\n点歌列表尾部会追加网易云/酷我的免费曲（128k，可用 #qqm听序号 播放）'

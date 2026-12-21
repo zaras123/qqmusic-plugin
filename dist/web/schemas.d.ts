@@ -40,6 +40,7 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
 } | {
     required?: undefined;
     field: string;
@@ -55,6 +56,7 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
 } | {
     required?: undefined;
     field: string;
@@ -73,11 +75,13 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
 } | {
     required?: undefined;
     field: string;
     label: string;
     component: string;
+    defaultValue?: undefined;
     bottomHelpMessage?: undefined;
     componentProps?: undefined;
 } | {
@@ -97,6 +101,7 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
     bottomHelpMessage?: undefined;
 } | {
     required?: undefined;
@@ -104,6 +109,7 @@ export declare function buildSchemas(): ({
     label: string;
     component: string;
     bottomHelpMessage: string;
+    defaultValue?: undefined;
     componentProps?: undefined;
 } | {
     required?: undefined;
@@ -119,6 +125,7 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
     bottomHelpMessage?: undefined;
 } | {
     required?: undefined;
@@ -135,6 +142,7 @@ export declare function buildSchemas(): ({
         options?: undefined;
     };
     bottomHelpMessage: string;
+    defaultValue?: undefined;
 } | {
     required?: undefined;
     field: string;
@@ -150,6 +158,7 @@ export declare function buildSchemas(): ({
         step?: undefined;
         options?: undefined;
     };
+    defaultValue?: undefined;
 } | {
     required?: undefined;
     field: string;
@@ -165,6 +174,7 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
 } | {
     required?: undefined;
     field: string;
@@ -180,6 +190,7 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
 } | {
     required?: undefined;
     field: string;
@@ -194,6 +205,7 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
     bottomHelpMessage?: undefined;
 } | {
     required?: undefined;
@@ -213,8 +225,18 @@ export declare function buildSchemas(): ({
         min?: undefined;
         max?: undefined;
     };
+    defaultValue?: undefined;
 } | {
     required?: undefined;
+    field: string;
+    label: string;
+    component: string;
+    defaultValue: boolean;
+    bottomHelpMessage: string;
+    componentProps?: undefined;
+} | {
+    required?: undefined;
+    defaultValue?: undefined;
     field: string;
     label: string;
     bottomHelpMessage: string;
@@ -233,6 +255,7 @@ export declare function buildSchemas(): ({
     };
 } | {
     required?: undefined;
+    defaultValue?: undefined;
     bottomHelpMessage?: undefined;
     field: string;
     label: string;
@@ -248,6 +271,7 @@ export declare function buildSchemas(): ({
     };
 } | {
     required?: undefined;
+    defaultValue?: undefined;
     bottomHelpMessage?: undefined;
     field: string;
     label: string;

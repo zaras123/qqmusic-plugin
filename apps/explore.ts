@@ -16,7 +16,7 @@ import {
 } from '../utils/api.js'
 import { setSession } from '../utils/session.js'
 import { formatSongList } from '../utils/format.js'
-import { getCfg, replyCardOrText, replyListCardOrText } from '../utils/common.js'
+import { getCfg, replyCardOrText, replyListCardOrText, replyWithButtons } from '../utils/common.js'
 import { logError } from '../utils/log.js'
 
 export class qqmusicExplore extends (await loadPluginBase()) {
@@ -85,7 +85,7 @@ export class qqmusicExplore extends (await loadPluginBase()) {
         }
       }
 
-      await e.reply(formatSongList(result.list, title))
+      await replyWithButtons(e, formatSongList(result.list, title), result.list.length)
       // 额外展示歌手信息
       try {
         const desc = await singerDesc(singer.singermid, userKey)
@@ -141,7 +141,7 @@ export class qqmusicExplore extends (await loadPluginBase()) {
         }
       }
 
-      await e.reply(formatSongList(result.list, title))
+      await replyWithButtons(e, formatSongList(result.list, title), result.list.length)
       if (alb.publicTime) {
         await e.reply(`发行时间：${alb.publicTime}`)
       }
@@ -182,7 +182,7 @@ export class qqmusicExplore extends (await loadPluginBase()) {
         if (ok) return true
       }
 
-      await e.reply(formatSongList(songs, title))
+      await replyWithButtons(e, formatSongList(songs, title), songs.length)
     } catch (err) {
       logError(`歌单搜索失败: ${err.message}`)
       await e.reply('歌单搜索失败，请稍后重试')

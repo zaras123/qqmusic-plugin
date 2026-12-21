@@ -240,6 +240,7 @@ const samples = {
     ],
   },
   'qqmusic-list': {
+    pickMediaStyle: 'vinyl',
     keyword: '起风了',
     total: 5,
     quality: 'FLAC',
@@ -413,6 +414,7 @@ const samples = {
     ],
   },
   'qqmusic-detail': {
+    pickMediaStyle: 'vinyl',
     // 详情卡的字段照抄 utils/card-data.js 的 buildDetailCardData() 输出。
     //
     // 这里画的是**外源曲**那一版：2.0 的立意就是"这首歌来自哪家"，而 QQ 绿正好等于

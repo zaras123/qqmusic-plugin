@@ -1,0 +1,175 @@
+.qm-sleeve {
+  position:relative; flex:none; aspect-ratio:1.42;
+}
+.qm-mini {width:56px}
+.qm-large {width:112px}
+[data-theme=apple] .qm-large {width:134px}
+
+/* The 0.96-diameter record sits behind a square sleeve; 0.42 is visible. */
+.qm-record {
+  position:absolute; right:0; top:2%; height:96%; aspect-ratio:1; border-radius:50%;
+  background:
+    repeating-radial-gradient(circle closest-side,transparent 0 4%,#ffffff26 4.4% 5%,#09091366 5.4% 7%),
+    repeating-conic-gradient(from 10deg,#0a0b12,#444550 41deg,#161721 60deg,#090b12 88deg,#656775 125deg,#191923 144deg,#0a0b12 180deg);
+  box-shadow:inset 0 0 0 1px #10111b,0 1px 3px #11182b55;
+}
+.qm-record:before {
+  content:"";position:absolute;inset:9%;border-radius:50%;
+  border:1px solid #ffffff20;box-shadow:inset 0 0 0 1px #12142166;
+}
+.qm-sticker,.qm-jacket {position:absolute;overflow:hidden;background:#f5f8fb}
+.qm-sticker {
+  inset:25%;border-radius:50%;box-shadow:0 0 0 1px #fefeff60,0 0 0 2px #11121a;
+}
+.qm-sleeve {filter:drop-shadow(0 2px 2px #14213b26)}
+.qm-sticker:after {
+  content:"";position:absolute;inset:36%;border-radius:50%;
+  background:radial-gradient(circle closest-side,#0b0d16 44%,transparent 51%),
+    conic-gradient(#a4adbf,#fff,#99a5bb,#f6f9ff,#a4adbf);
+  box-shadow:0 0 0 .6px #141725a8;
+}
+.qm-jacket {
+  inset:0 auto 0 0;aspect-ratio:1;border-radius:7% 4% 4% 7%;
+  /* The spindle is 6% inside the sleeve. Cut through the whole jacket, including the artwork. */
+  -webkit-mask-image:radial-gradient(circle farthest-side at 100% 50%,transparent 16.5%,#000 17.5%);
+  mask-image:radial-gradient(circle farthest-side at 100% 50%,transparent 16.5%,#000 17.5%);
+}
+.qm-sleeve img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.qm-sleeve img:first-child {padding:6%;object-fit:contain}
+.qm-jacket:after {
+  content:"";position:absolute;inset:0;border-radius:inherit;
+  background:linear-gradient(90deg,#ffffff3b,#0002 3%,#fff4 5%,transparent 7%),
+    linear-gradient(135deg,#ffffff27,transparent 45%);
+  box-shadow:inset 0 0 0 1px #ffffff35;
+}
+
+/* Transparent jewel case with a fixed, album-printed disc. */
+.qm-sleeve[data-media="cd"] {
+  aspect-ratio:1.08;border-radius:4%;
+  background:linear-gradient(135deg,#ffffffed,#c9d9ebaa 40%,#ffffffb3 75%,#a7bfd990);
+  box-shadow:inset 0 0 0 1px #ffffffee,0 0 0 .7px #7e91ab73,0 2px 4px #33476b30;
+}
+.qm-sleeve[data-media="cd"] .qm-record {
+  top:4%;right:4%;height:92%;
+  background:repeating-conic-gradient(from 15deg,#a7b7cb,#edffff 18deg,#9de5f8 30deg,#c3aaff 42deg,
+      #ffacd9 51deg,#ffe798 63deg,#aeffdd 74deg,#f9ffff 88deg,#9aaecb 119deg,#f9fcff 148deg,#a7b7cb 180deg);
+  box-shadow:inset 0 0 0 1px #fffa,0 0 0 .7px #7385a7aa,0 2px 3px #35557540;
+}
+.qm-sleeve[data-media="cd"] .qm-record:before {inset:3%;border-color:#fff9;box-shadow:none}
+.qm-sleeve[data-media="cd"] .qm-sticker {inset:7%;box-shadow:0 0 0 1px #fff9}
+.qm-sleeve[data-media="cd"] .qm-sticker:after {
+  inset:37%;background:radial-gradient(circle closest-side,#faffff 0 17%,#8495ac 22%,#d5e4ef 33%,#fff 38%,#aebcd8a6 44% 79%,#f6fcff 84%,#71839d 89%,#ffffffcf 95%);
+}
+.qm-sleeve[data-media="cd"] .qm-jacket {
+  inset:0;aspect-ratio:auto;background:transparent;border-radius:inherit;
+  mask-image:none;-webkit-mask-image:none;
+}
+.qm-sleeve[data-media="cd"] .qm-jacket img {display:none}
+.qm-sleeve[data-media="cd"] .qm-jacket:after {
+  background:linear-gradient(90deg,#b2c3d8df,#ffffffbd 4%,#48597386 7%,#ffffffce 9%,transparent 10%),
+    linear-gradient(130deg,#fff1 25%,#fff4 26%,transparent 46%);
+}
+/* Cassette shell, printed label, two toothed hubs and the tape window. */
+.qm-sleeve[data-media="cassette"] {
+  --hub:radial-gradient(circle closest-side,#708098 0 35%,transparent 37% 57%,#edf2f8 60% 77%,#7b8ba2 80%);
+  --teeth:repeating-conic-gradient(#fafcff 0 28deg,#647994 30deg 60deg);
+  aspect-ratio:1.55;border-radius:7% / 10%;
+  background:linear-gradient(145deg,#fffffff5,#f1f7ff88 58%,#fbfdffda);
+  box-shadow:inset 0 0 0 1px #fff,inset 0 -2px 2px #a7b8d46b,0 0 0 .6px #8297b670,0 2px 4px #11284a24;
+}
+.qm-sleeve[data-media="cassette"] .qm-jacket {
+  inset:9% 6% 23%;aspect-ratio:auto;border-radius:5% / 9%;
+  -webkit-mask-image:none;mask-image:none;
+}
+.qm-sleeve[data-media="cassette"] .qm-jacket img:first-child {object-fit:contain;object-position:top;padding:1% 0 21%}
+.qm-sleeve[data-media="cassette"] .qm-jacket:after {
+  background:linear-gradient(transparent 0 81%,#ffffffcf 81% 85%,#e7f5ffab 85% 92%,#b6c9dfaa 92%);
+}
+.qm-sleeve[data-media="cassette"] .qm-record {
+  z-index:1;inset:39% 18% auto;height:30%;width:auto;aspect-ratio:auto;
+  border-radius:18% / 50%;background:#d6e3efb3;
+  box-shadow:0 0 0 1px #edf1f5db,inset 0 1px 2px #485d7f99;
+}
+.qm-sleeve[data-media="cassette"] .qm-record:before,
+.qm-sleeve[data-media="cassette"] .qm-record:after {
+  content:"";position:absolute;inset:8% auto 8% 3%;aspect-ratio:1;border-radius:50%;
+  border:none;box-shadow:none;background:var(--hub),var(--teeth);
+}
+.qm-sleeve[data-media="cassette"] .qm-record:after {left:auto;right:3%}
+.qm-sleeve[data-media="cassette"] .qm-sticker {
+  inset:24% 32%;border-radius:10%;box-shadow:none;
+  background:radial-gradient(circle at -22% 50%,#663f35 0 43%,transparent 45%),
+    radial-gradient(circle at 116% 50%,#5c3d34 0 25%,transparent 27%),#efddc4;
+}
+.qm-sleeve[data-media="cassette"] .qm-sticker img,
+.qm-sleeve[data-media="cassette"] .qm-sticker:after {display:none}
+.qm-sleeve[data-media="cassette"]:after {
+  content:"";position:absolute;inset:82% 17% 0;clip-path:polygon(7% 0,93% 0,100% 100%,0 100%);
+  background:radial-gradient(circle at 18% 56%,#8697a9 0 5%,transparent 6%),
+    radial-gradient(circle at 82% 56%,#8697a9 0 5%,transparent 6%),linear-gradient(#b5c5d99c,#fff9);
+}
+
+/* Physical materials shared by the still and motion frames. */
+.deck .vinyl {
+  background:
+    repeating-radial-gradient(closest-side,#04050999 0 .65px,#ffffff0d .8px 1px,transparent 1.1px 2.3px),
+    repeating-conic-gradient(from var(--groove,12deg),#101117,#292b34 17deg,#585963 27deg,#23252c 41deg,#121216 69deg,#23242b 116deg,#393943 126deg,#131419 137deg,#101117 180deg);
+  box-shadow:0 0 0 1px #111218,0 2px 1px #121319,0 5px 8px #10111b5c,inset 0 0 0 3px #18181d;
+}
+.deck .vinyl:before {
+  inset:5%;border-color:#fff3;box-shadow:inset 0 0 0 3px #0005,inset 0 0 0 14px #ffffff06
+}
+.deck .art {inset:26%;box-shadow:0 0 0 2px #14151a,0 0 0 3px #ffffff24,0 0 0 8px #12131899}
+.deck .art:after {inset:calc(50% - 4px);background:radial-gradient(circle at 34% 22%,white,#969ba6 52%,#3a3c42)}
+.qm-sleeve[data-media="cd"] {
+  border-radius:2.2%;
+  background:
+    repeating-linear-gradient(90deg,#fff8 0 1px,#12171d33 1px 2px) left/6% 100% no-repeat,
+    radial-gradient(circle closest-side at 53% 50%,#324050 86%,#e4eef8 95%,#4b5b6c 96%,transparent 98%),
+    linear-gradient(130deg,#f6f9ffdb,#96a3b59c 58%,#dbe6f5ef);
+  box-shadow:inset 0 0 0 1px #fff9,inset 0 0 0 3px #39465935,0 2px 0 #83919e,0 9px 14px -6px #0203087a
+}
+.qm-sleeve[data-media="cd"] .qm-record {right:3.7%;height:94%;top:3%}
+.qm-sleeve[data-media="cd"] .qm-sticker {inset:5%;border:1px solid #ffffff6b}
+.qm-sleeve[data-media="cd"] .qm-sticker:after {
+  inset:38%;background:radial-gradient(circle closest-side,#2b3440 25%,transparent 26% 44%,#fff 46%,#c6d2dfa8 52% 71%,#ffffffbb 77%,#333a4466 83%,#fff8 88%,#4448 91%),
+  repeating-conic-gradient(#48535f 0 7deg,#cbd6df 8deg 30deg);box-shadow:0 0 0 1px #fff9
+}
+.qm-sleeve[data-media="cassette"] {
+  --screw:radial-gradient(circle closest-side,#454950 0 25%,#939bac 30%,#f3f5f7 64%,#505867 83%,transparent 100%);
+  border-radius:5% / 8%;
+  background:var(--screw) 3% 5%/4% 6.2% no-repeat,var(--screw) 97% 5%/4% 6.2% no-repeat,
+    var(--screw) 3% 95%/4% 6.2% no-repeat,var(--screw) 97% 95%/4% 6.2% no-repeat,
+    repeating-linear-gradient(90deg,#fff3 0 1px,#5c69762e 1px 2px) center 92%/92% 8% no-repeat,
+    linear-gradient(156deg,#fdfefef5,#d9e0eaad 47%,#f6fcffed 85%,#b7c0cbde);
+  box-shadow:inset 0 0 0 1px #fff,inset 0 0 0 3px #a3aebe80,inset 0 0 0 4px #fff9,0 3px 0 #8a929e,0 12px 16px -8px #0008
+}
+.qm-sleeve[data-media="cassette"] .qm-jacket {inset:10% 7% 21%;border-radius:3% / 5%;box-shadow:0 0 0 1px #fff9,0 0 0 2px #313c4b59}
+.qm-sleeve[data-media="cassette"] .qm-jacket:before {
+  content:var(--face,"A");position:absolute;z-index:1;top:6%;left:4%;
+  font:700 11px/1.6 Arial,sans-serif;color:#fff;letter-spacing:.08em;
+  background:#131821db;padding:0 3%;border-left:2px solid #fff9
+}
+.qm-player[data-media="cassette"] .qm-jacket:before {font-size:13px}
+.qm-mini[data-media="cassette"] .qm-jacket:before {font-size:5px}
+.qm-sleeve[data-media="cassette"] .qm-record {
+  inset:36% 17% auto;height:31%;background:linear-gradient(#131620,#3a3c41 78%,#191c23);
+  box-shadow:0 0 0 1px #fff9,0 0 0 3px #13162060,inset 0 2px 6px #0009;
+  --hub:radial-gradient(closest-side,#171b22 0 32%,transparent 35% 53%,#f3f2ed 56% 74%,#969ba0 77%,#262b32 83%);
+  --teeth:repeating-conic-gradient(#f3f2eb 0 24deg,#242731 25deg 60deg)
+}
+.qm-sleeve[data-media="cassette"] .qm-sticker {
+  inset:24% 29%;border-radius:6%;box-shadow:inset 0 1px 3px #000a,0 0 0 1px #adb4bd;
+  background:radial-gradient(circle at -22% 50%,#271d1b 0 var(--left,43%),transparent calc(var(--left,43%) + 2%)),
+    radial-gradient(circle at 116% 50%,#251d1d 0 var(--right,25%),transparent calc(var(--right,25%) + 2%)),#c5c8c1
+}
+.qm-sleeve[data-media="cassette"] .qm-sticker:before {
+  content:"";position:absolute;inset:0;
+  background:repeating-linear-gradient(90deg,transparent 0 8%,#fff9 8% 10%) center top/100% 25% no-repeat,
+    linear-gradient(transparent 72%,#3c2722 72% 82%,transparent 82%)
+}
+.qm-sleeve[data-media="cassette"]:after {
+  background:radial-gradient(circle at 13% 57%,#333a42 0 3%,#f5fbff 3.5% 5%,transparent 5.5%),
+    radial-gradient(circle at 87% 57%,#333a42 0 3%,#f5fbff 3.5% 5%,transparent 5.5%),
+    linear-gradient(100deg,#9aa8ba,#f3f6f9 18%,#ccd6df 76%,#8796a6)
+}

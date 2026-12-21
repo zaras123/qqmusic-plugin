@@ -8,7 +8,7 @@ await loadPluginBase();
 import { topCategory, topDetail, recommendHot, recommendFeed, personalRadio, dailyRecommend, userFavorites, songUrlBest, newSongs as newSongsApi, mvCategory, mvByTag, mvUrl, searchMv, normalizeSearchItem, songlistDetail } from '../utils/api.js';
 import { pickSession, setSession } from '../utils/session.js';
 import { deliverSong } from '../utils/send.js';
-import { getCfg, replyCardOrText, replyListCardOrText } from '../utils/common.js';
+import { getCfg, replyCardOrText, replyListCardOrText, replyWithButtons } from '../utils/common.js';
 import { logError } from '../utils/log.js';
 import { formatSongList } from '../utils/format.js';
 import { replySafe } from '../utils/async.js';
@@ -104,7 +104,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
                 if (ok)
                     return true;
             }
-            await e.reply(formatSongList(songs, match.label));
+            await replyWithButtons(e, formatSongList(songs, match.label), songs.length);
         }
         catch (err) {
             logError(`排行失败: ${err.message}`);
@@ -144,12 +144,12 @@ export class qqmusicChart extends (await loadPluginBase()) {
                     render: renderHotCard,
                     data: buildHotCardData(hotItems),
                     formatText: () => lines.join('\n'),
-                    tag: '推荐卡片',
+                    tag: '推荐卡片', buttonCount: hotItems.length, recommend: true,
                 });
                 if (ok)
                     return true;
             }
-            await e.reply(lines.join('\n'));
+            await replyWithButtons(e, lines.join('\n'), Math.min(list.length, 15), true);
         }
         catch (err) {
             logError(`推荐失败: ${err.message}`);
@@ -192,7 +192,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
             }
             const title = detail.dissname || pl.title || pl.dissname || '推荐歌单';
             await setSession(scope, { type: 'playlist', data: songs, user_id: e.user_id, title });
-            await e.reply(formatSongList(songs, title));
+            await replyWithButtons(e, formatSongList(songs, title), songs.length);
         }
         catch (err) {
             logError(`推荐歌单打开失败: ${err.message}`);
@@ -248,7 +248,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
                 return true;
             }
             await setSession(scope, { type: 'radio', data: songs, user_id: e.user_id, title: '个性电台' });
-            await e.reply(formatSongList(songs, '个性电台'));
+            await replyWithButtons(e, formatSongList(songs, '个性电台'), songs.length);
         }
         catch (err) {
             logError(`电台失败: ${err.message}`);
@@ -271,7 +271,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
                 return true;
             }
             await setSession(scope, { type: 'daily', data: songs, user_id: e.user_id, title: title || '每日推荐' });
-            await e.reply(formatSongList(songs, title || '每日推荐'));
+            await replyWithButtons(e, formatSongList(songs, title || '每日推荐'), songs.length);
         }
         catch (err) {
             logError(`日推失败: ${err.message}`);
@@ -299,7 +299,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
                 return true;
             }
             await setSession(scope, { type: 'favorites', data: songs, user_id: e.user_id, title: title || '我的收藏' });
-            await e.reply(formatSongList(songs, title || '我的收藏'));
+            await replyWithButtons(e, formatSongList(songs, title || '我的收藏'), songs.length);
         }
         catch (err) {
             logError(`收藏失败: ${err.message}`);
@@ -336,7 +336,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
                 if (ok)
                     return true;
             }
-            await e.reply(formatSongList(songs, '新歌速递'));
+            await replyWithButtons(e, formatSongList(songs, '新歌速递'), songs.length);
         }
         catch (err) {
             logError(`新歌失败: ${err.message}`);

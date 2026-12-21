@@ -20,6 +20,7 @@
       font-size: 12px;
     }
   </style>
+  <link rel="stylesheet" href="resources/shared/pick-deck.css" />
 </head>
 <body>
   <div class="page">
@@ -61,11 +62,10 @@
           {{each data.songs song}}
           <div class="row row--thumb">
             <div class="rank">{{song.index}}</div>
-            {{if song.cover}}
-            <div class="thumb" style="background-image:url('{{song.cover}}')"></div>
-            {{else}}
-            <div class="thumb">♪</div>
-            {{/if}}
+            <div data-media="{{data.pickMediaStyle}}" class="qm-sleeve qm-mini">
+              <div class="qm-record" aria-hidden="true"><div class="qm-sticker"><img src="resources/img/logo.png" alt="" />{{if song.cover}}<img src="{{song.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div></div>
+              <div class="qm-jacket"><img src="resources/img/logo.png" alt="" />{{if song.cover}}<img src="{{song.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div>
+            </div>
             <div class="row-main">
               <div class="row-title truncate">{{song.songName}}</div>
               <div class="row-sub truncate">

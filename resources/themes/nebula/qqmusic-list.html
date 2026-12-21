@@ -13,6 +13,7 @@
     这样一眼就能看出"列表里哪几条是外源免费曲、来自哪家"，不用去读字。
     过长的歌名/歌手一律 ellipsis（多平台列表里 UGC 标题可以很长，绝不能撑破卡片）。
   -->
+  <link rel="stylesheet" href="resources/shared/pick-deck.css" />
 </head>
 <body>
   <div class="page">
@@ -44,6 +45,10 @@
           <div class="row" style="--src:{{song.sourceColor}};padding:8px 10px">
             <span class="src-rail"></span>
             <span class="rank">{{song.index}}</span>
+            <div data-media="{{data.pickMediaStyle}}" class="qm-sleeve qm-mini">
+              <div class="qm-record" aria-hidden="true"><div class="qm-sticker"><img src="resources/img/logo.png" alt="" />{{if song.cover}}<img src="{{song.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div></div>
+              <div class="qm-jacket"><img src="resources/img/logo.png" alt="" />{{if song.cover}}<img src="{{song.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div>
+            </div>
             <div class="row-main">
               <div class="row-title truncate">{{song.songName}}{{if song.hasMv}} <span class="pill pill--red" style="font-size:10px;padding:1px 6px">MV</span>{{/if}}{{if song.payplay}} <span class="pill pill--gold" style="font-size:10px;padding:1px 6px">会员</span>{{/if}}</div>
               <div class="row-sub truncate">

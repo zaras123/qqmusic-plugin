@@ -1,3 +1,4 @@
+import { expandRules } from './short-commands.js';
 /**
  * Karin 插件基类加载器。
  *
@@ -75,6 +76,7 @@ function wrapBase(Base) {
             catch {
                 /* 实例被冻结时不影响业务 */
             }
+            this.qqmPatterns = expandRules(this.rule);
             hardenInstance(this, this.constructor?.name || 'plugin');
         }
     }

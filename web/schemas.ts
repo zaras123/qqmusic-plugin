@@ -396,6 +396,12 @@ export function buildSchemas() {
     component: 'Switch',
   },
   {
+    field: 'renderPlayerCard',
+    label: '歌词播放器卡片',
+    bottomHelpMessage: '点歌、直接播放或解析后，在详情卡之后追加封面、播放器和歌词长图',
+    component: 'Switch',
+  },
+  {
     field: 'renderListCard',
     label: '点歌结果图片卡片',
     bottomHelpMessage: '开启：返回图片列表卡；关闭：回退纯文本列表',
@@ -433,9 +439,9 @@ export function buildSchemas() {
   },
   {
     field: 'defaultPickSong',
-    label: '接管无前缀「#点歌」',
+    label: '去掉 qqm 前缀',
     bottomHelpMessage:
-      '开启后：「#点歌 关键词」由本插件处理（不加 #qqm 前缀）。默认关闭，以免与其它点歌插件抢命令',
+      '开启后，所有 #qqm 命令都可省略 qqm，例如 #点歌 晴天、#歌词 晴天、#帮助。原写法仍可用，权限不变。默认关闭，避免与其他插件冲突。',
     component: 'Switch',
   },
   {
@@ -443,7 +449,7 @@ export function buildSchemas() {
     label: '其它平台补充曲',
     bottomHelpMessage:
       '开启后：点歌列表尾部追加其它平台的免费曲（免登录、实测能播的才返回）。' +
-      '补哪几家由「？？？」里的平台页签决定（每家的「参与跨平台补歌」）。默认开启',
+      '补歌来源由各平台配置决定（每家的「参与跨平台补歌」）。默认开启',
     component: 'Switch',
   },
   // 「QQ 音源开关」是 2.0 的设定（"QQ 不是主营"）——没解锁时它既不显示也不生效，
@@ -454,7 +460,7 @@ export function buildSchemas() {
           field: 'qqEnabled',
           label: '启用 QQ 音乐音源',
           bottomHelpMessage:
-            '默认开启。关掉后本机器人**只用其它平台**：#qqm点歌 会直接搜「？？？」里开着的那几家（免费曲），' +
+            '默认开启。关掉后本机器人**只用其它平台**：#qqm点歌 会直接搜索已启用的来源（免费曲），' +
             '不再打 QQ 曲库；QQ 账号相关功能（收藏/日推/无损）自然也就用不上',
           component: 'Switch',
         },
@@ -547,6 +553,26 @@ export function buildSchemas() {
   },
   group('② 界面与外观'),
   {
+    field: 'pickMediaStyle',
+    label: '卡片播放设备',
+    bottomHelpMessage: '三选一，应用于点歌列表、歌曲详情和歌词播放器。',
+    component: 'Select',
+    componentProps: {
+      options: [
+        { label: '黑胶唱片', value: 'vinyl' },
+        { label: 'CD 光盘', value: 'cd' },
+        { label: '磁带', value: 'cassette' },
+      ],
+    },
+  },
+  {
+    field: 'cardOutputMode',
+    label: '实况照片',
+    component: 'Switch',
+    defaultValue: false,
+    bottomHelpMessage: '默认关闭，关闭时发送静态照片。开启需 Chromium 和支持 libx264 的 FFmpeg；失败回退静态照片，聊天平台压缩可能丢失动效。',
+  },
+  {
     field: 'uiTheme',
     label: '卡片主题',
     bottomHelpMessage:
@@ -564,7 +590,7 @@ export function buildSchemas() {
           field: 'uiThemeV2',
           label: '卡片主题（2.0）',
           bottomHelpMessage:
-            '？？？打开后用这一套（默认「多平台」：每首歌/每个平台都带来源色标）。想在新版里继续用老皮肤就选 classic / apple',
+            '当前模式使用这套主题（默认「多平台」：每首歌/每个平台都带来源色标）。想在新版里继续用老皮肤就选 classic / apple',
           component: 'Select',
           componentProps: {
             options: UI_THEME_OPTIONS,
@@ -597,11 +623,8 @@ export function buildSchemas() {
   },
   {
     field: 'imageFormat',
-    label: '卡片图片格式',
-    // 实测数字直接摆出来：这是"发卡慢/图片大"最实际的一个开关
-    bottomHelpMessage:
-      'jpeg（推荐）= 同一张卡实测 0.56s / 1.44MB；png = 4.98s / 9.75MB（快 8.9×、小 6.8×，1:1 看不出差别）。' +
-      '卡片每次都要上传给 QQ，慢网下差别很明显。二维码永远是 PNG，不受这里影响',
+    label: '静态照片格式',
+    bottomHelpMessage: '推荐 JPEG，PNG 体积更大。实况照片固定为 JPG。',
     component: 'Select',
     componentProps: {
       options: [
@@ -724,7 +747,7 @@ export function buildSchemas() {
   {
     field: V2_FIELD,
     label: '？？？',
-    bottomHelpMessage: '？？？',
+    bottomHelpMessage: '🎁 惊喜彩蛋，打开并保存试试。',
     component: 'Switch',
   },
 
@@ -842,6 +865,8 @@ export function getConfigData() {
     publicAccount: String(c.publicAccount ?? '').trim(),
     togetherEnable: c.togetherEnable === true,
     togetherAuto: c.togetherAuto === true,
+    cardOutputMode: c.cardOutputMode === 'motion' || c.cardOutputMode === true,
+    pickMediaStyle: ['vinyl', 'cd', 'cassette'].includes(c.pickMediaStyle) ? c.pickMediaStyle : 'vinyl',
     uiTheme: String(c.uiTheme || 'classic'),
     // 2.0 主题：？？？打开后用它（默认「星云·鎏光」；老主题仍可显式选）
     // ⚠️ 这里的默认值必须与 utils/theme.js 的 DEFAULT_THEME_V2 一致 ——
@@ -1007,6 +1032,12 @@ export async function setConfigData(data, { Result } = {}) {
     for (const k of keys) {
       const v = pickValue(k)
       if (v === undefined) continue
+      // UI is a switch; keep the existing YAML enum for older installations.
+      if (k === 'cardOutputMode') {
+        next.cardOutputMode = isOn(v) || v === 'motion' ? 'motion' : 'static'
+        continue
+      }
+      if (k === 'pickMediaStyle' && !['vinyl', 'cd', 'cassette'].includes(v)) continue
       // 平台条数留空 = 跟随全局（写成空串会让 API 侧算不出条数）
       if (/^platforms\..+\.maxList$/.test(k) && (v === '' || v === null)) {
         setPath(next, k, undefined)

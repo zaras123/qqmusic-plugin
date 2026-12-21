@@ -89,9 +89,10 @@ export function groupSchemas(schemas) {
 
 export async function buildKarinComponents(components, schemas, data) {
   const groups = groupSchemas(schemas)
+  const includeLibrary = schemas.some(s => s.field === 'qqmusicLibraryAction')
   let groupOptions: Awaited<ReturnType<typeof listKarinGroupOptions>> = []
   try {
-    groupOptions = await listKarinGroupOptions()
+    if (includeLibrary) groupOptions = await listKarinGroupOptions()
   } catch {
     groupOptions = []
   }
@@ -99,7 +100,7 @@ export async function buildKarinComponents(components, schemas, data) {
     const children = group.schemas
       .map((schema, schemaIndex) => toKarinComponent(components, schema, schemaIndex, data))
       .filter(Boolean)
-    if (groupIndex === 0) {
+    if (includeLibrary && groupIndex === 0) {
       children.unshift(
         components.select.create('qqmusicLibraryGroupPick', {
           label: '选择群（自动）',

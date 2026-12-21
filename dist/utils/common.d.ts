@@ -1,3 +1,4 @@
+export declare function replyWithButtons(e: any, message: any, count?: number, recommend?: boolean): Promise<any>;
 export declare function getCfg(): any;
 /** 点歌/登录/管理等指令，解析模块应放行 */
 export declare function isPluginCommandMsg(msg?: string): boolean;
@@ -5,10 +6,12 @@ export declare function isPluginCommandMsg(msg?: string): boolean;
  * 优先渲染图片卡；失败则 formatText / 自定义 onFallback
  * @returns {Promise<boolean>} 是否已成功回复（图或文）
  */
-export declare function replyCardOrText(e: any, { render, data, formatText, onFallback, tag }: {
+export declare function replyCardOrText(e: any, { render, data, formatText, onFallback, buttonCount, recommend, tag }: {
+    buttonCount?: any;
     data: any;
     formatText: any;
     onFallback: any;
+    recommend?: boolean;
     render: any;
     tag?: string;
 }): Promise<boolean>;

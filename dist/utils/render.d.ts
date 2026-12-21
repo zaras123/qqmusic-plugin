@@ -47,12 +47,13 @@ export { DEFAULT_IMAGE_FORMAT, IMAGE_QUALITY, imageFormatOf } from './theme.js';
 export declare const CARD_PIXEL_BUDGET = 8000000;
 /** 纯函数，便于单测：给定卡片 CSS 宽高，返回该用几倍（1/2/3） */
 export declare function deviceScaleFor(cssWidth: any, cssHeight: any, budget?: number): 2 | 3;
-export declare function screenshotDirect(htmlFile: any, { viewportWidth, pageBg, format, quality }?: {
+export declare function screenshotDirect(htmlFile: any, { viewportWidth, pageBg, format, quality, motion }?: {
     format?: string;
+    motion?: boolean;
     pageBg?: string;
     quality?: number;
     viewportWidth?: number;
-}): Promise<Buffer<any>>;
+}): Promise<any>;
 /** 关掉共用的 Chrome（预览脚本这类「跑完就退」的场景用；机器人运行时不需要调） */
 export declare function closeDirectBrowser(): Promise<void>;
 /** Platform task status card shared by QQ, Kugou and the daily plan scheduler. */

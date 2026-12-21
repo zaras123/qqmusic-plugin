@@ -1,2 +1,2 @@
-declare const _default: import("node-karin").DefinePageConfig;
+declare const _default: import("node-karin").DefineComponentConfig<Record<string, unknown>>;
 export default _default;

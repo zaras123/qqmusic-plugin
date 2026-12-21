@@ -1,3 +1,5 @@
+import { prepareCommand } from './short-commands.js'
+import Config from '../components/Config.js'
 /**
  * 异步兼容层 —— 统一 Karin 事件补全、回复通道与异常护栏。
  *
@@ -214,6 +216,7 @@ function wrapGuard(fn, label, name) {
     }
     let ret
     try {
+      if (!prepareCommand(this.qqmPatterns?.get(name), args, () => Config.getConfig('qqmusic')?.defaultPickSong === true)) return false
       ret = fn.apply(this, args)
     } catch (err) {
       logError(`[${label}.${name}] 同步异常: ${err?.message || err}`, err)

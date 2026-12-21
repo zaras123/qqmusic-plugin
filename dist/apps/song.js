@@ -18,7 +18,7 @@ import { QUALITY_LABEL } from '../utils/quality.js';
 import { buildHelpCardData, buildGuideCardData, formatGuideText, RE_CATEGORY_HELP, buildCategoryHelpCardData, formatHelpCardText } from '../utils/help-card.js';
 import { renderHelpCard, renderGuideCard, renderPlatformsCard, renderPlatformCard } from '../utils/render.js';
 import { buildPlatformsCardData, formatPlatformsText, buildPlatformCardData, formatPlatformCardText } from '../utils/card-data.js';
-import { getCfg, replyCardOrText, replyListCardOrText } from '../utils/common.js';
+import { getCfg, replyCardOrText, replyListCardOrText, replyWithButtons } from '../utils/common.js';
 import { logError, logWarn } from '../utils/log.js';
 import { channelTagOf } from '../utils/library-compat.js';
 import { platformOf, platformShort, platformCanQrLogin } from '../utils/platforms.js';
@@ -600,7 +600,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
             if (ok)
                 return true;
         }
-        await e.reply(formatListText(list, { title: title || 'QQ音乐点歌结果' }));
+        await replyWithButtons(e, formatListText(list, { title: title || 'QQ音乐点歌结果' }), list.length);
         return true;
     }
     async chooseSong(e) {
@@ -655,6 +655,13 @@ export class qqmusicSong extends (await loadPluginBase()) {
             const img = await renderDetailCard(e, cardData);
             if (img) {
                 await e.reply(img);
+                if (cfg.renderPlayerCard !== false) {
+                    try {
+                        const { sendLyricPlayer } = await import('../utils/lyric-player.js');
+                        await sendLyricPlayer(e, song, cfg);
+                    }
+                    catch { /* 附加卡失败不影响原投递 */ }
+                }
             }
             else {
                 // 纯文本兜底
@@ -791,6 +798,13 @@ export class qqmusicSong extends (await loadPluginBase()) {
             const img = await renderDetailCard(e, cardData);
             if (img) {
                 await e.reply(img);
+                if (cfg.renderPlayerCard !== false) {
+                    try {
+                        const { sendLyricPlayer } = await import('../utils/lyric-player.js');
+                        await sendLyricPlayer(e, song, cfg);
+                    }
+                    catch { /* 附加卡失败不影响原投递 */ }
+                }
             }
             else {
                 const { formatDetailText } = await import('../utils/card-data.js');

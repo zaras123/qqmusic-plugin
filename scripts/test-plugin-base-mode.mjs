@@ -22,14 +22,15 @@ async function compileFixture(t, { withFakeKarin = false } = {}) {
     '--esModuleInterop', '--skipLibCheck', '--strict', 'false',
   ], { encoding: 'utf8' })
   t.after(() => fs.rmSync(build, { recursive: true, force: true }))
-  assert.ok(fs.existsSync(path.join(build, 'plugin-base.js')), 'plugin-base.js emitted')
+  assert.ok(fs.existsSync(path.join(build, 'utils', 'plugin-base.js')), 'plugin-base.js emitted')
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqm-pb-run-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}')
-  for (const name of ['plugin-base.js', 'async.js', 'log.js']) {
-    fs.copyFileSync(path.join(build, name), path.join(dir, name))
-  }
+  // Keep the compiled relative imports; isolate host settings from the loader fixture.
+  fs.cpSync(path.join(build, 'utils'), path.join(dir, 'utils'), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'components'))
+  fs.writeFileSync(path.join(dir, 'components', 'Config.js'), 'export default { getConfig: () => ({}) }')
   if (withFakeKarin) {
     fs.mkdirSync(path.join(dir, 'node_modules', 'node-karin'), { recursive: true })
     fs.writeFileSync(path.join(dir, 'node_modules', 'node-karin', 'package.json'), '{"name":"node-karin","type":"module","main":"index.js"}')
@@ -41,7 +42,7 @@ async function compileFixture(t, { withFakeKarin = false } = {}) {
 /** 在隔离子进程里驱动 loadPluginBase，避免父进程缓存 node-karin 解析结果。 */
 function runLoader(dir, env = {}) {
   const script = [
-    `const { loadPluginBase, isStubBase } = await import(${JSON.stringify(pathToFileURL(path.join(dir, 'plugin-base.js')).href)})`,
+    `const { loadPluginBase, isStubBase } = await import(${JSON.stringify(pathToFileURL(path.join(dir, 'utils', 'plugin-base.js')).href)})`,
     'try {',
     '  const base = await loadPluginBase()',
     '  console.log(JSON.stringify({ ok: true, stub: isStubBase(), name: base?.name }))',

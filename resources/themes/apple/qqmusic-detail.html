@@ -43,16 +43,16 @@
       flex-wrap: wrap;
     }
   </style>
+  <link rel="stylesheet" href="resources/shared/pick-deck.css" />
 </head>
 <body>
   <div class="page">
     <div class="card">
       <div class="np">
-        {{if data.cover}}
-        <div class="np-cover" style="background-image:url('{{data.cover}}')"></div>
-        {{else}}
-        <div class="np-cover">♪</div>
-        {{/if}}
+        <div data-media="{{data.pickMediaStyle}}" class="qm-sleeve qm-large">
+              <div class="qm-record" aria-hidden="true"><div class="qm-sticker"><img src="resources/img/logo.png" alt="" />{{if data.cover}}<img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div></div>
+              <div class="qm-jacket"><img src="resources/img/logo.png" alt="" />{{if data.cover}}<img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div>
+            </div>
         <div class="t-title np-title truncate">{{data.songName || data.title || '未知歌曲'}}</div>
         <div class="t-sub np-sub truncate">{{data.singerName || '未知歌手'}}{{if data.albumName}} · {{data.albumName}}{{/if}}</div>
         <div class="np-pills">
