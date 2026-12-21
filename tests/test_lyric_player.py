@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import AsyncMock
 
-from tests import test_astrbot as fixture
+from tests import fixtures as fixture
 
 
 class PaginationTests(unittest.TestCase):
@@ -49,8 +49,8 @@ class PaginationTests(unittest.TestCase):
 
 
 class PlayerTests(unittest.IsolatedAsyncioTestCase):
-    asyncSetUp = fixture.AstrBotTests.asyncSetUp
-    api = fixture.AstrBotTests.api
+    asyncSetUp = fixture.ServiceTests.asyncSetUp
+    api = fixture.ServiceTests.api
 
     async def test_player_follows_audio_without_blocking_delivery(self):
         await self.star.pick_song(fixture.FakeEvent("#qqm点歌 星光"))

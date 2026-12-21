@@ -1,1 +1,0 @@
-"""QQ Music for AstrBot."""

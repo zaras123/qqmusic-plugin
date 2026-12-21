@@ -1,4 +1,4 @@
-"""Native Python task commands and real AstrBot handlers; upstream writes are never contacted."""
+"""Native Python task commands and real NoneBot handlers; upstream writes are never contacted."""
 from __future__ import annotations
 
 import importlib
@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from aiohttp import web
-from tests import test_astrbot as fixture
+from tests import fixtures as fixture
 
 L = importlib.import_module(f"{fixture.NAME}.listening")
 
@@ -147,13 +147,13 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        await fixture.AstrBotTests.asyncSetUp(self)
+        await fixture.ServiceTests.asyncSetUp(self)
         self.config.update(forceMasterAccount=True, publicAccount="fixture-public-account")
         self.bound = ""
 
     async def api(self, req):
         if req.path not in ("/login/status", "/netease/status", "/listening/target", "/listening/start", "/listening/tasks/run"):
-            return await fixture.AstrBotTests.api(self, req)
+            return await fixture.ServiceTests.api(self, req)
         body = await req.json() if req.method == "POST" else dict(req.query)
         self.calls.append((req.method, req.path, body, req.headers.get("x-qqmusic-user")))
         if req.path == "/login/status":

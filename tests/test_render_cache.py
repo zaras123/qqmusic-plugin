@@ -12,15 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-ROOT = Path(__file__).resolve().parents[1]
-os.environ.setdefault("ASTRBOT_ROOT", str(ROOT / "temp" / "astrbot-tests"))
-NAME = "astrbot_plugin_qqmusic"
-if NAME not in sys.modules:
-    spec = importlib.util.spec_from_file_location(NAME, ROOT / "__init__.py", submodule_search_locations=[str(ROOT)])
-    package = importlib.util.module_from_spec(spec)
-    sys.modules[NAME] = package
-    spec.loader.exec_module(package)
-render = importlib.import_module(f"{NAME}.render")
+from nonebot_plugin_qqmusic import render
 
 
 class TextCacheTests(unittest.TestCase):

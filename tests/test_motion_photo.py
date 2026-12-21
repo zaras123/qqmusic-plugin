@@ -2,8 +2,8 @@ import unittest
 from io import BytesIO
 from PIL import Image
 
-from test_astrbot import main
-from astrbot_plugin_qqmusic.motion_photo import pack
+from tests.fixtures import main
+from nonebot_plugin_qqmusic.motion_photo import pack
 
 
 class MotionPhotoTests(unittest.TestCase):

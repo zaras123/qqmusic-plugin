@@ -1,12 +1,12 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from tests import test_astrbot as f
+from tests import fixtures as f
 
 
 class SourceQualityTests(unittest.IsolatedAsyncioTestCase):
-    asyncSetUp = f.AstrBotTests.asyncSetUp
-    api = f.AstrBotTests.api
+    asyncSetUp = f.ServiceTests.asyncSetUp
+    api = f.ServiceTests.api
 
     async def test_shared_local_rows_do_not_require_original_online_source_enabled(self):
         self.config.update(unlockV2=True, primaryProvider="netease", enabledSources=["netease"])

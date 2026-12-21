@@ -3,13 +3,13 @@ import importlib
 import unittest
 from unittest.mock import AsyncMock, patch
 from aiohttp import web
-from tests import test_astrbot as f
+from tests import fixtures as f
 
 features = importlib.import_module(f"{f.NAME}.provider_features")
 
 
 class PlatformFeaturesTests(unittest.IsolatedAsyncioTestCase):
-    asyncSetUp = f.AstrBotTests.asyncSetUp
+    asyncSetUp = f.ServiceTests.asyncSetUp
 
     async def api(self, req):
         if req.path == "/music-platform":
@@ -28,7 +28,7 @@ class PlatformFeaturesTests(unittest.IsolatedAsyncioTestCase):
         if req.path == "/music-platform/bilibili-mv":
             self.video_reference = req.query["id"]
             return web.json_response({"result":100,"data":{"source":"bilibili","url":self.config["apiBase"]+"/fixture.mp4"}})
-        return await f.AstrBotTests.api(self, req)
+        return await f.ServiceTests.api(self, req)
 
     def enable(self):
         self.config.update(unlockV2=True, enabledSources=["netease","kugou","bilibili"])

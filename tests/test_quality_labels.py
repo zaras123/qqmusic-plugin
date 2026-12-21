@@ -1,30 +1,5 @@
-"""音质名按**平台自己的口径**（QQ 只是结构参考，不是通用叫法）。"""
-from __future__ import annotations
-
-import importlib.util
-import os
-import sys
 import unittest
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-if not os.environ.get("ASTRBOT_ROOT"):
-    runtime = ROOT / "temp" / "astrbot-tests"
-    runtime.mkdir(parents=True, exist_ok=True)
-    os.environ["ASTRBOT_ROOT"] = str(runtime)
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-
-def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / f"{name}.py")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-quality = _load("quality")
+from nonebot_plugin_qqmusic import quality
 
 
 class PlatformQualityLabelTest(unittest.TestCase):

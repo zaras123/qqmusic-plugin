@@ -1,0 +1,66 @@
+{
+  "quality": {
+    "auto": "自动适配最高可用",
+    "128": "标准 128K",
+    "m4a": "较高 M4A",
+    "320": "极高 320K",
+    "flac": "无损 FLAC",
+    "ape": "无损 APE",
+    "hires": "Hi-Res",
+    "atmos": "臻品全景声",
+    "master": "臻品母带",
+    "atmos_master": "臻品母带4.0"
+  },
+  "neteaseQuality": {
+    "auto": "自动适配",
+    "standard": "标准 128K",
+    "exhigh": "极高 320K",
+    "lossless": "无损",
+    "hires": "Hi-Res"
+  },
+  "kuwoQuality": {
+    "auto": "自动适配",
+    "128": "标准 128K",
+    "320": "极高 320K",
+    "flac": "FLAC 无损"
+  },
+  "bilibiliQuality": {
+    "auto": "自动适配",
+    "64": "64K",
+    "132": "132K",
+    "192": "192K",
+    "dolby": "杜比全景声",
+    "flac": "FLAC 无损"
+  },
+  "kugouQuality": {
+    "auto": "自动适配",
+    "128": "标准 128K",
+    "320": "极高 320K",
+    "flac": "无损 FLAC",
+    "hires": "Hi-Res"
+  },
+  "qishuiQuality": {
+    "auto": "自动适配",
+    "highest": "免费最高档",
+    "lossless": "无损",
+    "hires": "Hi-Res"
+  },
+  "miguQuality": {
+    "auto": "自动适配",
+    "PQ": "PQ 128K",
+    "HQ": "HQ 320K",
+    "SQ": "SQ 无损"
+  },
+  "youtubeQuality": {
+    "auto": "自动适配"
+  },
+  "appleQuality": {
+    "auto": "自动适配"
+  },
+  "jiosaavnQuality": {
+    "auto": "自动适配"
+  },
+  "audiusQuality": {
+    "auto": "自动适配"
+  }
+}

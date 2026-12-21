@@ -2,11 +2,11 @@ import json
 import unittest
 from unittest.mock import AsyncMock, patch
 from aiohttp import web
-from tests import test_astrbot as f
+from tests import fixtures as f
 
 
 class PrimaryProviderTests(unittest.IsolatedAsyncioTestCase):
-    asyncSetUp = f.AstrBotTests.asyncSetUp
+    asyncSetUp = f.ServiceTests.asyncSetUp
 
     async def api(self, req):
         if req.path in {'/top/category', '/top'}:
@@ -15,7 +15,7 @@ class PrimaryProviderTests(unittest.IsolatedAsyncioTestCase):
             data = [{'title': source, 'list': [{'topId': '3778678', 'label': '热歌榜', 'source': source}]}] if req.path.endswith('category') else {
                 'source': source, 'list': [{'songmid': 'ne_123' if source == 'netease' else 'qq123', 'songName': '榜单歌曲', 'source': source, 'external': source == 'netease', 'albumName': '榜单专辑'}]}
             return web.json_response({'result': 100, 'data': data, 'source': source})
-        return await f.AstrBotTests.api(self, req)
+        return await f.ServiceTests.api(self, req)
 
     async def test_primary_fill_then_choose_netease_voice_file_before_player(self):
         self.config.update(primaryProvider="netease", unlockV2=True, enabledSources=["netease", "kuwo"],
@@ -23,7 +23,7 @@ class PrimaryProviderTests(unittest.IsolatedAsyncioTestCase):
                            sendTextInfo=False, keepFileSec=0)
         song = dict(songmid="ne_123", source="netease", songName="测试", interval=1)
         extra = dict(songmid="kw_2", source="kuwo")
-        event = f.FakeEvent("#听1", platform="qq_official", group="12345")
+        event = f.FakeEvent("#听1", platform="onebot.v11", group="12345")
         search = AsyncMock(side_effect=[[song], [song, extra, extra]])
         with patch.object(f.main.qqapi, "search_songs", search):
             rows = await self.star._search(event, "测试", fill=True)
