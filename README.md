@@ -9,8 +9,6 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 >
 > 前往 **AstrBot WebUI → QQ 音乐插件配置 → ？？？**，打开开关并保存。惊喜留给你自己发现。
 
-**卡片设置** · 在「插件配置」里选择「卡片播放设备」：黑胶唱片、CD 光盘、磁带，三选一。「实况照片」默认关闭，打开后需 Chromium 和支持 libx264 的 FFmpeg。生成失败会回退静态照片，聊天平台压缩后可能不保留动效。
-
 ## v2.2.3
 
 - 将各平台音质设置移到全局音源旁，网易云可独立选择自动、标准、极高、无损或 Hi-Res，实际档位取决于账号和曲目。
@@ -80,7 +78,7 @@ MCP 点歌回执与订阅可靠性修复（2026-12-11）。MCP 点歌改为结�
 
 | 目标 | 要改什么 |
 | --- | --- |
-| 开启第三方音源 | 在 `enabledSources` 中加入所需来源，例如 `netease`；具体可用性取决于 API 和账号。 |
+| 开启第三方音源 | 打开 `unlockV2`，并在 `enabledSources` 中加入所需来源，例如 `netease`；具体可用性取决于 API 和账号。 |
 | 控制图片卡 | `renderListCard` 控制出图，`imageFormat` 选 PNG/JPEG，`uiTheme`（classic / apple / nebula / multi）和 `uiDark` 切换主题与明暗。`renderEngine=html` 使用与 Yunzai/Karin 同源的模板，`pillow` 强制本地简化绘图。绘制或图片投递失败时可降级为文本。 |
 | 封面和生僻字 | HTML 主题与 Yunzai/Karin 共用 Noto Sans SC 子集和四套模板；回退 Pillow 时使用内置 `QQM-CJK-Regular.otf`。`renderCover` 只影响 Pillow 回退路径。 |
 | 控制媒体投递 | `sendVocal`、`uploadFile` 分别控制语音和文件；`sendNativeCard` 只在 OneBot V11 有对应路径。 |
