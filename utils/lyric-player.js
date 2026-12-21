@@ -3,71 +3,82 @@ import { renderCard } from './render.js'
 import { logWarn } from './log.js'
 
 const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+const META = /\[(?:ar|al|ti|by|offset|length|re|ve|ver|id|language|kana|hash|sign|tool|encoding|au|composer|publisher|bpm|total):[^\]]*\]/gi
+const WIDTHS = [920,1120,1440]
+const TWO_COLUMN_LIMIT = 88
 
-// Expand repeated timestamps, then budget pages by approximate wrapped lines.
-export function playerPages(song, raw) {
-  const records = []
-  for (let line of String(raw || '').split(/\r\n?|\n/)) {
-    line = line.trim()
-    if (/^\[(?:ar|al|ti|by|offset|length|re|ve|id|language):[^\]]*\]$/i.test(line)) continue
-    const times = []
-    let m
-    while ((m = line.match(/^\[(\d{1,4}):(\d{2})(?:[.:](\d{1,3}))?\]/))) {
-      times.push(+m[1] * 60 + +m[2] + Number('0.' + (m[3] || '0')))
-      line = line.slice(m[0].length).trimStart()
+function decodeEntities(raw) {
+  const named={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',copy:'©',hellip:'…',mdash:'—',ndash:'–',lsquo:'‘',rsquo:'’',ldquo:'“',rdquo:'”'}
+  return raw.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(all,key)=>{
+    if(key[0]!=='#')return named[key.toLowerCase()]??all
+    const n=key[1].toLowerCase()==='x'?parseInt(key.slice(2),16):parseInt(key.slice(1),10)
+    return String.fromCodePoint(n<=0||n>0x10ffff||(n>=0xd800&&n<=0xdfff)?0xfffd:n)
+  })
+}
+export function lyricRecords(raw) {
+  const text=decodeEntities(String(raw||'')).replace(/\ufeff/g,'').replace(/<br\s*\/?>/gi,'\n').replace(META,'')
+  const records=[]
+  for(let line of text.split(/\r\n?|\n/)){
+    line=line.trim();const times=[];let m
+    while((m=line.match(/^\[(\d{1,4}):(\d{2})(?:[.:](\d{1,3}))?\]/))){
+      times.push(+m[1]*60 + +m[2]+Number('0.'+(m[3]||'0')))
+      line=line.slice(m[0].length).trimStart()
     }
-    const text = line.replace(/<\d+,\d+(?:,\d+)?>/g, '').trim()
-    if (text) for (const time of times.length ? times : [null]) records.push({ text, time })
+    line=line.replace(/<\d+,\d+(?:,\d+)?>|<\d{1,4}:\d{2}(?:[.:]\d{1,3})?>/g,'').replace(/<\/?(?:font|span|b|i)(?:\s[^>]*)?>/gi,'').trim()
+    if(line)for(const time of times.length?times:[null])records.push({time,text:line})
   }
-  if (records.every(row => row.time != null)) records.sort((a,b) => a.time - b.time)
-  const parts = String(song.duration || '').match(/^(\d+):(\d{2})$/)
-  const total = Math.floor(Number(song.interval) || (parts ? +parts[1] * 60 + +parts[2] : 0))
-  const pages = [[]]
-  let units = 0
-  for (const { time, text } of records) {
-    const chars = Array.from(text)
-    const credit = /^(?:作词|作曲|编曲|制作人|混音|录音|词|曲)\s*[:：]/.test(text)
-    for (let pos = 0; pos < chars.length; pos += 360) {
-      const part = chars.slice(pos, pos + 360)
-      const cost = Math.ceil(part.length / 13)
-      if (units + cost > 112) {
-        pages.push([])
-        units = 0
-      }
-      pages[pages.length - 1].push({ text: part.join(''), time, cost, credit })
-      units += cost
+  if(records.every(row=>row.time!=null))records.sort((a,b)=>a.time-b.time)
+  return records
+}
+function balancedColumns(rows,count){
+  const columns=[];let start=0,remaining=rows.reduce((n,r)=>n+r.cost,0)
+  for(let index=0;index<count;index++){
+    const left=count-index
+    if(left===1){columns.push(rows.slice(start));break}
+    const target=remaining/left;let used=0,best=start+1,distance=Infinity
+    for(let stop=start+1;stop<=rows.length-left+1;stop++){
+      used+=rows[stop-1].cost;const delta=Math.abs(used-target)
+      if(delta<distance){best=stop;distance=delta}
+    }
+    const column=rows.slice(start,best);columns.push(column)
+    remaining-=column.reduce((n,r)=>n+r.cost,0);start=best
+  }
+  return columns
+}
+export function playerPages(song,raw){
+  const records=lyricRecords(raw),pages=[[]];let units=0
+  for(const {time,text} of records){
+    const chars=Array.from(text),credit=/^(?:作词|作曲|编曲|制作人|混音|录音|词|曲)\s*[:：]/.test(text)
+    for(let pos=0;pos<chars.length;pos+=360){
+      const part=chars.slice(pos,pos+360),width=part.reduce((n,c)=>n+(/\s/.test(c)?7:c.codePointAt(0)<=255?11:20),0)
+      const cost=Math.max(1,Math.ceil(width/380))
+      if(pages.at(-1).length&&units+cost>384){pages.push([]);units=0}
+      pages.at(-1).push({text:part.join(''),time,cost,credit});units+=cost
     }
   }
-  return pages.map((rows, number) => {
-    const weight = rows.reduce((sum, row) => sum + row.cost, 0)
-    let split = rows.length
-    if (weight > 24 && rows.length > 1) {
-      let used = 0
-      for (split = 1; split < rows.length; split++) {
-        used += rows[split - 1].cost
-        if (used * 2 >= weight || split === rows.length - 1) break
-      }
-    }
-    const left = rows.slice(0, split), right = rows.slice(split)
-    for (const column of [left, right]) {
-      let last = 0
-      column.forEach((row, i) => {
-        const prev = column[i - 1]
-        const gap = row.time != null && prev?.time != null && row.time - prev.time >= 7
-        if (!row.credit && (!prev || prev.credit || gap || i - last >= 6)) {
-          row.lead = true
-          row.mark = row.time == null ? '' : clock(Math.floor(row.time))
-          last = i
+  const duration=String(song.duration||'').match(/^(\d+):(\d{2})$/)
+  const total=Math.max(0,Math.floor(Number(song.interval)||0))||(duration?+duration[1]*60 + +duration[2]:0)
+  return pages.map((rows,number)=>{
+    const count=Math.min(rows.length || 1, rows.reduce((n,r)=>n+r.cost,0) > TWO_COLUMN_LIMIT ? 3 : 2)
+    let columns=balancedColumns(rows,count)
+    for(const column of columns){
+      let last=0,previous=null
+      column.forEach((row,i)=>{
+        const time=row.time,gap=time!=null&&previous!=null&&time-previous>=7
+        if(!row.credit&&(i===0||column[i-1].credit||gap||i-last>=6)){
+          row.lead=true;row.mark=time==null?'':clock(Math.floor(time));last=i
         }
+        previous=time
       })
     }
+    if(!rows.length)columns=[[{text:'暂无可用歌词'}]]
     return {
-      songName: song.songName || '未知歌曲', singerName: song.singerName || '未知歌手',
-      albumName: song.albumName || '', cover: /^https?:\/\//i.test(song.cover) ? song.cover : '',
-      duration: total ? clock(total) : '--:--',
-      left: left.length ? left : [{ text: '暂无可用歌词' }], right,
-      countLabel: records.length ? '共 ' + records.length + ' 行' : '',
-      footer: pages.length > 1 ? String(number + 1).padStart(2,'0') + ' / ' + String(pages.length).padStart(2,'0') : ''
+      songName:song.songName||'未知歌曲',singerName:song.singerName||'未知歌手',albumName:song.albumName||'',
+      cover:/^https?:\/\//i.test(song.cover)?song.cover:'',duration:total?clock(total):'--:--',
+      columns,columnCount:count,cardWidth:WIDTHS[count-1],lyricFontSize:count===1?24:22,
+      left:columns[0],right:columns.slice(1).flat(),lines:rows.length?rows.map(r=>r.text):['暂无可用歌词'],
+      countLabel:records.length?'共 '+records.length+' 行':'',
+      footer:pages.length>1?String(number+1).padStart(2,'0')+' / '+String(pages.length).padStart(2,'0'):''
     }
   })
 }

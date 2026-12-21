@@ -91,19 +91,26 @@ try {
     assert.ok(play.url)
     assert.equal(calls.find(u => u.pathname === '/song/url').searchParams.get('local'), '0')
   })
-  await check('直接播放只搜在线渠道，主动 B站点歌仍可用', async () => {
+  await check('直接播放与点歌共享本地开关，保留实际曲库渠道', async () => {
     const app = new qqmusicSong()
     let selected
     app.playOne = async (_e, args) => { selected = args.song; return true }
     const e = { msg: '#qqm播放 同一首歌', user_id: 'listener', reply: async () => true }
     assert.equal(await app.playDirect(e), true)
-    assert.equal(selected.local, false)
+    assert.equal(selected.local, true)
     assert.equal(calls[0].pathname, '/search')
-    assert.equal(calls[0].searchParams.get('local'), '0')
+    assert.equal(calls[0].searchParams.get('local'), '1')
     calls = []
     assert.equal(await app.playDirectOnPlatform(e, 'bilibili', '同一首歌'), true)
     assert.equal(calls[0].searchParams.get('source'), 'bilibili')
-    assert.equal(calls[0].searchParams.get('local'), '0')
+    assert.equal(calls[0].searchParams.get('local'), '1')
+    cfg.localLibrary = false
+    try {
+      calls = []
+      await app.playDirectOnPlatform(e, 'bilibili', '同一首歌')
+      assert.equal(calls[0].searchParams.get('local'), '0')
+      assert.equal(selected.local, false)
+    } finally { cfg.localLibrary = true }
   })
   await check('分享解析会话仍优先本地', async () => {
     const play = await resolvePlay(songs[1], cfg, 'listener', true)

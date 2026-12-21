@@ -3,21 +3,23 @@
 <style>
 @import url("resources/fonts/qqm-cjk.css");
 *{box-sizing:border-box;margin:0}
-:root{--ink:#fafbf7;--base:#10282b;--accent:#a5f3d5;--veil:#194c49;--radius:18px}
-[data-theme=nebula]{--base:#171528;--accent:#d3c5ff;--veil:#543073;--radius:26px}
-[data-theme=apple]{--base:#231724;--accent:#ffcfdb;--veil:#93455a;--radius:32px}
-[data-theme=multi]{--base:#121e3d;--accent:#ffdf9f;--veil:#2b5380;--radius:12px}
-body{font-family:"Microsoft YaHei","PingFang SC","QQM CJK",sans-serif}
-.page{isolation:isolate;position:relative;width:780px;overflow:hidden;color:var(--ink);background:var(--base);padding:38px 46px 42px}
-.haze{position:absolute;inset:-90px;width:960px;height:820px;object-fit:cover;filter:blur(68px) saturate(150%);opacity:.63;z-index:-3}
-.page:before{content:"";position:absolute;inset:0;z-index:-2;background:linear-gradient(180deg,#070a1360,var(--base) 780px),radial-gradient(ellipse 75% 500px at 4% 90px,var(--veil),transparent)}
-.page:after{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse 75% 460px at 100% 100%,var(--veil),transparent);opacity:.45}
+:root{--ink:#fafbf7;--base:#161c29;--accent:#f0f4ff}
+html,body{background:var(--base)!important}
+body{margin:0;font-family:"Microsoft YaHei","PingFang SC","QQM CJK",sans-serif}
+.page{isolation:isolate;position:relative;width:920px;margin:0 auto;overflow:hidden;color:var(--ink);background:var(--base);padding:38px 46px 42px}
+.flow{position:absolute;inset:0;overflow:hidden;z-index:-2;background:radial-gradient(ellipse at 10% 0%,#55617c,transparent 66%),radial-gradient(ellipse at 95% 95%,#493c60,transparent 68%),var(--base)}
+/* Blend different regions of the artwork without reading cross-origin pixels. */
+.flow img{position:absolute;width:130%;height:76%;left:-15%;object-fit:fill;filter:blur(68px) saturate(155%)}
+.flow img:first-child{top:-12%;transform:rotate(-13deg);mask-image:linear-gradient(black 60%,transparent)}
+.flow img:nth-child(2){top:16%;transform:scaleX(-1) rotate(17deg);mask-image:radial-gradient(ellipse at 30% 50%,black 15%,transparent 69%)}
+.flow img:last-child{bottom:-20%;transform:rotate(167deg);mask-image:linear-gradient(black 45%,transparent 96%)}
+.page:before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(#080d1d91,#060918bb 33%,#080c1dad 82%,#090e1b96)}
 header,footer,.row,.times,.controls{display:flex;align-items:center;justify-content:space-between}
 header,footer{font:bold 13px Arial;letter-spacing:3px}
 header span{display:flex;align-items:center;gap:12px}
 header svg,.live{color:var(--accent)}
 header em{font:500 15px "Microsoft YaHei","QQM CJK";letter-spacing:2px;opacity:.83}
-.hero{display:grid;grid-template-columns:244px 1fr;gap:36px;margin:32px 0 40px;align-items:center}
+.hero{display:grid;grid-template-columns:244px minmax(0,1fr);gap:42px;margin:32px auto 34px;max-width:1080px;align-items:center}
 .deck{position:relative;aspect-ratio:322/278;border-radius:20px;background:linear-gradient(133deg,#fffffff2,#ffffff91 36%,#ffffff64 37%,#dbe9ff80 76%,#ffffffcf);box-shadow:inset 0 0 0 1.5px #ffffffc9,inset 0 -4px 5px #adc4e477,0 2px 0 #d2e3fa68,0 12px 25px #13192733;backdrop-filter:blur(12px)}
 .deck:before{content:"";position:absolute;inset:5px;border:1px solid #ffffff73;border-radius:16px}
 .vinyl{position:absolute;left:5.6%;top:6.8%;width:74.5%;aspect-ratio:1;border-radius:50%;background:repeating-radial-gradient(circle closest-side,#ffffff36 0 1px,#8197b333 1px 1.7px,transparent 1.7px 3px),repeating-conic-gradient(from 14deg,#93a7c2,#f9fdff 35deg,#b7cae2 73deg,#e1dffa 98deg,#fff 123deg,#afc8d9 154deg,#93a7c2 180deg);box-shadow:inset 0 0 0 2px #ffffffc9,0 0 0 2px #8195b06b,0 0 0 4px #ffffff8a,0 4px 7px 3px #28365844}
@@ -27,8 +29,8 @@ header em{font:500 15px "Microsoft YaHei","QQM CJK";letter-spacing:2px;opacity:.
 .art:after{content:"";position:absolute;inset:calc(50% - 5px);border-radius:50%;background:linear-gradient(130deg,#fff,#898998 53%,#d9dbe5);box-shadow:0 0 0 2px #12131c,1px 3px 5px #0008}
 .arm{position:absolute;inset:0;width:100%;height:100%;filter:drop-shadow(2px 4px 3px #29375955)}
 .lamp{fill:var(--accent);filter:drop-shadow(0 0 4px var(--accent))}
-.meta{min-width:0}
-h1{font-size:36px;line-height:1.26;letter-spacing:-.6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.meta{min-width:0;text-align:center}
+h1{font-family:"QQM CJK","Noto Sans CJK JP","Yu Gothic",sans-serif;font-size:36px;line-height:1.26;letter-spacing:-.6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .artist,.album{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .artist{margin-top:9px;font-size:21px;font-weight:600}
 .album{margin-top:5px;font-size:16px;opacity:.7}
@@ -36,7 +38,7 @@ h1{font-size:36px;line-height:1.26;letter-spacing:-.6px;display:-webkit-box;-web
 .track i{height:100%;background:var(--accent);display:block;position:relative;border-radius:6px}
 .track i:after{content:"";position:absolute;right:-6px;top:-4px;width:13px;height:13px;border-radius:50%;background:var(--accent)}
 .times{font:14px Arial;margin-top:10px;opacity:.84;font-variant-numeric:tabular-nums}
-.controls{margin:7px 8px 0}
+.controls{margin:7px auto 0;max-width:540px}
 .controls svg{width:25px;height:25px;fill:currentColor}
 .controls .play{width:54px;height:54px;background:var(--ink);color:var(--base);padding:14px;border-radius:50%}
 .row{border-top:1px solid #ffffff30;padding-top:29px;margin-bottom:23px}
@@ -45,24 +47,22 @@ header .brand{gap:13px;letter-spacing:2.8px;font-size:16px}
 .brand small{display:block;font:600 10px Arial;letter-spacing:4.6px;opacity:.66;margin-top:5px}
 header em{display:flex;align-items:center;gap:10px;font:600 12px Arial;letter-spacing:2.5px}
 header em svg{width:34px}
-.row{padding-top:30px;margin-bottom:26px}
-h2{font:800 30px "Noto Serif SC","Songti SC","STSong","QQM CJK",serif;letter-spacing:3px}
+.row{padding-top:26px;margin-bottom:26px;position:relative;justify-content:center}.row .count{position:absolute;right:0}
+h2{font:800 30px "QQM CJK","Noto Sans CJK JP",sans-serif;letter-spacing:3px}
 h2 small{font:italic 20px Georgia,serif;letter-spacing:1px;opacity:.8;color:var(--accent);margin-left:12px}
 .count{font-size:15px;opacity:.74;letter-spacing:1px}
-.words{display:grid;grid-template-columns:minmax(0,1fr);gap:46px;position:relative}
-.double{grid-template-columns:repeat(2,minmax(0,1fr))}
-.double:before{content:"";position:absolute;inset:0 auto 0 50%;width:1px;background:linear-gradient(transparent,#ffffff24 8%,#ffffff24 92%,transparent)}
-p{font:600 25px/1.62 "Noto Serif SC","Source Han Serif SC","Songti SC","STSong","QQM CJK",serif;letter-spacing:.035em;margin-bottom:10px;overflow-wrap:anywhere;color:#ffffffdf;white-space:pre-wrap}
-.double p{font-size:20px;margin-bottom:9px}
-p.credit{font:500 16px/1.5 "Microsoft YaHei","QQM CJK",sans-serif;color:#ffffffa8;letter-spacing:.06em;margin-bottom:5px}
-p.lead{font-weight:750;color:var(--ink);margin-top:24px}
-.double .lead{margin-top:20px}
+.words{display:grid;grid-template-columns:repeat(var(--columns,1),minmax(0,1fr));gap:36px;align-items:start;margin:0 auto;max-width:100%}
+.lyric-column{min-width:0;padding:0 10px;text-align:center}
+.lyric-column+.lyric-column{border-left:1px solid #ffffff20;padding-left:28px}
+p{font:500 var(--lyric-size,22px)/1.65 "QQM CJK","Noto Sans CJK JP","Yu Gothic","Microsoft YaHei",sans-serif;letter-spacing:.02em;margin-bottom:9px;overflow-wrap:anywhere;color:#ffffffdf;white-space:pre-wrap;text-align:center}
+p.credit{font-size:15px;line-height:1.5;color:#ffffffa8;margin-bottom:6px}
+p.lead{font-weight:700;color:var(--ink);margin-top:17px}
 p.lead:first-child{margin-top:0}
 footer{border-top:1px solid #ffffff25;margin-top:28px;padding-top:24px;color:#ffffff99;font-size:11px}
 footer b{font:italic 18px Georgia,serif;letter-spacing:1px}
 </style><link rel="stylesheet" href="resources/shared/pick-deck.css" /></head>
-<body><main class="page">
-{{if data.cover}}<img class="haze" src="{{data.cover}}" onerror="this.remove()">{{/if}}
+<body><main class="page" style="width:{{data.cardWidth || 920}}px;--columns:{{data.columnCount || (data.right.length ? 2 : 1)}};--lyric-size:{{data.lyricFontSize || 22}}px">
+<div class="flow" aria-hidden="true">{{if data.cover}}<img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.hidden=true"><img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.hidden=true"><img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.hidden=true">{{/if}}</div>
 <header><span class="brand"><img src="resources/img/logo.png" alt=""><strong>QQ MUSIC<small>PLUGIN</small></strong></span><em><svg width="29" height="24" viewBox="0 0 29 24" stroke="currentColor" stroke-linecap="round" stroke-width="3"><path d="M2 10v4m6-10v16m6-19v22m6-16v10m6-8v6"/></svg>LYRIC PLAYER</em></header>
 <section class="hero">
 {{if data.pickMediaStyle === 'cd' || data.pickMediaStyle === 'cassette'}}
@@ -107,7 +107,9 @@ footer b{font:italic 18px Georgia,serif;letter-spacing:1px}
 <svg viewBox="0 0 24 24"><path d="M3 4h18v2H3zm0 6h12v2H3zm0 6h9v2H3zm13-3 7 4-7 4z"/></svg>
 </div></div></section>
 <div class="row"><h2>歌词<small>Lyrics</small></h2><span class="count">{{data.countLabel}}</span></div>
-<section class="words {{if data.right.length}}double{{/if}}"><div>{{each data.left line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}</p>{{/each}}</div>
-{{if data.right.length}}<div>{{each data.right line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}</p>{{/each}}</div>{{/if}}</section>
+<section class="words">
+{{if data.columns}}{{each data.columns column}}<div class="lyric-column">{{each column line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}</p>{{/each}}</div>{{/each}}
+{{else}}<div class="lyric-column">{{each data.left line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}</p>{{/each}}</div>{{if data.right.length}}<div class="lyric-column">{{each data.right line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}</p>{{/each}}</div>{{/if}}{{/if}}
+</section>
 <footer>QQM &nbsp; / &nbsp; MUSIC COLLECTION<b>{{data.footer}}</b></footer>
 </main></body></html>

@@ -23,6 +23,7 @@ import { audioFormatExtension } from './library-compat.js'
 import { validateAndPrepareVocal } from './vocal-audio.js'
 import { logInfo, logWarn } from './log.js'
 import { getCfg } from './common.js'
+import { platformOfMid, platformOf } from './platforms.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -506,7 +507,9 @@ export async function downloadAudio(url, saveDir, filename = 'song', timeout = 9
   for (const tryUrl of candidates) {
     try {
       const host = new URL(tryUrl).hostname
-      const origin = /(^|\.)music\.126\.net$/i.test(host) ? 'https://music.163.com' : 'https://y.qq.com'
+      const origin = /(^|\.)music\.126\.net$/i.test(host) ? 'https://music.163.com'
+        : /(^|\.)(?:bilivideo\.(?:com|cn)|hdslb\.com)$/i.test(host) ? 'https://www.bilibili.com'
+        : /(^|\.)(?:kugou\.(?:com|net)|kgimg\.com)$/i.test(host) ? 'https://www.kugou.com' : 'https://y.qq.com'
       const res = await axios.get(tryUrl, {
         responseType: 'arraybuffer',
         timeout,
@@ -1180,6 +1183,7 @@ export async function deliverSong(e, song, play, options = {}) {
               fallback: true,
               userKey: playUserKey,
               local: false,
+              fresh: true,
             })
             if (fresh?.url && fresh.url !== tryUrls[0]) {
               play = { ...play, ...fresh }
@@ -1220,9 +1224,16 @@ export async function deliverSong(e, song, play, options = {}) {
     logInfo(`音源诊断: channel=${play.playChannel || (localPlayback ? 'library' : 'official')}；encrypted=${play.encrypted === true}；detectedEncrypted=${Boolean(encryptedAudioFile(play))}；via=${/\/(?:song\/(?:file|relay)|library\/(?:fallback\/)?file)(?:[?#]|$)/.test(dl.url || '') ? 'API' : 'direct'}；decrypted=${dl.decrypted || 'none'}；container=${dl.ext}；bytes=${dl.size}；sha256=${dl.sha256}；apiAudio=${play.audioRevision || 'unknown'}；fileHint=${String(play.file || '').split(/[?#]/)[0].split(/[\\/]/).pop()?.replace(/[^a-z0-9_.-]/gi, '_').slice(0,96) || 'unknown'}`)
   } catch (err) {
     logWarn(`下载失败: ${err.message}`)
-    await e.reply(
-      `下载音频失败：${err.message}\n可尝试 #qqm登录 后重发，或换一首歌`
-    )
+    const provider = platformOf(song.source) || platformOfMid(song.songmid)
+    const hint = localPlayback
+      ? '本地曲库文件或下载凭据不可用，请检查 API 曲库文件及访问权限。'
+      : provider?.id === 'netease'
+        ? '网易云下载被拒绝或链接已过期；可用 #qqm网易登录 检查网易账号，或降低音质重试。QQ 登录对此音源无效。'
+        : provider && provider.id !== 'qq'
+          ? `${provider.label} 音频下载失败，请检查该音源账号权益、链接有效期和服务器网络，或换音质重试。`
+          : '请检查 QQ 音乐账号权益、链接有效期和服务器网络；账号失效时可 #qqm登录 后重试。'
+    const status = /HTTP (\d{3})/.exec(String(err.message || ''))?.[1]
+    await e.reply(`下载音频失败${status ? `：HTTP ${status}` : ''}\n${hint}`)
     /**
      * 拿原链兜底当语音：**只对明文链有意义**。
      *
