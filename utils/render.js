@@ -6,6 +6,7 @@
  * - 热更新：模板文件 mtime 变了就让 art-template 重新编译（见 renderHtmlFile）
  */
 import fs from 'node:fs'
+import { animatePhoto } from './motion-photo.js'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -82,7 +83,10 @@ function loadArtTemplate() {
   let last
   for (const fn of tries) {
     try {
-      return fn()
+      const mod = fn()
+      const art = mod?.default || mod
+      if (typeof art === 'function') return art
+      last = new TypeError('art-template 未导出渲染函数')
     } catch (e) {
       last = e
     }
@@ -166,6 +170,9 @@ export function renderHtmlFile(data, card, theme, { bgUrl = '' } = {}) {
  */
 export async function renderCard(e, data, card = 'qqmusic-status') {
   const cfg = getCfg()
+  if (card === 'qqmusic-list' || card === 'qqmusic-detail' || card === 'qqmusic-player') {
+    data = { ...data, pickMediaStyle: cfg.pickMediaStyle || 'vinyl' }
+  }
   const theme = resolveTheme(cfg)
   if (theme.fallback) {
     logWarn(`[qqmusic-plugin] 主题「${theme.requested}」不存在，已回落 ${DEFAULT_THEME}（可用主题见 #qqm界面）`)
@@ -190,10 +197,12 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
     const { outFile } = renderHtmlFile(data, card, theme, { bgUrl: bg?.url || '' })
     const vw = viewportWidthOf(theme, card)
     // 格式跟着配置走（默认 jpeg：实测同样一张卡 4.98s/9.75MB → 0.56s/1.44MB）
-    const format = imageFormatOf(cfg)
-    const buf = await screenshotDirect(outFile, { viewportWidth: vw, pageBg: pageBgOf(theme), format })
+    const motion = cfg.cardOutputMode === 'motion' && ['qqmusic-list', 'qqmusic-detail', 'qqmusic-player'].includes(card)
+    const format = motion ? 'jpeg' : imageFormatOf(cfg)
+    const buf = await screenshotDirect(outFile, { viewportWidth: vw, pageBg: pageBgOf(theme), format, motion })
     // ⚠️ 扩展名要跟着格式走：把 JPEG 字节写进 `.png` 文件是骗人的（谁打开都会以为文件坏了）
-    const shotFile = path.join(yunzaiPath, 'temp', `${theme.id}-${card}.${format === 'png' ? 'png' : 'jpg'}`)
+    const motionSuffix = motion && buf.subarray(0, 2048).includes('Camera:MotionPhoto=') ? '.MP' : ''
+    const shotFile = path.join(yunzaiPath, 'temp', `${theme.id}-${card}${motionSuffix}.${format === 'png' ? 'png' : 'jpg'}`)
     ensureDir(path.dirname(shotFile))
     fs.writeFileSync(shotFile, buf)
     logInfo(
@@ -464,7 +473,7 @@ function waitFrames(page, n = 2, timeoutMs = 1000) {
 
 export async function screenshotDirect(
   htmlFile,
-  { viewportWidth = 640, pageBg = '#F2F2F7', format = 'png', quality = IMAGE_QUALITY } = {}
+  { viewportWidth = 640, pageBg = '#F2F2F7', format = 'png', quality = IMAGE_QUALITY, motion = false } = {}
 ) {
   let puppeteer = loadPuppeteer()
   if (!puppeteer) {
@@ -583,7 +592,15 @@ export async function screenshotDirect(
       omitBackground: false,
       captureBeyondViewport: false,
     })
-    return Buffer.isBuffer(buff) ? buff : Buffer.from(buff)
+    const still = Buffer.isBuffer(buff) ? buff : Buffer.from(buff)
+    if (motion && type === 'jpeg') {
+      try {
+        return await animatePhoto(page, el, still)
+      } catch (err) {
+        logWarn('[qqmusic-plugin] 实况生成失败，保留静态照片: ' + err.message)
+      }
+    }
+    return still
   } catch (err) {
     // 渲染出错 → 丢掉这份实例：下次自己重启，与「每张卡都是干净浏览器」的老行为一致
     dropSharedBrowser()

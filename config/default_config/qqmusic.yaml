@@ -37,12 +37,18 @@ resolveExternal: true
 
 # 点歌结果渲染为图片卡片
 renderListCard: true
+# 歌曲详情卡后追加封面歌词播放器卡片
+renderPlayerCard: true
 
 # ————— 界面（多套 UI）—————
 # 卡片主题：resources/themes/ 下的目录名（内置 classic / apple / nebula / multi，丢个目录就能加自己的）
 #   nebula「星云·鎏光」与 multi「多平台」是 2.0 专版，2.0 里由下面的 uiThemeV2 决定用哪套
 # 换主题、改模板文件都是**热更新**，不用重启机器人
 uiTheme: classic
+# 点歌列表与详情封面：vinyl 黑胶 / cd 光盘 / cassette 磁带
+pickMediaStyle: vinyl
+# 点歌卡片输出：static 静态照片 / motion 实况照片（失败回退静态）
+cardOutputMode: static
 # 深色：只对声明支持深色的主题生效（apple 支持，classic 不支持）
 #   false = 浅色 / true = 深色 / auto = 跟随时间（夜晚 20:00-5:00 自动切深色）
 uiDark: false
@@ -76,7 +82,7 @@ extraSources: true
 # 背景：QQ 只是**其中一家**音源，不是唯一主干 —— 别人开了别的平台就能拿它点歌、补列表。
 qqEnabled: true
 
-# 接管无前缀「#点歌」（默认关）：开启后本插件响应不加 #qqm 前缀的点歌命令
+# 去掉 qqm 前缀：开启后，所有 #qqm 命令都可省略 qqm，例如 #点歌 晴天、#歌词 晴天、#帮助。原写法仍可用，权限不变。默认关闭，避免与其他插件冲突。
 defaultPickSong: false
 
 # 前缀提示

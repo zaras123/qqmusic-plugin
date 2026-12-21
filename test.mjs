@@ -1285,15 +1285,15 @@ function v2Check(name, got, want) {
     v2Check('锅巴：关着时也没有 platforms.* 字段', !lockedSchemas.some((s) => String(s.field || '').startsWith('platforms.')), true)
     v2Check('锅巴：？？？开关一直在（关着时才需要它）', lockedSchemas.some((s) => s.field === 'unlockV2' && s.label === '？？？'), true)
     v2Check('锅巴：给 ??？ 的默认值是布尔（不然开关显示不对）', getConfigData().unlockV2, false)
-    // 分组粒度：用户反馈"太细了" —— 锁定时必须只有 4 组（基础设置/界面与外观/发送与下载/？？？）
-    v2Check('锅巴：分组收敛到 4 组（不再按功能拆 7 组）', lockedGroups.join(' | '), '① 基础设置 | ② 界面与外观 | ③ 发送与下载 | ？？？')
-    v2Check(
-      '锅巴：接口/开关/音质/点歌/一起听 都合并进「① 基础设置」',
-      ['apiBase', 'enableSongRequest', 'quality', 'defaultPickSong', 'togetherEnable'].every((f) =>
-        lockedSchemas.slice(0, lockedSchemas.findIndex((s) => s.label === '② 界面与外观')).some((s) => s.field === f)
-      ),
-      true
-    )
+    const sections = ['① 基础与账号', '② 卡片与外观', '③ 点歌与解析', '④ 发送与下载', '⑤ 曲库投递', '⑥ 一起听与订阅', '⑦ AI 翻唱', '⑧ MCP 工具', '？？？']
+    v2Check('锅巴：按使用场景分组', lockedGroups.join(' | '), sections.join(' | '))
+    const groupOf = field => lockedSchemas.slice(0, lockedSchemas.findIndex(s => s.field === field) + 1)
+      .filter(s => s.component === 'SOFT_GROUP_BEGIN').at(-1)?.label
+    for (const [field, index] of Object.entries({
+      apiBase: 0, pickMediaStyle: 1, cardOutputMode: 1, renderPlayerCard: 1,
+      enableSongRequest: 2, quality: 2, defaultPickSong: 2, togetherEnable: 5, unlockV2: 8,
+    })) v2Check('锅巴：字段归组 ' + field, groupOf(field), sections[index])
+    v2Check('锅巴：实况照片使用开关', lockedSchemas.find(s => s.field === 'cardOutputMode')?.component, 'Switch')
 
     // ── 闸门：打开 = 2.0 ──
     setCfg({ unlockV2: true, platforms: {} })
@@ -2073,7 +2073,7 @@ v2Check('锅巴：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（auto/6
     v2Check(
       '锅巴：段内不再有平台字段（都被分到各自页签了）',
       (() => {
-        const basic = unlockedSchemas.slice(0, unlockedSchemas.findIndex((s) => s.component === 'SOFT_GROUP_BEGIN' && /界面与外观/.test(s.label || '')))
+        const basic = unlockedSchemas.slice(0, unlockedSchemas.findIndex((s) => s.component === 'SOFT_GROUP_BEGIN' && s.label === '？？？'))
         return basic.some((s) => String(s.field || '').startsWith('platforms.'))
       })(),
       false

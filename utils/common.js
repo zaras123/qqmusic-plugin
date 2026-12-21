@@ -1,9 +1,35 @@
+import { detectAdapter } from './adapter.js'
 /**
  * 插件公共小工具：配置、命令识别、卡片「图失败→文本」回退
  */
 import Config from '../components/Config.js'
 import { logWarn } from './log.js'
 import { formatSongList } from './format.js'
+
+// QQ 官方命令按钮。多维键盘最多五行、每行五个，保留一行导航。
+export async function replyWithButtons(e, message, count = 0, recommend = false) {
+  if (!message || e.qqmusicMcpCapture || e.qqmusicMcpFallback || detectAdapter(e).kind !== 'qqbot') {
+    return e.reply(message)
+  }
+  const prefix = getCfg().defaultPickSong === true ? '#' : '#qqm'
+  const button = (text, command) => ({ text, input: prefix + command, send: true, style: 1 })
+  const rows = []
+  for (let i = 0; i < Math.min(count, 20); i += 5) {
+    rows.push(Array.from({ length: Math.min(5, count - i) }, (_, j) => {
+      const n = i + j + 1
+      return recommend ? button('歌单' + n, '推荐听' + n) : button('听' + n, '听' + n)
+    }))
+  }
+  rows.push(['热搜', '新歌', '排行榜', '推荐', count ? '帮助' : '点歌帮助'].map(label => button(label, label)))
+  const keyboard = { type: 'button', data: rows }
+  try {
+    const result = await e.reply([...(Array.isArray(message) ? message : [message]), keyboard])
+    if (result !== false) return result
+  } catch {
+    logWarn('QQBot 按钮发送失败，回退原消息')
+  }
+  return e.reply(message)
+}
 
 export function getCfg() {
   return Config.getConfig('qqmusic') || {}
@@ -22,7 +48,8 @@ export function isPluginCommandMsg(msg = '') {
  * 优先渲染图片卡；失败则 formatText / 自定义 onFallback
  * @returns {Promise<boolean>} 是否已成功回复（图或文）
  */
-export async function replyCardOrText(e, { render, data, formatText, onFallback, tag = '卡片' }) {
+export async function replyCardOrText(e, { render, data, formatText, onFallback, buttonCount = null, recommend = false, tag = '卡片' }) {
+  const reply = msg => buttonCount == null ? e.reply(msg) : replyWithButtons(e, msg, buttonCount, recommend)
   if (typeof e?.qqmusicMcpCapture === 'function' && typeof formatText === 'function') {
     try { e.qqmusicMcpCapture(formatText(data)) } catch { /* capture must not break delivery */ }
   } else if (typeof e?.qqmusicMcpFallback === 'function' && typeof onFallback === 'function') {
@@ -32,7 +59,7 @@ export async function replyCardOrText(e, { render, data, formatText, onFallback,
     if (typeof render === 'function' && data) {
       const img = await render(e, data)
       if (img) {
-        await e.reply(img)
+        await reply(img)
         return true
       }
     }
@@ -42,7 +69,7 @@ export async function replyCardOrText(e, { render, data, formatText, onFallback,
 
   try {
     if (typeof formatText === 'function' && data) {
-      await e.reply(formatText(data))
+      await reply(formatText(data))
       return true
     }
     if (typeof onFallback === 'function') {
@@ -77,6 +104,7 @@ export async function replyListCardOrText(e, { title, list, options = {}, format
   const { renderListCard } = await import('./render.js')
   return replyCardOrText(e, {
     render: renderListCard,
+    buttonCount: list.length,
     data: buildListCardData(title, list, options),
     formatText: formatText || (() => formatSongList(list, title)),
     tag,

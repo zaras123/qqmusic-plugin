@@ -12,13 +12,17 @@
     会不会真的出声。所以这里把来源做成**顶部大 chip（品牌色）+ 左侧色轨**，
     音质/是否可播紧随其后。
   -->
+  <link rel="stylesheet" href="resources/shared/pick-deck.css" />
 </head>
 <body>
   <div class="page">
     <div class="card" style="--src:{{data.sourceColor}}">
       <div class="hero">
         <div class="brand-row">
-          {{if data.cover}}<img class="brand-logo" src="{{data.cover}}" alt="cover" style="border-radius:14px" />{{/if}}
+          <div data-media="{{data.pickMediaStyle}}" class="qm-sleeve qm-large">
+              <div class="qm-record" aria-hidden="true"><div class="qm-sticker"><img src="resources/img/logo.png" alt="" />{{if data.cover}}<img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div></div>
+              <div class="qm-jacket"><img src="resources/img/logo.png" alt="" />{{if data.cover}}<img src="{{data.cover}}" referrerpolicy="no-referrer" alt="" onerror="this.remove()" />{{/if}}</div>
+            </div>
           <div style="min-width:0">
             <div class="hero-eyebrow">歌曲详情</div>
             <div class="t-title truncate">{{data.songName}}</div>

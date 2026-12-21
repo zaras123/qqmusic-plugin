@@ -1,3 +1,5 @@
+import { prepareCommand } from './short-commands.js'
+import Config from '../components/Config.js'
 /**
  * 异步兼容层 —— 把「两套框架对异步的约定不一致」这件事收在一个模块里。
  *
@@ -215,6 +217,7 @@ export function hardenPlugin(cls, label = 'plugin') {
       }
       let ret
       try {
+        if (!prepareCommand(this.qqmPatterns?.get(n), args, () => Config.getConfig('qqmusic')?.defaultPickSong === true)) return false
         ret = fn.apply(this, args)
       } catch (err) {
         logError(`[${label}.${n}] 同步异常: ${err?.message || err}`, err)

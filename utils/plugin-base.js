@@ -1,3 +1,4 @@
+import { expandRules } from './short-commands.js'
 /**
  * 加载 Yunzai 插件基类（兼容 ESM + top-level await）
  */
@@ -50,8 +51,13 @@ export function loadPluginBase() {
   if (pending) return pending
   pending = doLoad().then(
     (base) => {
-      cached = base
-      return base
+      cached = class QQMusicPluginBase extends base {
+        constructor(...args) {
+          super(...args)
+          this.qqmPatterns = expandRules(this.rule)
+        }
+      }
+      return cached
     },
     (err) => {
       pending = null

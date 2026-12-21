@@ -1,18 +1,4 @@
-/**
- * 锅巴配置 Schema
- *
- * 2026-09-23 重构：以前所有字段平铺在一页（30+ 项，找一项要往下滚半天）。
- * 现在用 `SOFT_GROUP_BEGIN`（与 R 插件的做法一致）分成**三大组**：
- *   ① 基础设置 / ② 界面与外观 / ③ 发送与下载
- * ⚠️ 分得太细反而更难找 —— 第一版拆了 7 组（接口、开关、音质、点歌、一起听…），
- *    用户反馈"太细了"，于是合并成上面三个。（分组粒度：能一眼扫完一屏为准。）
- * **字段本身一个没少、名字一个没改** —— 老用户打开后语义完全相同。
- *
- * 另有一个**隐藏分组**：`？？？`。它是 2.0 总开关，关着时：
- *   · 这里看不到任何平台相关分组（与老版本界面一致）
- *   · 机器人那边多平台命令不响应、帮助卡还是老那张（见 utils/v2.js）
- * 打开后平台分组才会出现，且**立刻生效**（schema 与判定都是现读配置，不用重启）。
- */
+/** 锅巴按使用场景分组，保留原有配置键和动态页签。 */
 import Config from '../components/Config.js'
 import { pullLoginMeta, normalizeApiBase, request } from '../utils/api.js'
 import { QQMUSIC_QUALITY_LIST } from '../utils/quality.js'
@@ -116,7 +102,12 @@ export function buildSchemas() {
   const ckNames = visibleOthers.filter((p) => platformCanCookie(p.id)).map((p) => p.label).join('/')
 
   return [
-  group('① 基础设置'),
+  group('① 基础与账号'),
+  {
+    field: 'enable',
+    label: '启用插件',
+    component: 'Switch',
+  },
   // ── 接口与登录 ──
   {
     field: 'apiBase',
@@ -136,44 +127,6 @@ export function buildSchemas() {
     componentProps: {
       placeholder: 'API Token',
     },
-  },
-  {
-    field: 'primaryProvider', label: '全局音源（#qqm源）', component: 'Select',
-    bottomHelpMessage: '群聊、私聊与 MCP 默认音源，外源需启用多平台。排行榜仅支持 QQ、网易云与酷狗。',
-    componentProps: { options: [ { label: '兼容旧音源偏好（默认QQ）', value: '' }, ...VISIBLE_PLATFORMS.map(p => ({ label: p.id === 'subsonic' ? '自建音乐（Navidrome/OpenSubsonic）' : p.label, value: p.id })) ] },
-  },
-  {"field": "aiSingEnabled", "label": "AI 翻唱 · 开启 #qqm翻唱 与 MCP 演唱（第三方可能计费）", "component": "Switch"},
-  {"field": "aiSingAdminOnly", "label": "AI 翻唱 · 仅管理员", "component": "Switch"},
-  {"field": "aiSingProvider", "label": "AI 翻唱 · 服务：本地 RVC / 翻唱网关 / MiMo 演唱 / 兼容语音朗读", "component": "Select", "componentProps": {"options": [{"label": "rvc", "value": "rvc"}, {"label": "gateway", "value": "gateway"}, {"label": "mimo", "value": "mimo"}, {"label": "speech", "value": "speech"}]}},
-  {"field": "aiSingModel", "label": "AI 翻唱 · 模型 ID 或 RVC 权重文件名，如 singer.pth", "component": "Input"},
-  {"field": "aiSingVoice", "label": "AI 翻唱 · 第三方音色 ID", "component": "Input"},
-  {"field": "aiSingBase", "label": "AI 翻唱 · 第三方 API 根地址（含 /v1，HTTPS 或本机 HTTP）", "component": "Input"},
-  {"field": "aiSingKey", "label": "AI 翻唱 · 第三方 API Key", "component": "InputPassword"},
-  {"field": "aiSingMediaOrigin", "label": "AI 翻唱 · 额外允许的网关音频源，例如 https://cdn.example.org", "component": "Input"},
-  {"field": "aiSingStyle", "label": "AI 翻唱 · MiMo 演唱指导", "component": "Input"},
-  {"field": "aiSingPython", "label": "AI 翻唱 · 本地 RVC 与 Demucs 环境 Python 绝对路径", "component": "Input"},
-  {"field": "aiSingRvcRoot", "label": "AI 翻唱 · 本地 RVC 项目绝对路径（含 tools/infer_cli.py）", "component": "Input"},
-  {"field": "aiSingIndex", "label": "AI 翻唱 · 本地 RVC .index 绝对路径（可选）", "component": "Input"},
-  {"field": "aiSingPitch", "label": "AI 翻唱 · 本地 RVC 升降调（-12 至 12 半音）", "component": "InputNumber"},
-  {"field": "aiSingStart", "label": "AI 翻唱 · RVC / 网关起点秒数（0–3600）", "component": "InputNumber"},
-  {"field": "aiSingSeconds", "label": "AI 翻唱 · 最长成品秒数（5–600）", "component": "InputNumber"},
-  {"field": "aiSingCooldown", "label": "AI 翻唱 · 每用户冷却秒数（至少 5）", "component": "InputNumber"},
-  {
-    field: 'mcpEnable', label: 'MCP 总开关（AI 工具调用）', component: 'Switch',
-    bottomHelpMessage: '默认关闭；控制框架 AI 经 MCP 调用插件，关闭后停止新调用，不影响普通点歌命令。启用需对接对应 AI 插件；保存后重载以应用连接状态。',
-  },
-  {
-    field: 'mcpToken', label: 'MCP 独立 Token', component: 'InputPassword',
-    bottomHelpMessage: '至少32字符的独立随机值；不要复用API Token，不要发到聊天中。',
-  },
-  { field: 'mcpPython', label: 'MCP Python解释器', component: 'Input', componentProps: { placeholder: 'python 或已安装mcp的Python3.12+绝对路径' } },
-    {
-    field: 'mcpPort', label: 'MCP 桥端口', component: 'InputNumber',
-    componentProps: { min: 1, max: 65535 }, bottomHelpMessage: '默认37891；多实例使用不同端口，修改后重载。',
-  },
-  {
-    field: 'mcpAllowPlay', label: '允许 MCP 发送歌曲与 MV', component: 'Switch',
-    bottomHelpMessage: '关闭仍可查询；只允许发到真实事件所在的当前私聊/群聊。',
   },
   {
     field: 'pullLoginMeta',
@@ -207,30 +160,14 @@ export function buildSchemas() {
       '开启后所有人点歌都按主人账号（主人的 ck）取播放链，不看请求者自己有没有登录过（群友在自己机器人上登录过也不影响）。主人账号自动取最近扫码登录的账号，无需手填；登录状态/收藏/刷新仍按请求者本人',
     component: 'Switch',
   },
-  // ── 功能开关（同属"基础设置"）──
   {
-    field: 'enable',
-    label: '启用插件',
+    field: 'qrLoginEnable',
+    label: '允许扫码登录命令',
+    bottomHelpMessage: '#qqm登录',
     component: 'Switch',
   },
-  {
-    field: 'enableSongRequest',
-    label: '开启点歌',
-    bottomHelpMessage: '#qqm点歌 / #qqm听 / #qqm播放',
-    component: 'Switch',
-  },
-  {
-    field: 'enableResolve',
-    label: '开启卡片/链接解析',
-    bottomHelpMessage: '识别 QQ 音乐、Spotify、Apple Music 分享链接；不接管 B站消息',
-    component: 'Switch',
-  },
-  {
-    field: 'resolveExternal',
-    label: '外部平台链接解析',
-    bottomHelpMessage: 'Spotify / Apple Music：先查本地曲库，再尝试同曲匹配',
-    component: 'Switch',
-  },
+
+  group('② 卡片与外观'),
   {
     field: 'renderListCard',
     label: '点歌结果图片卡片',
@@ -238,150 +175,31 @@ export function buildSchemas() {
     component: 'Switch',
   },
   {
-    field: 'qrLoginEnable',
-    label: '允许扫码登录命令',
-    bottomHelpMessage: '#qqm登录',
+    field: 'renderPlayerCard',
+    label: '歌词播放器卡片',
+    bottomHelpMessage: '点歌、直接播放或解析后，在详情卡之后追加封面、播放器和歌词长图',
     component: 'Switch',
   },
-  // ── 音质 / 点歌 / 一起听：都属于"基础设置"，不再各分一组（分组太细反而难找）──
   {
-    field: 'quality',
-    label: '最高音质',
-    bottomHelpMessage: '推荐选「自动」：按歌曲实际文件选最高可用音质',
+    field: 'pickMediaStyle',
+    label: '卡片播放设备',
+    bottomHelpMessage: '三选一，应用于点歌列表、歌曲详情和歌词播放器。',
     component: 'Select',
     componentProps: {
-      options: QQMUSIC_QUALITY_LIST,
-      placeholder: '请选择最高音质或自动',
+      options: [
+        { label: '黑胶唱片', value: 'vinyl' },
+        { label: 'CD 光盘', value: 'cd' },
+        { label: '磁带', value: 'cassette' },
+      ],
     },
   },
   {
-    field: 'qualityFallback',
-    label: '音质自动降级',
-    bottomHelpMessage: '开启：从最高档向下尝试，直到可播',
+    field: 'cardOutputMode',
+    label: '实况照片',
     component: 'Switch',
+    defaultValue: false,
+    bottomHelpMessage: '默认关闭，关闭时发送静态照片。开启需 Chromium 和支持 libx264 的 FFmpeg；失败回退静态照片，聊天平台压缩可能丢失动效。',
   },
-  {
-    field: 'localLibrary',
-    label: '本地曲库',
-    bottomHelpMessage:
-      '默认开启：点歌菜单同时展示本地与官方渠道，按所选条目播放，不自动切到本地；链接解析仍优先本地。关闭后搜索、播放和链接解析都不读取本地曲库',
-    component: 'Switch',
-  },
-  {
-    field: 'defaultPickSong',
-    label: '接管无前缀「#点歌」',
-    bottomHelpMessage:
-      '开启后：「#点歌 关键词」由本插件处理（不加 #qqm 前缀）。默认关闭，以免与其它点歌插件抢命令',
-    component: 'Switch',
-  },
-  {
-    field: 'extraSources',
-    label: '其它平台补充曲',
-    bottomHelpMessage:
-      '开启后：点歌列表尾部追加其它平台的免费曲（免登录、实测能播的才返回）。' +
-      '补哪几家由「？？？」里的平台页签决定（每家的「参与跨平台补歌」）。默认开启',
-    component: 'Switch',
-  },
-  // 「QQ 音源开关」是 2.0 的设定（"QQ 不是主营"）——没解锁时它既不显示也不生效，
-  // 否则老用户会看到一个拨了没反应的开关，等于告诉他"这里藏了东西"
-  ...(unlocked
-    ? [
-        {
-          field: 'qqEnabled',
-          label: '启用 QQ 音乐音源',
-          bottomHelpMessage:
-            '默认开启。关掉后本机器人**只用其它平台**：#qqm点歌 会直接搜「？？？」里开着的那几家（免费曲），' +
-            '不再打 QQ 曲库；QQ 账号相关功能（收藏/日推/无损）自然也就用不上',
-          component: 'Switch',
-        },
-      ]
-    : []),
-  {
-    field: 'togetherEnable',
-    label: '启用一起听（未维护，勿开）',
-    bottomHelpMessage:
-      '⚠️ 未维护，请勿开启（2026-09-21）：加歌会被服务端拒（10003 tmem error），而同一账号在真 QQ 客户端里能加。包体/顺序/参数/账号/签名都排查过，差异只在 icqq 拼的 SSO 信封上。等接入 NTQQ 系协议端（NapCat / SnowLuma）验证后再说',
-    component: 'Switch',
-  },
-  {
-    field: 'togetherAuto',
-    label: '点歌后自动同步（未维护，勿开）',
-    bottomHelpMessage: '⚠️ 依赖加歌链路，同上未维护（手动 #qqm一起听 N 不受此开关影响）',
-    component: 'Switch',
-  },
-  // ── 试听 / 订阅 / 定时点歌：同样归"基础设置"（都是行为开关与数量上限）──
-  {
-    field: 'previewSec',
-    label: '试听片段秒数',
-    bottomHelpMessage: '#qqm试听 关键词 截取的副歌片段长度（10-60 秒，默认 30）',
-    component: 'InputNumber',
-    componentProps: { min: 10, max: 60, placeholder: '30' },
-  },
-  {
-    field: 'subScanHours',
-    label: '订阅扫描间隔（小时）',
-    bottomHelpMessage:
-      '#qqm订阅 歌手名 后，每隔多少小时扫一次歌手歌曲列表（默认 6，0 = 不扫；新歌推送到订阅的群）',
-    component: 'InputNumber',
-    componentProps: { min: 0, max: 48, placeholder: '6' },
-  },
-  {
-    field: 'subMaxPerGroup',
-    label: '每群订阅上限',
-    bottomHelpMessage: '每个群最多订阅几个歌手（默认 10）',
-    component: 'InputNumber',
-    componentProps: { min: 1, max: 50, placeholder: '10' },
-  },
-  {
-    field: 'scheduleMaxPerGroup',
-    label: '每群定时点歌上限',
-    bottomHelpMessage: '每个群最多几条「#qqm定时 8:30 歌名」（默认 10）',
-    component: 'InputNumber',
-    componentProps: { min: 1, max: 50, placeholder: '10' },
-  },
-  // ── 听歌时长统计（本地记账，与平台账号无关）──
-  {
-    field: 'statsEnable',
-    label: '本地点播统计',
-    bottomHelpMessage:
-      '按成功发歌与歌曲时长估算点播时长/首数/连续天数，不代表实际收听或平台入账，也不向平台上报。' +
-      '打开后：#qqm听歌 看自己、#qqm听歌榜 看本群排行',
-    component: 'Switch',
-  },
-  {
-    field: 'statsKeepDays',
-    label: '统计保留天数',
-    bottomHelpMessage: '每个人的日粒度记录保留多少天（默认 60；越久文件越大）',
-    component: 'InputNumber',
-    componentProps: { min: 1, max: 3650, placeholder: '60' },
-  },
-  {
-    field: 'statsMaxUsersPerGroup',
-    label: '统计人数上限',
-    bottomHelpMessage: '每个账本最多统计多少人，超了先丢最久没点歌的（默认 100）',
-    component: 'InputNumber',
-    componentProps: { min: 1, max: 5000, placeholder: '100' },
-  },
-  // ── 勋章进度（只读，走平台接口）──
-  {
-    field: 'medalEnable',
-    label: '勋章进度（只读）',
-    bottomHelpMessage:
-      '#qqm勋章 查**平台侧**的听歌时长与勋章任务进度。只读：不签到、不领奖、不上报、不发心跳。' +
-      '按请求者本人的 QQ 音乐账号读（需先 #qqm登录）；没登录时只回「需要登录」。' +
-      '登录正常也可能被上游拒绝（如 code=10007），那是本次查询被拒，不是没登录',
-    component: 'Switch',
-  },
-  {
-    field: 'medalActID',
-    label: '勋章活动 ID',
-    bottomHelpMessage:
-      '勋章任务按平台**当期活动**查，ID 会随活动轮换。留空 = 改用「播放页任务」只读兜底（不需要 ID）。' +
-      '拿法：进 QQ 音乐 App 的勋章活动页，从请求里抓 actID（是活动参数，不是账号凭据）',
-    component: 'Input',
-    componentProps: { placeholder: '留空 = 播放页任务兜底' },
-  },
-  group('② 界面与外观'),
   {
     field: 'uiTheme',
     label: '卡片主题',
@@ -400,7 +218,7 @@ export function buildSchemas() {
           field: 'uiThemeV2',
           label: '卡片主题（2.0）',
           bottomHelpMessage:
-            '？？？打开后用这一套（默认「多平台」：每首歌/每个平台都带来源色标）。想在新版里继续用老皮肤就选 classic / apple',
+            '当前模式使用这套主题（默认「多平台」：每首歌/每个平台都带来源色标）。想在新版里继续用老皮肤就选 classic / apple',
           component: 'Select',
           componentProps: {
             options: UI_THEME_OPTIONS,
@@ -433,11 +251,8 @@ export function buildSchemas() {
   },
   {
     field: 'imageFormat',
-    label: '卡片图片格式',
-    // 实测数字直接摆出来：这是"发卡慢/图片大"最实际的一个开关
-    bottomHelpMessage:
-      'jpeg（推荐）= 同一张卡实测 0.56s / 1.44MB；png = 4.98s / 9.75MB（快 8.9×、小 6.8×，1:1 看不出差别）。' +
-      '卡片每次都要上传给 QQ，慢网下差别很明显。二维码永远是 PNG，不受这里影响',
+    label: '静态照片格式',
+    bottomHelpMessage: '推荐 JPEG，PNG 体积更大。实况照片固定为 JPG。',
     component: 'Select',
     componentProps: {
       options: [
@@ -474,7 +289,168 @@ export function buildSchemas() {
       max: 1440,
     },
   },
-  group('③ 发送与下载'),
+
+  group('③ 点歌与解析'),
+  {
+    field: 'enableSongRequest',
+    label: '开启点歌',
+    bottomHelpMessage: '#qqm点歌 / #qqm听 / #qqm播放',
+    component: 'Switch',
+  },
+  {
+    field: 'enableResolve',
+    label: '开启卡片/链接解析',
+    bottomHelpMessage: '识别 QQ 音乐、Spotify、Apple Music 分享链接；不接管 B站消息',
+    component: 'Switch',
+  },
+  {
+    field: 'resolveExternal',
+    label: '外部平台链接解析',
+    bottomHelpMessage: 'Spotify / Apple Music：先查本地曲库，再尝试同曲匹配',
+    component: 'Switch',
+  },
+  {
+    field: 'identifyPrefix',
+    label: '识别前缀',
+    component: 'Input',
+    componentProps: {
+      placeholder: '识别：',
+    },
+  },
+  {
+    field: 'maxList',
+    label: '点歌列表数量',
+    component: 'InputNumber',
+    componentProps: {
+      min: 1,
+      max: 20,
+    },
+  },
+  {
+    field: 'primaryProvider', label: '全局音源（#qqm源）', component: 'Select',
+    bottomHelpMessage: '群聊、私聊与 MCP 默认音源，外源需启用多平台。排行榜仅支持 QQ、网易云与酷狗。',
+    componentProps: { options: [ { label: '兼容旧音源偏好（默认QQ）', value: '' }, ...VISIBLE_PLATFORMS.map(p => ({ label: p.id === 'subsonic' ? '自建音乐（Navidrome/OpenSubsonic）' : p.label, value: p.id })) ] },
+  },
+  {
+    field: 'quality',
+    label: '最高音质',
+    bottomHelpMessage: '推荐选「自动」：按歌曲实际文件选最高可用音质',
+    component: 'Select',
+    componentProps: {
+      options: QQMUSIC_QUALITY_LIST,
+      placeholder: '请选择最高音质或自动',
+    },
+  },
+  {
+    field: 'qualityFallback',
+    label: '音质自动降级',
+    bottomHelpMessage: '开启：从最高档向下尝试，直到可播',
+    component: 'Switch',
+  },
+  {
+    field: 'localLibrary',
+    label: '本地曲库',
+    bottomHelpMessage:
+      '默认开启：点歌菜单同时展示本地与官方渠道，按所选条目播放，不自动切到本地；链接解析仍优先本地。关闭后搜索、播放和链接解析都不读取本地曲库',
+    component: 'Switch',
+  },
+  {
+    field: 'defaultPickSong',
+    label: '去掉 qqm 前缀',
+    bottomHelpMessage:
+      '开启后，所有 #qqm 命令都可省略 qqm，例如 #点歌 晴天、#歌词 晴天、#帮助。原写法仍可用，权限不变。默认关闭，避免与其他插件冲突。',
+    component: 'Switch',
+  },
+  {
+    field: 'extraSources',
+    label: '其它平台补充曲',
+    bottomHelpMessage:
+      '开启后：点歌列表尾部追加其它平台的免费曲（免登录、实测能播的才返回）。' +
+      '补歌来源由各平台配置决定（每家的「参与跨平台补歌」）。默认开启',
+    component: 'Switch',
+  },
+  // 「QQ 音源开关」是 2.0 的设定（"QQ 不是主营"）——没解锁时它既不显示也不生效，
+  // 否则老用户会看到一个拨了没反应的开关，等于告诉他"这里藏了东西"
+  ...(unlocked
+    ? [
+        {
+          field: 'qqEnabled',
+          label: '启用 QQ 音乐音源',
+          bottomHelpMessage:
+            '默认开启。关掉后本机器人**只用其它平台**：#qqm点歌 会直接搜索已启用的来源（免费曲），' +
+            '不再打 QQ 曲库；QQ 账号相关功能（收藏/日推/无损）自然也就用不上',
+          component: 'Switch',
+        },
+      ]
+    : []),
+  {
+    field: 'previewSec',
+    label: '试听片段秒数',
+    bottomHelpMessage: '#qqm试听 关键词 截取的副歌片段长度（10-60 秒，默认 30）',
+    component: 'InputNumber',
+    componentProps: { min: 10, max: 60, placeholder: '30' },
+  },
+
+  group('④ 发送与下载'),
+  {
+    field: 'sendVocal',
+    label: '发送群语音',
+    bottomHelpMessage: '下载完整音频后以语音发送',
+    component: 'Switch',
+  },
+  {
+    field: 'disableHighQualityVocal',
+    label: '禁用高清语音',
+    bottomHelpMessage: 'PC QQ 无法播放高清语音时开启：语音改发 mono16k 低音质，PC 可正常播放',
+    component: 'Switch',
+  },
+  {
+    field: 'uploadFile',
+    label: '上传群文件',
+    component: 'Switch',
+  },
+  {
+    field: 'sendNativeCard',
+    label: '发送原生 QQ 音乐卡',
+    component: 'Switch',
+  },
+  {
+    field: 'sendCustomCard',
+    label: '发送自定义音乐卡',
+    component: 'Switch',
+  },
+  {
+    field: 'sendTextInfo',
+    label: '发送文本识别信息',
+    component: 'Switch',
+  },
+  {
+    field: 'tempDir',
+    label: '临时下载目录',
+    bottomHelpMessage: '相对 Yunzai 根目录',
+    component: 'Input',
+  },
+  {
+    field: 'downloadTimeout',
+    label: '下载超时(ms)',
+    component: 'InputNumber',
+    componentProps: {
+      min: 10000,
+      max: 300000,
+      step: 5000,
+    },
+  },
+  {
+    field: 'keepFileSec',
+    label: '本地文件保留秒数',
+    component: 'InputNumber',
+    componentProps: {
+      min: 0,
+      max: 3600,
+    },
+  },
+
+  group('⑤ 曲库投递'),
   {
     field: 'libraryWebQuery',
     label: '曲库关键词',
@@ -550,79 +526,120 @@ export function buildSchemas() {
     label: '用法：先点「预览结果」确认序号；填序号和群后点「发送到群」。发送在后台执行，点「查看发送结果」看进度。',
   },
 
+  group('⑥ 一起听与订阅'),
   {
-    field: 'sendVocal',
-    label: '发送群语音',
-    bottomHelpMessage: '下载完整音频后以语音发送',
+    field: 'togetherEnable',
+    label: '启用一起听（未维护，勿开）',
+    bottomHelpMessage:
+      '⚠️ 未维护，请勿开启（2026-09-21）：加歌会被服务端拒（10003 tmem error），而同一账号在真 QQ 客户端里能加。包体/顺序/参数/账号/签名都排查过，差异只在 icqq 拼的 SSO 信封上。等接入 NTQQ 系协议端（NapCat / SnowLuma）验证后再说',
     component: 'Switch',
   },
   {
-    field: 'disableHighQualityVocal',
-    label: '禁用高清语音',
-    bottomHelpMessage: 'PC QQ 无法播放高清语音时开启：语音改发 mono16k 低音质，PC 可正常播放',
+    field: 'togetherAuto',
+    label: '点歌后自动同步（未维护，勿开）',
+    bottomHelpMessage: '⚠️ 依赖加歌链路，同上未维护（手动 #qqm一起听 N 不受此开关影响）',
     component: 'Switch',
   },
   {
-    field: 'uploadFile',
-    label: '上传群文件',
-    component: 'Switch',
-  },
-  {
-    field: 'sendNativeCard',
-    label: '发送原生 QQ 音乐卡',
-    component: 'Switch',
-  },
-  {
-    field: 'sendCustomCard',
-    label: '发送自定义音乐卡',
-    component: 'Switch',
-  },
-  {
-    field: 'sendTextInfo',
-    label: '发送文本识别信息',
-    component: 'Switch',
-  },
-  {
-    field: 'maxList',
-    label: '点歌列表数量',
+    field: 'subScanHours',
+    label: '订阅扫描间隔（小时）',
+    bottomHelpMessage:
+      '#qqm订阅 歌手名 后，每隔多少小时扫一次歌手歌曲列表（默认 6，0 = 不扫；新歌推送到订阅的群）',
     component: 'InputNumber',
-    componentProps: {
-      min: 1,
-      max: 20,
-    },
+    componentProps: { min: 0, max: 48, placeholder: '6' },
   },
   {
-    field: 'identifyPrefix',
-    label: '识别前缀',
+    field: 'subMaxPerGroup',
+    label: '每群订阅上限',
+    bottomHelpMessage: '每个群最多订阅几个歌手（默认 10）',
+    component: 'InputNumber',
+    componentProps: { min: 1, max: 50, placeholder: '10' },
+  },
+  {
+    field: 'scheduleMaxPerGroup',
+    label: '每群定时点歌上限',
+    bottomHelpMessage: '每个群最多几条「#qqm定时 8:30 歌名」（默认 10）',
+    component: 'InputNumber',
+    componentProps: { min: 1, max: 50, placeholder: '10' },
+  },
+  // ── 听歌时长统计（本地记账，与平台账号无关）──
+  {
+    field: 'statsEnable',
+    label: '本地点播统计',
+    bottomHelpMessage:
+      '按成功发歌与歌曲时长估算点播时长/首数/连续天数，不代表实际收听或平台入账，也不向平台上报。' +
+      '打开后：#qqm听歌 看自己、#qqm听歌榜 看本群排行',
+    component: 'Switch',
+  },
+  {
+    field: 'statsKeepDays',
+    label: '统计保留天数',
+    bottomHelpMessage: '每个人的日粒度记录保留多少天（默认 60；越久文件越大）',
+    component: 'InputNumber',
+    componentProps: { min: 1, max: 3650, placeholder: '60' },
+  },
+  {
+    field: 'statsMaxUsersPerGroup',
+    label: '统计人数上限',
+    bottomHelpMessage: '每个账本最多统计多少人，超了先丢最久没点歌的（默认 100）',
+    component: 'InputNumber',
+    componentProps: { min: 1, max: 5000, placeholder: '100' },
+  },
+  // ── 勋章进度（只读，走平台接口）──
+  {
+    field: 'medalEnable',
+    label: '勋章进度（只读）',
+    bottomHelpMessage:
+      '#qqm勋章 查**平台侧**的听歌时长与勋章任务进度。只读：不签到、不领奖、不上报、不发心跳。' +
+      '按请求者本人的 QQ 音乐账号读（需先 #qqm登录）；没登录时只回「需要登录」。' +
+      '登录正常也可能被上游拒绝（如 code=10007），那是本次查询被拒，不是没登录',
+    component: 'Switch',
+  },
+  {
+    field: 'medalActID',
+    label: '勋章活动 ID',
+    bottomHelpMessage:
+      '勋章任务按平台**当期活动**查，ID 会随活动轮换。留空 = 改用「播放页任务」只读兜底（不需要 ID）。' +
+      '拿法：进 QQ 音乐 App 的勋章活动页，从请求里抓 actID（是活动参数，不是账号凭据）',
     component: 'Input',
-    componentProps: {
-      placeholder: '识别：',
-    },
+    componentProps: { placeholder: '留空 = 播放页任务兜底' },
+  },
+
+  group('⑦ AI 翻唱'),
+  {"field": "aiSingEnabled", "label": "AI 翻唱 · 开启 #qqm翻唱 与 MCP 演唱（第三方可能计费）", "component": "Switch"},
+  {"field": "aiSingAdminOnly", "label": "AI 翻唱 · 仅管理员", "component": "Switch"},
+  {"field": "aiSingProvider", "label": "AI 翻唱 · 服务：本地 RVC / 翻唱网关 / MiMo 演唱 / 兼容语音朗读", "component": "Select", "componentProps": {"options": [{"label": "rvc", "value": "rvc"}, {"label": "gateway", "value": "gateway"}, {"label": "mimo", "value": "mimo"}, {"label": "speech", "value": "speech"}]}},
+  {"field": "aiSingModel", "label": "AI 翻唱 · 模型 ID 或 RVC 权重文件名，如 singer.pth", "component": "Input"},
+  {"field": "aiSingVoice", "label": "AI 翻唱 · 第三方音色 ID", "component": "Input"},
+  {"field": "aiSingBase", "label": "AI 翻唱 · 第三方 API 根地址（含 /v1，HTTPS 或本机 HTTP）", "component": "Input"},
+  {"field": "aiSingKey", "label": "AI 翻唱 · 第三方 API Key", "component": "InputPassword"},
+  {"field": "aiSingMediaOrigin", "label": "AI 翻唱 · 额外允许的网关音频源，例如 https://cdn.example.org", "component": "Input"},
+  {"field": "aiSingStyle", "label": "AI 翻唱 · MiMo 演唱指导", "component": "Input"},
+  {"field": "aiSingPython", "label": "AI 翻唱 · 本地 RVC 与 Demucs 环境 Python 绝对路径", "component": "Input"},
+  {"field": "aiSingRvcRoot", "label": "AI 翻唱 · 本地 RVC 项目绝对路径（含 tools/infer_cli.py）", "component": "Input"},
+  {"field": "aiSingIndex", "label": "AI 翻唱 · 本地 RVC .index 绝对路径（可选）", "component": "Input"},
+  {"field": "aiSingPitch", "label": "AI 翻唱 · 本地 RVC 升降调（-12 至 12 半音）", "component": "InputNumber"},
+  {"field": "aiSingStart", "label": "AI 翻唱 · RVC / 网关起点秒数（0–3600）", "component": "InputNumber"},
+  {"field": "aiSingSeconds", "label": "AI 翻唱 · 最长成品秒数（5–600）", "component": "InputNumber"},
+  {"field": "aiSingCooldown", "label": "AI 翻唱 · 每用户冷却秒数（至少 5）", "component": "InputNumber"},
+
+  group('⑧ MCP 工具'),
+  {
+    field: 'mcpEnable', label: 'MCP 总开关（AI 工具调用）', component: 'Switch',
+    bottomHelpMessage: '默认关闭；控制框架 AI 经 MCP 调用插件，关闭后停止新调用，不影响普通点歌命令。启用需对接对应 AI 插件；保存后重载以应用连接状态。',
   },
   {
-    field: 'tempDir',
-    label: '临时下载目录',
-    bottomHelpMessage: '相对 Yunzai 根目录',
-    component: 'Input',
+    field: 'mcpToken', label: 'MCP 独立 Token', component: 'InputPassword',
+    bottomHelpMessage: '至少32字符的独立随机值；不要复用API Token，不要发到聊天中。',
+  },
+  { field: 'mcpPython', label: 'MCP Python解释器', component: 'Input', componentProps: { placeholder: 'python 或已安装mcp的Python3.12+绝对路径' } },
+    {
+    field: 'mcpPort', label: 'MCP 桥端口', component: 'InputNumber',
+    componentProps: { min: 1, max: 65535 }, bottomHelpMessage: '默认37891；多实例使用不同端口，修改后重载。',
   },
   {
-    field: 'downloadTimeout',
-    label: '下载超时(ms)',
-    component: 'InputNumber',
-    componentProps: {
-      min: 10000,
-      max: 300000,
-      step: 5000,
-    },
-  },
-  {
-    field: 'keepFileSec',
-    label: '本地文件保留秒数',
-    component: 'InputNumber',
-    componentProps: {
-      min: 0,
-      max: 3600,
-    },
+    field: 'mcpAllowPlay', label: '允许 MCP 发送歌曲与 MV', component: 'Switch',
+    bottomHelpMessage: '关闭仍可查询；只允许发到真实事件所在的当前私聊/群聊。',
   },
 
   /* ── ？？？：2.0 总开关（隐藏分组）─────────────────────────────────
@@ -635,7 +652,7 @@ export function buildSchemas() {
   {
     field: V2_FIELD,
     label: '？？？',
-    bottomHelpMessage: '？？？',
+    bottomHelpMessage: '🎁 惊喜彩蛋，打开并保存试试。',
     component: 'Switch',
   },
 
@@ -699,7 +716,7 @@ export function buildSchemas() {
           {
             field: `platforms.${p.id}.maxList`,
             label: '列表条数',
-            bottomHelpMessage: '留空 = 跟随「① 基础设置」里的点歌列表数量',
+            bottomHelpMessage: '留空 = 跟随「③ 点歌与解析」里的点歌列表数量',
             component: 'InputNumber',
             componentProps: { min: 1, max: 20, placeholder: '留空 = 跟随全局' },
           },
@@ -749,6 +766,8 @@ export function getConfigData() {
     forceMasterAccount: c.forceMasterAccount === true,
     togetherEnable: c.togetherEnable === true,
     togetherAuto: c.togetherAuto === true,
+    cardOutputMode: c.cardOutputMode === 'motion' || c.cardOutputMode === true,
+    pickMediaStyle: ['vinyl', 'cd', 'cassette'].includes(c.pickMediaStyle) ? c.pickMediaStyle : 'vinyl',
     uiTheme: String(c.uiTheme || 'classic'),
     // 2.0 主题：？？？打开后用它（默认「星云·鎏光」；老主题仍可显式选）
     // ⚠️ 这里的默认值必须与 utils/theme.js 的 DEFAULT_THEME_V2 一致 ——
@@ -931,6 +950,12 @@ export async function setConfigData(data, { Result } = {}) {
     for (const k of keys) {
       const v = pickValue(k)
       if (v === undefined) continue
+      // UI is a switch; keep the existing YAML enum for older installations.
+      if (k === 'cardOutputMode') {
+        next.cardOutputMode = isOn(v) || v === 'motion' ? 'motion' : 'static'
+        continue
+      }
+      if (k === 'pickMediaStyle' && !['vinyl', 'cd', 'cassette'].includes(v)) continue
       // 平台条数留空 = 跟随全局（写成空串会让 API 侧算不出条数）
       if (/^platforms\..+\.maxList$/.test(k) && (v === '' || v === null)) {
         setPath(next, k, undefined)

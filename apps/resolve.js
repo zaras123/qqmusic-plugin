@@ -476,6 +476,12 @@ export class qqmusicResolve extends (await loadPluginBase()) {
       const img = await renderDetailCard(e, cardData)
       if (img) {
         await e.reply(img)
+        if (cfg.renderPlayerCard !== false) {
+          try {
+            const { sendLyricPlayer } = await import('../utils/lyric-player.js')
+            await sendLyricPlayer(e, song, cfg)
+          } catch { /* 附加卡失败不影响原投递 */ }
+        }
       } else {
         // 卡片渲染失败，纯文本兜底
         const { formatDetailText } = await import('../utils/card-data.js')
@@ -564,6 +570,7 @@ export class qqmusicResolve extends (await loadPluginBase()) {
           songName: name,
           singerName: singers,
           albumName: track?.album?.name || '',
+          interval: Number(track?.interval || track?.songTime || 0),
           albummid,
           cover: albummid
             ? `https://y.gtimg.cn/music/photo_new/T002R300x300M000${albummid}.jpg`
