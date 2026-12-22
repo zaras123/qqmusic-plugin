@@ -10,6 +10,13 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
 
 const { cardOutputModeOf, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
 const { buildLyricTimeline } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const {
+  parseEnhancedLrc,
+  detectOnsets,
+  alignLineChars,
+  buildWordTimings,
+  classifyMood,
+} = await import(pathToFileURL(path.join(runtime, 'utils/lyric-align.js')).href)
 
 assert.equal(cardOutputModeOf({}), 'static')
 assert.equal(cardOutputModeOf({ cardOutputMode: 'static' }), 'static')
@@ -77,5 +84,43 @@ const shortPage = buildLyricTimeline({
 assert.equal(shortPage.frames, 80)
 assert.equal(shortPage.duration, 4)
 
-console.log('PASS card output mode normalization and real-time lyric video timeline')
+// 增强 LRC 的显式逐字时间戳优先；普通 LRC 用起音对齐
+{
+  const enhanced = parseEnhancedLrc(
+    '[00:23.59]塞<00:23.60>纳<00:23.85>畔<00:24.10> 左<00:24.40>岸<00:24.65>的<00:24.90>咖<00:25.15>啡'
+  )
+  assert.equal(enhanced.enhanced, true)
+  assert.equal(enhanced.rows.length, 1)
+  assert.equal(enhanced.rows[0].text, '塞纳畔 左岸的咖啡')
+  assert.ok(Math.abs(enhanced.rows[0].chars[0].time - 23.59) < 1e-6)
+  assert.ok(Math.abs(enhanced.rows[0].chars[2].time - 23.85) < 1e-6)
+  assert.ok(Math.abs(enhanced.rows[0].chars[4].time - 24.10) < 1e-6)
+  const words = buildWordTimings({ rows: enhanced.rows, onsets: [], start: 23, duration: 8, enhanced: true })
+  assert.equal(words[0].chars.length, enhanced.rows[0].chars.length)
+  assert.equal(words[0].chars[0].time, 23.59)
+}
+{
+  const plain = parseEnhancedLrc('[00:23.59]塞纳河畔 左岸的咖啡\n[00:26.16]我手一杯 品尝你的美')
+  assert.equal(plain.enhanced, false)
+  assert.equal(plain.rows.length, 2)
+  // synthetic PCM: 4 bursts at 0.2 / 0.6 / 1.0 / 1.4s
+  const pcm = Buffer.alloc(2 * 16000 * 2)
+  for (const t of [0.2, 0.6, 1.0, 1.4]) {
+    for (let i = Math.floor(t * 16000); i < Math.floor((t + 0.08) * 16000); i++) {
+      pcm.writeInt16LE(Math.round(Math.sin(i * 0.09) * 18000), i * 2)
+    }
+  }
+  const { onsets, features } = detectOnsets(pcm)
+  assert.ok(onsets.length >= 3, 'detects syllable-like onsets: ' + onsets.length)
+  assert.ok(Math.abs(onsets[0].t - 0.2) < 0.06)
+  assert.ok(features.onsetDensity > 0)
+  const aligned = alignLineChars({ text: '一二三四' }, onsets, 0.1, 1.6)
+  assert.equal(aligned.length, 4)
+  assert.ok(aligned.every((c, i) => i === 0 || c.time > aligned[i - 1].time))
+  const mood = classifyMood({ text: '浪漫 爱上你 甜蜜 微笑 拥抱', features })
+  assert.ok(['romantic', 'sweet'].includes(mood.key), 'romantic lyric maps to mood: ' + mood.key)
+  assert.match(mood.accent, /^#[0-9a-f]{6}$/i)
+}
+
+console.log('PASS card output mode, real-time timeline, word alignment and mood recognition')
 process.exit(0)

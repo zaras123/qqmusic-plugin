@@ -11,8 +11,13 @@
     const fps = Number(opts.fps) || 20
     const introFrames = Math.min(16, Math.max(8, Math.round(0.8 * fps)))
     const introDuration = introFrames / fps
+    const mood = opts.mood && typeof opts.mood === 'object' ? opts.mood : {}
+    const glow = Number(mood.glow) || 0.8
+    const tempo = Number(mood.tempo) || 1
     const nodes = [...document.querySelectorAll('.lyric-column p')]
     const pageEl = document.querySelector('.page') || document.body
+    if (mood.accent) pageEl.style.setProperty('--accent', mood.accent)
+    if (mood.accent2) pageEl.style.setProperty('--accent2', mood.accent2)
     const style = document.createElement('style')
     style.textContent = `
       .lyric-column p { position:relative; color:rgba(255,255,255,.34)!important;
@@ -29,17 +34,53 @@
           #ffffff var(--qqm-fill, 0%), rgba(255,255,255,.30) calc(var(--qqm-fill, 0%) + 1%));
         -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
       }
+      .lyric-column p.qm-worded.qm-active { color:rgba(255,255,255,.92)!important; transform:scale(1.045); }
+      .lyric-column p.qm-worded.qm-active::after { content:none!important; }
+      .qm-word { display:inline; color:rgba(255,255,255,.34); transition:none!important; }
+      .qm-word.qm-sung { color:rgba(255,255,255,.82); }
+      .qm-word.qm-now { color:var(--accent)!important; font-weight:700;
+        text-shadow:0 0 12px var(--accent), 0 0 4px #fff8; }
       .track i { transition:none!important; box-shadow:0 0 12px var(--accent); }
       .flow { transform-origin:center; transition:none!important; }
+      .flow::after { content:""; position:absolute; inset:0; pointer-events:none;
+        background:radial-gradient(ellipse at 50% 30%, ${mood.accent || 'var(--accent)'}38, transparent 72%);
+        opacity:${Math.min(1.2, glow).toFixed(2)}; }
       .controls .play { transform-origin:center; transition:none!important; border-radius:34%!important; }
       header em svg { overflow:visible; }
     `
     document.head.append(style)
     nodes.forEach((node, i) => {
       node.dataset.qqmText = (lines[i] && lines[i].text) || node.textContent || ''
-      node.classList.remove('qm-past', 'qm-active')
+      node.classList.remove('qm-past', 'qm-active', 'qm-worded')
       node.style.removeProperty('--qqm-fill')
     })
+
+    // Match per-character timestamps to rendered lyric lines by their visible text.
+    const keyOf = (s) => String(s || '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase()
+    const wordByKey = new Map()
+    for (const row of Array.isArray(opts.words) ? opts.words : []) {
+      const key = keyOf(row.text)
+      if (key && Array.isArray(row.chars) && row.chars.length && !wordByKey.has(key)) {
+        wordByKey.set(key, row.chars)
+      }
+    }
+    const wordNodes = nodes.map((node, i) => {
+      const text = (lines[i] && lines[i].text) || node.textContent || ''
+      const chars = wordByKey.get(keyOf(text))
+      if (!chars || !chars.length) return null
+      node.textContent = ''
+      node.classList.add('qm-worded')
+      const spans = []
+      for (const char of chars) {
+        const span = document.createElement('span')
+        span.className = 'qm-word'
+        span.textContent = char.text
+        node.append(span)
+        spans.push(span)
+      }
+      return { node, spans, times: chars.map((c) => Number(c.time) || 0) }
+    })
+
     const trackFill = document.querySelector('.track > i') || document.querySelector('.track i')
     const times = [...document.querySelectorAll('.times span')]
     const fmt = value => {
@@ -82,7 +123,7 @@
       const ratio = total > 0 ? Math.min(1, Math.max(0, song / total)) : u
       if (trackFill) {
         trackFill.style.width = (ratio * 100).toFixed(2) + '%'
-        trackFill.style.boxShadow = `0 0 ${(10 + 5 * Math.abs(Math.sin(t * 5))).toFixed(1)}px var(--accent)`
+        trackFill.style.boxShadow = `0 0 ${(10 * glow + 5 * Math.abs(Math.sin(t * 5))).toFixed(1)}px var(--accent)`
       }
       if (times[0]) times[0].textContent = fmt(song)
 
@@ -92,6 +133,23 @@
         if (timesFor(i) <= song + 1e-3) active = i
       }
       nodes.forEach((node, i) => {
+        const worded = wordNodes[i]
+        if (worded) {
+          const isActive = i === active
+          let current = -1
+          if (isActive) {
+            for (let k = 0; k < worded.times.length; k++) {
+              if (worded.times[k] <= song + 1e-3) current = k
+            }
+          }
+          node.classList.toggle('qm-active', isActive)
+          node.classList.toggle('qm-past', i < active)
+          worded.spans.forEach((span, k) => {
+            span.classList.toggle('qm-sung', i < active || (isActive && k < current))
+            span.classList.toggle('qm-now', isActive && k === current)
+          })
+          return
+        }
         node.classList.toggle('qm-active', i === active)
         node.classList.toggle('qm-past', i < active)
         if (i !== active) {
@@ -125,11 +183,11 @@
         )
       }
       if (flow) {
-        flow.style.transform = `translate3d(${(Math.sin(t * 0.9) * 2.4).toFixed(2)}%, ${(Math.cos(t * 0.7) * 1.8).toFixed(2)}%, 0) scale(1.045)`
+        flow.style.transform = `translate3d(${(Math.sin(t * 0.9 * tempo) * 2.4).toFixed(2)}%, ${(Math.cos(t * 0.7 * tempo) * 1.8).toFixed(2)}%, 0) scale(1.045)`
       }
-      if (play) play.style.transform = `scale(${(1 + 0.055 * Math.sin(t * (playing ? 5.2 : 2.6))).toFixed(3)})`
+      if (play) play.style.transform = `scale(${(1 + 0.055 * Math.sin(t * (playing ? 5.2 * tempo : 2.6))).toFixed(3)})`
       bars.forEach((bar, i) => {
-        const phase = (t * 4.8 + i * 0.37) % 1
+        const phase = (t * 4.8 * tempo + i * 0.37) % 1
         const h = 4 + 16 * (0.5 - 0.5 * Math.cos(phase * Math.PI * 2))
         bar.setAttribute('y1', (12 - h / 2).toFixed(2))
         bar.setAttribute('y2', (12 + h / 2).toFixed(2))

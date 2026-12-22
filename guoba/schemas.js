@@ -199,7 +199,7 @@ export function buildSchemas() {
     component: 'Select',
     defaultValue: 'static',
     bottomHelpMessage:
-      '列表 / 详情 / 歌词播放器卡的输出形式：静态图片、实况照片（JPG 内嵌约 3 秒媒体动效），或 MP4 视频（歌词卡按歌曲真实时间播放 3~8 秒，带音频、开场唱片/磁带动画、暂停态按钮、动态均衡器与逐字高亮，音频不可用时无声）。实况与视频需要 Chromium 和支持 libx264 的 FFmpeg，失败自动回退静态图。',
+      '列表 / 详情 / 歌词播放器卡的输出形式：静态图片、实况照片（JPG 内嵌约 3 秒媒体动效），或 MP4 视频（歌词卡按歌曲真实时间播放 3~8 秒，带音频、逐字时间戳对齐、情绪配色与光效、开场唱片/磁带动画、暂停态按钮和动态均衡器；音频不可用时无声）。实况与视频需要 Chromium 和支持 libx264 的 FFmpeg，失败自动回退静态图。',
     componentProps: {
       options: [
         { label: '静态图片', value: 'static' },

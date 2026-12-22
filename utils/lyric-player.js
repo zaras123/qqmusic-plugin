@@ -126,6 +126,11 @@ export function addTimelineBounds(pages, total) {
   }))
 }
 
+function windowOf(page) {
+  if (!page) return 8
+  return Math.min(8, Math.max(3, Number(page.pageEnd || 0) - Number(page.pageStart || 0)))
+}
+
 export async function sendLyricPlayer(e, song, cfg) {
   if (cfg.renderPlayerCard === false || e.qqmusicMcpCapture || e.qqmusicMcpFallback) return
   let raw = song.lyric || ''
@@ -155,6 +160,8 @@ export async function sendLyricPlayer(e, song, cfg) {
           mediaId: song.media_mid,
           userKey: String(e.user_id || ''),
           start: pages[0]?.pageStart || 0,
+          duration: windowOf(pages[0]),
+          rawLyric: raw,
           cfg,
         })
       } catch {
@@ -163,7 +170,12 @@ export async function sendLyricPlayer(e, song, cfg) {
     }
     try {
       for (const page of pages) {
-        if (audio) page.videoAudio = { file: audio.file, start: page.pageStart || 0 }
+        if (audio) {
+          page.videoAudio = { file: audio.file, start: page.pageStart || 0 }
+          if (audio.mood) page.videoMood = audio.mood
+          // 逐字时间戳按首页窗口计算；后续页仍按行级时间轴，避免错误对齐
+          if (audio.words && page === pages[0]) page.videoWords = audio.words
+        }
         const image = await renderCard(e, page, 'qqmusic-player')
         if (image) await e.reply(image)
       }

@@ -17,7 +17,7 @@ const MIN_LYRIC_SECONDS = 3
 const LYRIC_FPS = 20
 
 let cachedEncoder
-async function findEncoder() {
+export async function findEncoder() {
   if (cachedEncoder && fs.existsSync(cachedEncoder)) return cachedEncoder
   // Some environments put a minimal FFmpeg without H.264 first on PATH.
   for (const dir of new Set((process.env.PATH || '').split(path.delimiter))) {
@@ -98,6 +98,8 @@ export function buildLyricTimeline(
   const frames = Math.max(1, Math.round(span * fps))
   return {
     lines,
+    words: Array.isArray(source.videoWords) ? source.videoWords : null,
+    mood: source.videoMood && typeof source.videoMood === 'object' ? source.videoMood : null,
     start: round3(start),
     end: round3(end),
     total: round3(Math.max(total, end)),
