@@ -1293,7 +1293,13 @@ function v2Check(name, got, want) {
       apiBase: 0, pickMediaStyle: 1, cardOutputMode: 1, renderPlayerCard: 1,
       enableSongRequest: 2, quality: 2, defaultPickSong: 2, togetherEnable: 5, unlockV2: 8,
     })) v2Check('锅巴：字段归组 ' + field, groupOf(field), sections[index])
-    v2Check('锅巴：卡片输出方式使用下拉选择（静态 / 视频）', lockedSchemas.find(s => s.field === 'cardOutputMode')?.component, 'Select')
+    const cardModeSchema = lockedSchemas.find(s => s.field === 'cardOutputMode')
+    v2Check('锅巴：卡片输出方式使用下拉选择（静态 / 实况 / 视频）', cardModeSchema?.component, 'Select')
+    v2Check(
+      '锅巴：卡片输出选项包含静态图片、实况照片与 MP4 视频',
+      (cardModeSchema?.componentProps?.options || []).map(o => o.value).join(','),
+      'static,motion,video'
+    )
 
     // ── 闸门：打开 = 2.0 ──
     setCfg({ unlockV2: true, platforms: {} })

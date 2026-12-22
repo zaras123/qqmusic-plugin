@@ -8,17 +8,21 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   ? root
   : path.join(root, 'dist')
 
-const { cardOutputModeOf } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
+const { cardOutputModeOf, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
 const { buildLyricTimeline } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 
 assert.equal(cardOutputModeOf({}), 'static')
 assert.equal(cardOutputModeOf({ cardOutputMode: 'static' }), 'static')
 assert.equal(cardOutputModeOf({ cardOutputMode: 'video' }), 'video')
 assert.equal(cardOutputModeOf({ cardOutputMode: 'mp4' }), 'video')
-assert.equal(cardOutputModeOf({ cardOutputMode: 'motion' }), 'video')
-assert.equal(cardOutputModeOf({ cardOutputMode: true }), 'video')
-assert.equal(cardOutputModeOf({ cardOutputMode: '实况照片' }), 'video')
+assert.equal(cardOutputModeOf({ cardOutputMode: 'motion' }), 'motion')
+assert.equal(cardOutputModeOf({ cardOutputMode: 'live' }), 'motion')
+assert.equal(cardOutputModeOf({ cardOutputMode: true }), 'motion')
+assert.equal(cardOutputModeOf({ cardOutputMode: '实况照片' }), 'motion')
 assert.equal(cardOutputModeOf({ cardOutputMode: false }), 'static')
+assert.equal(cardOutputLabel('static'), '静态图片')
+assert.equal(cardOutputLabel('motion'), '实况照片')
+assert.equal(cardOutputLabel('video'), 'MP4 视频')
 
 const columns = [
   [

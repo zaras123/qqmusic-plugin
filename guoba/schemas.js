@@ -199,10 +199,11 @@ export function buildSchemas() {
     component: 'Select',
     defaultValue: 'static',
     bottomHelpMessage:
-      '列表 / 详情 / 歌词播放器卡的输出形式：静态图片，或 MP4 视频（歌词卡进度条与播放时间随歌词时间轴同步、唱片/磁带动画持续播放、当前歌词逐字高亮；最长约 12 秒）。视频需要 Chromium 和支持 libx264 的 FFmpeg，失败自动回退静态图。',
+      '列表 / 详情 / 歌词播放器卡的输出形式：静态图片、实况照片（JPG 内嵌约 3 秒媒体动效），或 MP4 视频（歌词卡进度条与播放时间随歌词时间轴同步、媒体动画持续播放、当前歌词逐字高亮，最长约 12 秒）。实况与视频需要 Chromium 和支持 libx264 的 FFmpeg，失败自动回退静态图。',
     componentProps: {
       options: [
         { label: '静态图片', value: 'static' },
+        { label: '实况照片（JPG）', value: 'motion' },
         { label: 'MP4 视频', value: 'video' },
       ],
     },
@@ -259,7 +260,7 @@ export function buildSchemas() {
   {
     field: 'imageFormat',
     label: '静态照片格式',
-    bottomHelpMessage: '推荐 JPEG，PNG 体积更大。MP4 视频卡片使用 JPEG 帧渲染。',
+    bottomHelpMessage: '推荐 JPEG，PNG 体积更大。实况照片与视频卡片固定使用 JPEG 帧。',
     component: 'Select',
     componentProps: {
       options: [
