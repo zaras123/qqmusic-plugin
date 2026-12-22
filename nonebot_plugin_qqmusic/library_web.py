@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import api as qqapi
+from . import primary_provider as primary_mod
+from . import quality as quality_mod
 from .features import card_output_setting
 from .session import ProactiveEvent
 from .delivery import deliver_song
@@ -32,6 +34,258 @@ _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _MAX_ITEMS = 50
 _MAX_TARGETS = 100
 _KEEP_JOBS = 20
+_SKIP = object()
+
+
+def _options(mapping):
+    return [{"value": str(key), "label": str(label)} for key, label in mapping.items()]
+
+
+def _field(key, kind, label, help_text="", **extra):
+    item = {"key": key, "type": kind, "label": label, "help": help_text}
+    item.update(extra)
+    return item
+
+
+def _plugin_settings_schema():
+    """Schema for the complete local WebUI settings form (API/MCP/card output are separate)."""
+    sources = {
+        key: names[0] for key, names in primary_mod.PLATFORMS.items() if key != "qq"
+    }
+    primary = {"": "兼容旧偏好（个人/群音源偏好）"}
+    primary.update({key: label for key, label in primary_mod.LABELS.items()})
+    quality = lambda source: _options(quality_mod.quality_choices(source))
+    return [
+        {
+            "title": "基础与点歌",
+            "items": [
+                _field("enable", "bool", "插件总开关", "关闭后不响应点歌、解析和定时等全部功能"),
+                _field("enableSongRequest", "bool", "点歌功能", "允许搜索点歌、选曲播放和歌词/MV 等请求"),
+                _field("enableResolve", "bool", "分享解析总开关", "自动解析 QQ 音乐分享卡片/链接及外部音乐链接"),
+                _field("resolveCards", "bool", "解析分享卡片", "识别群内 QQ 音乐分享卡片"),
+                _field("resolveLinks", "bool", "解析 QQ 音乐链接", "识别 y.qq.com 等链接"),
+                _field("resolveExternal", "bool", "解析 Spotify / Apple Music", "由 API 匹配可播放歌曲"),
+                _field("qrLoginEnable", "bool", "允许扫码登录命令", "关闭后 #qqm登录 等命令不可用"),
+                _field("localLibrary", "bool", "启用 API 本地曲库", "需要配置 API Token"),
+                _field("extraSources", "bool", "允许补充其他音源", "点歌列表补充已启用的其他音源结果"),
+                _field("defaultPickSong", "bool", "接管默认点歌", "不加 #qqm 前缀的「点歌」也可触发"),
+                _field("maxList", "int", "点歌列表数量", "1-20", min=1, max=20),
+                _field("identifyPrefix", "text", "识别提示前缀", "分享解析/识别结果的文字前缀", max_len=32),
+            ],
+        },
+        {
+            "title": "音源与音质",
+            "items": [
+                _field("unlockV2", "bool", "？？？", "隐藏开关；开启后可启用更多音源与界面效果"),
+                _field("qqEnabled", "bool", "启用 QQ 音乐音源", "关闭后默认搜索会跳过 QQ 音乐"),
+                _field("enabledSources", "multi", "启用的第三方音源", "需先打开「？？？」并在保存后生效", options=_options(sources)),
+                _field("primaryProvider", "select", "全局主音源", "影响无平台前缀的搜索、播放与榜单；切换主音源源需对应音源已启用", options=_options(primary)),
+                _field("quality", "select", "QQ 音乐音质", "实际可用档位取决于账号权益与 API", options=quality("qq")),
+                _field("qualityFallback", "bool", "音质自动降级", "目标档位不可用时逐级降低"),
+                _field("neteaseQuality", "select", "网易云音质", "", options=quality("netease")),
+                _field("kuwoQuality", "select", "酷我音质", "", options=quality("kuwo")),
+                _field("bilibiliQuality", "select", "B站音质", "", options=quality("bilibili")),
+                _field("kugouQuality", "select", "酷狗音质", "", options=quality("kugou")),
+                _field("qishuiQuality", "select", "汽水音乐音质", "", options=quality("qishui")),
+                _field("miguQuality", "select", "咪咕音乐音质", "", options=quality("migu")),
+                _field("appleQuality", "select", "Apple Music 音质", "", options=quality("apple")),
+                _field("youtubeQuality", "select", "YouTube 音质", "", options=quality("youtube")),
+                _field("jiosaavnQuality", "select", "JioSaavn 音质", "", options=quality("jiosaavn")),
+                _field("audiusQuality", "select", "Audius 音质", "", options=quality("audius")),
+            ],
+        },
+        {
+            "title": "卡片与媒体投递",
+            "items": [
+                _field("uiTheme", "select", "卡片主题", "", options=_options({
+                    "classic": "Classic 清新", "apple": "Apple 果冻", "nebula": "Nebula 星云", "multi": "Multi 多平台",
+                })),
+                _field("uiDark", "select", "深浅色", "", options=_options({
+                    "浅色": "浅色", "深色": "深色", "自动": "跟随时间自动",
+                })),
+                _field("uiTimeColor", "bool", "时段底色", "主题底色跟随清晨/白天/黄昏/夜晚变化（部分主题生效）"),
+                _field("renderListCard", "bool", "渲染列表图片卡", "关闭后以文本展示列表"),
+                _field("renderPlayerCard", "bool", "渲染歌词播放器卡", "播放歌曲后追加封面歌词卡片"),
+                _field("renderEngine", "select", "渲染引擎", "HTML 与其它分支同源模板；缺少浏览器时自动回退 Pillow", options=_options({
+                    "html": "HTML 主题模板（推荐）", "pillow": "Pillow 本地简化绘图",
+                })),
+                _field("imageFormat", "select", "静态图格式", "", options=_options({"jpeg": "JPEG", "png": "PNG"})),
+                _field("pickMediaStyle", "select", "播放设备样式", "", options=_options({
+                    "vinyl": "黑胶唱片", "cd": "CD 光盘", "cassette": "磁带",
+                })),
+                _field("sendTextInfo", "bool", "投递时附带文本信息", "发送歌名 / 歌手 / 音质文字"),
+                _field("sendVocal", "bool", "以语音发送音频", ""),
+                _field("uploadFile", "bool", "以文件发送音频", ""),
+                _field("sendNativeCard", "bool", "OneBot 原生音乐卡片", "仅部分 OneBot 实现支持"),
+                _field("sendCustomCard", "bool", "自定义音乐卡片", "仅部分 OneBot 实现支持"),
+                _field("previewSec", "int", "试听秒数", "5-60 秒", min=5, max=60),
+                _field("renderCover", "bool", "卡片加载封面", "默认离线；开启后从公开 CDN 加载封面"),
+                _field("renderFontPath", "text", "自定义字体路径", "空则使用内置 Noto Sans SC；填写机器人主机上的字体文件路径", max_len=1024),
+            ],
+        },
+        {
+            "title": "订阅、统计与演出",
+            "items": [
+                _field("subScanHours", "int", "歌手订阅扫描间隔", "小时；0 表示关闭自动扫描", min=0, max=168),
+                _field("subMaxPerGroup", "int", "每会话订阅上限", "", min=1, max=100),
+                _field("scheduleMaxPerGroup", "int", "每会话定时点歌上限", "", min=1, max=100),
+                _field("statsEnable", "bool", "记录本地听歌统计", "仅记录成功走过音频投递路径的曲目"),
+                _field("statsKeepDays", "int", "统计保留天数", "", min=1, max=3650),
+                _field("statsMaxUsersPerGroup", "int", "每会话统计用户上限", "", min=1, max=10000),
+                _field("medalEnable", "bool", "勋章只读查询", ""),
+                _field("medalActID", "text", "勋章活动 ID", "可选，留空使用默认活动", max_len=100),
+            ],
+        },
+        {
+            "title": "账号与公共播放",
+            "items": [
+                _field("forceMasterAccount", "bool", "公共播放使用管理员账号", "关闭后按调用者账号解析音频"),
+                _field("publicAccount", "text", "公共播放账号槽", "留空使用最近一次管理员登录账号槽", max_len=128),
+            ],
+        },
+        {
+            "title": "AI 翻唱与 MCP",
+            "items": [
+                _field("mcpAllowPlay", "bool", "允许 MCP 发送媒体", "关闭后 AI 只能查询信息",),
+                _field("aiSingEnabled", "bool", "启用 AI 翻唱", "开启 #qqm翻唱 与 MCP 演唱工具；第三方服务可能计费"),
+                _field("aiSingAdminOnly", "bool", "AI 翻唱仅管理员可用", ""),
+                _field("aiSingProvider", "select", "演唱服务", "", options=_options({
+                    "rvc": "本地 RVC", "gateway": "翻唱网关", "mimo": "MiMo 歌词演唱", "speech": "兼容语音朗读",
+                })),
+                _field("aiSingModel", "text", "模型 / 权重文件名", "模型 ID 或 RVC 权重文件名，如 singer.pth", max_len=200),
+                _field("aiSingVoice", "text", "音色 ID", "第三方服务音色", max_len=200),
+                _field("aiSingBase", "text", "服务地址", "第三方 API 根地址（含 /v1，HTTPS 或本机 HTTP）", max_len=1024),
+                _field("aiSingKey", "secret", "服务密钥", "保存后不会回显；留空保留原值", max_len=500),
+                _field("aiSingMediaOrigin", "text", "额外允许的媒体源", "如 https://cdn.example.org", max_len=1024),
+                _field("aiSingStyle", "text", "MiMo 演唱指导", "", max_len=300),
+                _field("aiSingPython", "text", "RVC Python 路径", "本地 RVC 与 Demucs 环境的 Python 绝对路径", max_len=1024),
+                _field("aiSingRvcRoot", "text", "RVC 根目录", "含 tools/infer_cli.py 的项目绝对路径", max_len=1024),
+                _field("aiSingIndex", "text", "RVC 索引路径", "可选 .index 绝对路径", max_len=1024),
+                _field("aiSingPitch", "int", "RVC 升降调", "-12 至 12 半音", min=-12, max=12),
+                _field("aiSingStart", "int", "截取起点秒数", "RVC / 网关可从指定秒数开始", min=0, max=3600),
+                _field("aiSingSeconds", "int", "成品最长秒数", "5-600 秒", min=5, max=600),
+                _field("aiSingCooldown", "int", "每用户冷却秒数", "至少 5 秒", min=5, max=3600),
+            ],
+        },
+        {
+            "title": "高级",
+            "items": [
+                _field("tempDir", "text", "临时媒体目录", "相对插件数据目录或本机路径", max_len=256),
+                _field("downloadTimeout", "int", "音频下载超时", "毫秒，1000-600000", min=1000, max=600000),
+                _field("keepFileSec", "int", "临时文件保留秒数", "0 表示立即清理", min=0, max=86400),
+            ],
+        },
+    ]
+
+
+def _plugin_specs(schema=None):
+    schema = schema or _plugin_settings_schema()
+    return {item["key"]: item for group in schema for item in group["items"]}
+
+
+def _validated_plugin_value(spec, raw):
+    kind = spec["type"]
+    key = spec["key"]
+    if kind == "bool":
+        if type(raw) is not bool:
+            raise ValueError(f"设置项 {key} 需要布尔值")
+        return raw
+    if kind == "int":
+        if type(raw) is not int or not spec.get("min", raw) <= raw <= spec.get("max", raw):
+            raise ValueError(f"设置项 {key} 数值超出范围")
+        return raw
+    if kind == "secret":
+        if not isinstance(raw, str):
+            raise ValueError(f"设置项 {key} 格式错误")
+        raw = raw.strip()
+        if not raw:
+            return _SKIP
+        if len(raw) > spec.get("max_len", 500) or "\x00" in raw:
+            raise ValueError(f"设置项 {key} 过长或含非法字符")
+        return raw
+    if kind == "text":
+        if not isinstance(raw, str):
+            raise ValueError(f"设置项 {key} 需要文本")
+        raw = raw.strip()
+        if len(raw) > spec.get("max_len", 500) or "\x00" in raw:
+            raise ValueError(f"设置项 {key} 过长或含非法字符")
+        return raw
+    if kind == "select":
+        allowed = {item["value"] for item in spec["options"]}
+        if not isinstance(raw, str) or raw not in allowed:
+            raise ValueError(f"设置项 {key} 不是可选值")
+        return raw
+    if kind == "multi":
+        allowed = {item["value"] for item in spec["options"]}
+        if not isinstance(raw, list) or any(not isinstance(v, str) for v in raw):
+            raise ValueError(f"设置项 {key} 需要列表")
+        if any(v not in allowed for v in raw):
+            raise ValueError(f"设置项 {key} 含未知选项")
+        return list(dict.fromkeys(raw))
+    raise ValueError(f"设置项 {key} 类型不支持")
+
+
+def _plugin_values(cfg, schema=None):
+    schema = schema or _plugin_settings_schema()
+    values = {}
+    for group in schema:
+        for spec in group["items"]:
+            key = spec["key"]
+            raw = cfg.get(key)
+            kind = spec["type"]
+            if kind == "secret":
+                values[key] = ""
+                values[key + "Set"] = bool(str(raw or "").strip())
+            elif kind == "bool":
+                values[key] = bool(raw)
+            elif kind == "int":
+                try:
+                    values[key] = int(raw)
+                except (TypeError, ValueError):
+                    values[key] = int(spec.get("min", 0))
+            elif kind == "multi":
+                allowed = {item["value"] for item in spec["options"]}
+                rows = raw if isinstance(raw, (list, tuple)) else []
+                values[key] = [str(v) for v in rows if isinstance(v, str) and v in allowed]
+            else:
+                values[key] = "" if raw is None else str(raw)
+    return values
+
+
+async def _plugin_config_handler(plugin, request):
+    cfg = plugin.config
+    schema = _plugin_settings_schema()
+    if request.method == "POST":
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        specs = _plugin_specs(schema)
+        updates = {}
+        for key, raw in body.items():
+            spec = specs.get(key)
+            if spec is None:
+                return error_response(f"未知设置项：{key}", status_code=400)
+            try:
+                value = _validated_plugin_value(spec, raw)
+            except ValueError as exc:
+                return error_response(str(exc), status_code=400)
+            if value is not _SKIP:
+                updates[key] = value
+        old = dict(cfg)
+        try:
+            cfg.update(updates)
+            cfg.save_config()
+        except Exception:
+            cfg.clear()
+            cfg.update(old)
+            raise
+    return json_response(
+        {
+            "schema": schema,
+            "values": _plugin_values(cfg, schema),
+            "message": "插件设置已保存" if request.method == "POST" else "ok",
+        }
+    )
 
 
 def _play_user_key(plugin) -> str:
@@ -611,6 +865,7 @@ class Dashboard:
             ("send", _send_handler, ["POST"]),
             ("job", _job_handler, ["GET"]),
             ("api-config", _api_config_handler, ["GET", "POST"]),
+            ("plugin-config", _plugin_config_handler, ["GET", "POST"]),
             ("mcp-config", _mcp_config_handler, ["GET", "POST"]),
         ]:
             for method in methods:

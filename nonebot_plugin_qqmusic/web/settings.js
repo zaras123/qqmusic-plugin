@@ -1,6 +1,8 @@
 const bridge = window.QQMusicBridge || {};
 const $ = (id) => document.getElementById(id);
 const THEME_KEY = bridge.themeKey || "qqmusic.console.theme";
+let pluginSchema = [];
+const pluginFields = new Map();
 
 function storeGet(key) {
   try {
@@ -81,6 +83,151 @@ async function saveConfig() {
   }
 }
 
+function fieldValue(spec, value) {
+  const control = document.createElement(spec.type === "select" ? "select" : spec.type === "multi" ? "div" : "input");
+  if (spec.type === "bool") {
+    control.type = "checkbox";
+    control.role = "switch";
+    control.checked = value === true;
+  } else if (spec.type === "int") {
+    control.type = "number";
+    control.min = String(spec.min);
+    control.max = String(spec.max);
+    control.step = "1";
+    control.value = String(value);
+  } else if (spec.type === "select") {
+    for (const option of spec.options || []) {
+      const node = document.createElement("option");
+      node.value = String(option.value);
+      node.textContent = String(option.label);
+      control.append(node);
+    }
+    control.value = String(value);
+  } else if (spec.type === "multi") {
+    control.className = "multi-options";
+    const selected = new Set(Array.isArray(value) ? value : []);
+    for (const option of spec.options || []) {
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = String(option.value);
+      box.checked = selected.has(String(option.value));
+      const text = document.createElement("span");
+      text.textContent = String(option.label);
+      label.append(box, text);
+      control.append(label);
+    }
+  } else {
+    control.type = spec.type === "secret" ? "password" : "text";
+    control.autocomplete = spec.type === "secret" ? "off" : "on";
+    control.value = spec.type === "secret" ? "" : String(value ?? "");
+    if (spec.type === "secret") {
+      control.placeholder = spec.key + "Set" in value ? "已设置，留空保留原值" : "未设置";
+    }
+  }
+  if (spec.type !== "multi") control.classList.add("setting-control");
+  control.setAttribute("aria-label", spec.label);
+  return control;
+}
+
+function renderPluginSettings(schema, values) {
+  pluginSchema = Array.isArray(schema) ? schema : [];
+  pluginFields.clear();
+  const host = $("plugin-settings-groups");
+  host.replaceChildren();
+  for (const group of pluginSchema) {
+    const section = document.createElement("section");
+    section.className = "setting-subgroup";
+    const title = document.createElement("h3");
+    title.textContent = group.title || "";
+    section.append(title);
+    for (const spec of group.items || []) {
+      const row = document.createElement("div");
+      row.className = "setting-row" + (spec.type === "bool" ? " setting-row-switch" : "");
+      const copy = document.createElement("span");
+      copy.className = "setting-copy";
+      const strong = document.createElement("strong");
+      strong.textContent = spec.label || spec.key;
+      const help = document.createElement("small");
+      help.textContent = spec.help || "";
+      copy.append(strong);
+      if (spec.help) copy.append(help);
+      const control = fieldValue(spec, values || {});
+      if (spec.type === "secret") {
+        control.placeholder = values && values[spec.key + "Set"] ? "已设置，留空保留原值" : "未设置";
+      }
+      row.append(copy, control);
+      section.append(row);
+      pluginFields.set(spec.key, { spec, control });
+    }
+    host.append(section);
+  }
+}
+
+function collectPluginSettings() {
+  const payload = {};
+  for (const [key, { spec, control }] of pluginFields) {
+    if (spec.type === "bool") payload[key] = control.checked;
+    else if (spec.type === "int") {
+      if (control.value === "" || !Number.isInteger(Number(control.value))) {
+        throw new Error(`${spec.label || key} 需要整数`);
+      }
+      const number = Number(control.value);
+      if (number < spec.min || number > spec.max) {
+        throw new Error(`${spec.label || key} 应在 ${spec.min}-${spec.max} 之间`);
+      }
+      payload[key] = number;
+    } else if (spec.type === "select") payload[key] = control.value;
+    else if (spec.type === "multi") {
+      payload[key] = [...control.querySelectorAll("input:checked")].map((node) => node.value);
+    } else if (spec.type === "secret") {
+      const value = control.value.trim();
+      if (value) payload[key] = value;
+    } else payload[key] = control.value;
+  }
+  return payload;
+}
+
+async function loadPluginSettings() {
+  if (typeof bridge.getPluginConfig !== "function" || typeof bridge.savePluginConfig !== "function") return;
+  $("plugin-settings").hidden = false;
+  $("plugin-settings-status").textContent = "正在读取插件设置…";
+  try {
+    const data = await bridge.getPluginConfig();
+    renderPluginSettings(data.schema, data.values);
+    $("save-plugin-settings").disabled = false;
+    $("plugin-settings-status").textContent = "已读取；修改后点击「保存插件设置」。";
+  } catch (error) {
+    $("save-plugin-settings").disabled = true;
+    $("plugin-settings-status").textContent = `读取失败：${error.message || error}`;
+  }
+}
+
+async function savePluginSettings() {
+  const button = $("save-plugin-settings");
+  const status = $("plugin-settings-status");
+  let payload;
+  try {
+    payload = collectPluginSettings();
+  } catch (error) {
+    status.textContent = error.message || String(error);
+    return;
+  }
+  button.disabled = true;
+  status.textContent = "正在保存插件设置…";
+  try {
+    const data = await bridge.savePluginConfig(payload);
+    renderPluginSettings(data.schema || pluginSchema, data.values);
+    status.textContent = data.message || "插件设置已保存";
+    setStatus("设置已保存");
+  } catch (error) {
+    status.textContent = `保存失败：${error.message || error}`;
+    setStatus("保存失败", true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function showMcp(data) {
   $("mcp-enable").checked = data.mcpEnable === true;
   $("mcp-status").textContent = [data.message, data.status].filter(Boolean).join("\n");
@@ -127,6 +274,7 @@ function bind() {
     else location.href = "./index.html";
   });
   $("save-settings").addEventListener("click", saveConfig);
+  $("save-plugin-settings").addEventListener("click", savePluginSettings);
   $("save-mcp").addEventListener("click", saveMcp);
 }
 
@@ -138,7 +286,7 @@ async function main() {
     $("settings-status").textContent = "当前框架的 WebUI bridge 未提供 API 配置接口。";
     return;
   }
-  await Promise.all([loadConfig(), loadMcp()]);
+  await Promise.all([loadConfig(), loadPluginSettings(), loadMcp()]);
 }
 
 main().catch((error) => {

@@ -192,7 +192,7 @@ OneBot V11：
 
 ## 本地曲库 WebUI
 
-设置 `QQMUSIC_WEB_ENABLED=true`、`QQMUSIC_WEB_PASSWORD`（至少 24 字符）并重启后，打开 `http://127.0.0.1:37892/`（用户名 `admin`，密码为上面设置的独立密码）。页面与 Yunzai / Karin 分支共用同一套 HTML/CSS/主逻辑，分为「曲库检索 / 发送任务 / 说明」，支持批量勾选歌曲、选择已连接 OneBot 的群聊并查看发送进度。右上角「插件设置」只配置 API 地址、Token 与 MCP 开关；未配置 Token 时搜索和发送会在服务端直接拒绝。
+设置 `QQMUSIC_WEB_ENABLED=true`、`QQMUSIC_WEB_PASSWORD`（至少 24 字符）并重启后，打开 `http://127.0.0.1:37892/`（用户名 `admin`，密码为上面设置的独立密码）。页面与 Yunzai / Karin 分支共用同一套 HTML/CSS/主逻辑，分为「曲库检索 / 发送任务 / 说明」，支持批量勾选歌曲、选择已连接 OneBot 的群聊并查看发送进度。右上角「插件设置」可配置 API 地址/Token、卡片输出方式、MCP 开关，以及 `defaults.json` 中全部常用插件选项（基础点歌、音源音质、卡片渲染与投递、订阅统计、账号公共播放、AI 翻唱与高级项；敏感密钥不回显）；未配置 Token 时搜索和发送会在服务端直接拒绝。
 
 页面仅监听回环地址，校验 `Host`、`Origin`、`X-QQMusic` 请求头与 Basic 认证；带签名的音频地址只由服务端获取，不会回传给浏览器。
 

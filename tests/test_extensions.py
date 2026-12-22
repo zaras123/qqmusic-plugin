@@ -245,6 +245,54 @@ async def test_library(tmp_path):
                     headers=headers,
                 )
                 assert restored.status == 200 and svc.config["cardOutputMode"] is False
+
+                plugin_url = url + "/library/plugin-config"
+                snapshot = await (await c.get(plugin_url)).json()
+                assert snapshot["values"]["enable"] is True
+                assert snapshot["values"]["aiSingKey"] == ""
+                assert snapshot["values"]["aiSingKeySet"] is False
+                assert "apiToken" not in snapshot["values"]
+                assert "cardOutputMode" not in snapshot["values"]
+                titles = [group["title"] for group in snapshot["schema"]]
+                assert "基础与点歌" in titles and "AI 翻唱与 MCP" in titles
+
+                saved_plugin = await c.post(
+                    plugin_url,
+                    json={
+                        "enable": True,
+                        "maxList": 15,
+                        "uiTheme": "nebula",
+                        "enabledSources": ["netease", "kugou", "netease"],
+                        "aiSingKey": "fixture-ai-secret",
+                    },
+                    headers=headers,
+                )
+                assert saved_plugin.status == 200
+                saved_body = await saved_plugin.text()
+                assert "fixture-ai-secret" not in saved_body
+                saved_data = json.loads(saved_body)
+                assert saved_data["values"]["aiSingKey"] == ""
+                assert saved_data["values"]["aiSingKeySet"] is True
+                assert saved_data["values"]["enabledSources"] == ["netease", "kugou"]
+                assert svc.config["maxList"] == 15 and svc.config["uiTheme"] == "nebula"
+                assert svc.config["aiSingKey"] == "fixture-ai-secret"
+
+                kept = await c.post(
+                    plugin_url, json={"aiSingKey": ""}, headers=headers
+                )
+                assert kept.status == 200 and svc.config["aiSingKey"] == "fixture-ai-secret"
+                for bad in (
+                    {"unknownKey": True},
+                    {"maxList": 99},
+                    {"maxList": "10"},
+                    {"uiTheme": "missing"},
+                    {"enabledSources": ["http://evil"]},
+                    {"aiSingKey": 123},
+                ):
+                    assert (
+                        await c.post(plugin_url, json=bad, headers=headers)
+                    ).status == 400, bad
+                assert svc.config["maxList"] == 15 and svc.config["uiTheme"] == "nebula"
     finally:
         await svc.terminate()
     assert svc.web.runner is None

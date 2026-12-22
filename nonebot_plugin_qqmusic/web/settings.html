@@ -59,6 +59,19 @@
             </label>
           </div>
         </div>
+        <div id="plugin-settings" class="settings-group" hidden>
+          <div class="settings-group-body">
+            <div class="setting-row">
+              <span class="setting-copy">
+                <strong>更多插件设置</strong>
+                <small>音源、音质、卡片渲染、通知投递、订阅统计、AI 翻唱与高级选项；保存后写入插件数据目录，API 地址 / Token 仍由上方独立设置管理。</small>
+                <small id="plugin-settings-status" role="status" aria-live="polite">正在读取插件设置…</small>
+              </span>
+              <button id="save-plugin-settings" class="solid" type="button">保存插件设置</button>
+            </div>
+            <div id="plugin-settings-groups"></div>
+          </div>
+        </div>
         <div id="mcp-settings" class="settings-group" hidden>
           <div class="settings-group-body">
             <label class="setting-row setting-row-switch">

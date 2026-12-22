@@ -77,6 +77,14 @@ window.QQMusicBridge = {
     if (!host) throw errorOf("NoneBot WebUI bridge 未加载");
     return await host.apiPost("library/api-config", payload || {});
   },
+  async getPluginConfig() {
+    if (!host) throw errorOf("NoneBot WebUI bridge 未加载");
+    return await host.apiGet("library/plugin-config");
+  },
+  async savePluginConfig(payload) {
+    if (!host) throw errorOf("NoneBot WebUI bridge 未加载");
+    return await host.apiPost("library/plugin-config", payload || {});
+  },
   async getMcpConfig() {
     if (!host) throw errorOf("NoneBot WebUI bridge 未加载");
     return await host.apiGet("library/mcp-config");
