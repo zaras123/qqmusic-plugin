@@ -21,7 +21,7 @@ from .ai_sing import Singer
 from .delivery import deliver_song, send_native_music_card
 from .quality import quality_preference, song_source, QUALITY_LABEL, platform_quality_label, requested_quality_label
 from .transport import SHARE, inbound_segments, send_chain
-from .render import Renderer, motion_enabled
+from .render import Renderer, card_motion_mode, motion_enabled  # noqa: F401
 from .features import EXTRA_RE, FeatureCommands, external_ref
 from .plugin_tools import QQMusicTools
 from .help_navigation import HELP_RE, handle as help_center
@@ -154,6 +154,23 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         except Exception as e:
             self._log_warn(f"文本发送失败：{type(e).__name__}")
 
+    async def _send_card_media(self, event: Session, path: str) -> None:
+        """Send a rendered card as image, or as a video segment for MP4 output."""
+        card = Path(path)
+        if card.suffix.lower() != ".mp4":
+            await self._send_chain(event, Image.fromFileSystem(path))
+            return
+        from .delivery import _uncertain
+        from .session import File, Video
+        try:
+            await self._send_chain(event, Video.fromFileSystem(str(card)))
+            return
+        except Exception as exc:
+            if _uncertain(exc):
+                raise
+            self._log_warn(f"视频卡片投递失败，尝试文件发送（{type(exc).__name__}）")
+        await self._send_chain(event, File(card.name, file=str(card)))
+
     def _scope(self, event: Session) -> str:
         return str(event.unified_msg_origin)
 
@@ -256,14 +273,23 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         from .delivery import get_temp_dir, _schedule_cleanup
 
         cfg = self._cfg()
-        ext = "png" if cfg.get("imageFormat") == "png" else "jpg"
-        if motion_enabled(tpl_name, cfg):
+        mode = card_motion_mode(tpl_name, cfg)
+        if mode == "motion":
             ext = "MP.jpg"
+        elif mode == "video":
+            ext = "mp4"
+        else:
+            ext = "png" if cfg.get("imageFormat") == "png" else "jpg"
         out = Path(get_temp_dir(self._cfg(), PLUGIN_DIR)) / f"card_{uuid4().hex}.{ext}"
         try:
-            await self._renderer.render(tpl_name, data, out, cfg)
+            rendered = await self._renderer.render(tpl_name, data, out, cfg)
+            final = Path(rendered) if rendered else out
+            if not final.exists():
+                final = out
             _schedule_cleanup(str(out), 120)
-            return str(out)
+            if final != out:
+                _schedule_cleanup(str(final), 120)
+            return str(final)
         except Exception as exc:
             out.unlink(missing_ok=True)
             self._log_warn(f"{tpl_name} 本地绘图失败（{type(exc).__name__}），回退文本")
@@ -287,7 +313,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         try:
             url = await self._render_card(event, data, tpl_name)
             if url:
-                await self._send_chain(event, Image.fromFileSystem(url))
+                await self._send_card_media(event, url)
                 return True
         except Exception as e:
             self._log_warn(f"{tpl_name} 卡片渲染失败，回退文本: {e}")
@@ -562,7 +588,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             for page in player_pages(song, raw):
                 path = await self._render_card(event, page, "qqmusic-player")
                 if path:
-                    await self._send_chain(event, Image.fromFileSystem(path))
+                    await self._send_card_media(event, path)
         except Exception as exc:
             self._log_warn(f"歌词播放器卡片不可用（{type(exc).__name__}），继续音频投递")
 
@@ -596,7 +622,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         url = await self._render_card(event, card_data, "qqmusic-detail")
         if url:
             try:
-                await self._send_chain(event, Image.fromFileSystem(url))
+                await self._send_card_media(event, url)
                 if not play.get("url"):
                     await self._reply(event, "未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。")
                 return True
@@ -1023,7 +1049,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                 card = cardlib.build_mv_card_data(mv_obj, cfg=self._cfg())
                 img_path = await self._render_card(event, card, "qqmusic-detail") or ""
                 if img_path:
-                    await self._send_chain(event, Image.fromFileSystem(img_path))
+                    await self._send_card_media(event, img_path)
                 elif not img_path:
                     await self._reply(event, cardlib.format_mv_text(mv_obj))
             except Exception:
@@ -1883,7 +1909,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             card_data["tip"] = note
         url = await self._render_card(event, card_data, "qqmusic-detail")
         if url:
-            await self._send_chain(event, Image.fromFileSystem(url))
+            await self._send_card_media(event, url)
         else:
             text_block = [
                 f"{prefix}QQ音乐 · 解析下载中",

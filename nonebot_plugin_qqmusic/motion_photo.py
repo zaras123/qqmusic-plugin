@@ -1,4 +1,4 @@
-"""JPEG Motion Photo 1.0: keep the original still and append an embedded clip."""
+"""JPEG Motion Photo 1.0 and standalone MP4 for animated lyric cards."""
 import asyncio
 import base64
 import os
@@ -57,30 +57,30 @@ async def find_encoder():
     raise FileNotFoundError("FFmpeg with libx264")
 
 
-async def animate(page, target: Path):
+async def _clip(page, work: Path) -> Path | None:
+    """Capture 60 frames and encode the animated region into one silent MP4."""
     encoder = await find_encoder()
     session = await page.context.new_cdp_session(page)
-    await session.send("Emulation.setDeviceMetricsOverride", {
-        **page.viewport_size, "deviceScaleFactor": 1, "mobile": False,
-    })
-    script = Path(__file__).parent / "resources/shared/media-motion.js"
-    region = await page.evaluate(script.read_text(encoding="utf-8-sig"))
-    if not region:
-        return
-    cols, rows = region["cols"], region["rows"]
-    batch = cols * rows
-    area = {"x": 0, "y": 0, "width": region["w"] * cols,
-            "height": region["h"] * rows, "scale": 1}
-
-    async def snapshot(rect):
-        shot = await session.send("Page.captureScreenshot", {
-            "clip": rect, "format": "png", "captureBeyondViewport": rect is not area,
-            "optimizeForSpeed": True,
+    try:
+        await session.send("Emulation.setDeviceMetricsOverride", {
+            **page.viewport_size, "deviceScaleFactor": 1, "mobile": False,
         })
-        return shot["data"]
+        script = Path(__file__).parent / "resources/shared/media-motion.js"
+        region = await page.evaluate(script.read_text(encoding="utf-8-sig"))
+        if not region:
+            return None
+        cols, rows = region["cols"], region["rows"]
+        batch = cols * rows
+        area = {"x": 0, "y": 0, "width": region["w"] * cols,
+                "height": region["h"] * rows, "scale": 1}
 
-    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-        work = Path(tmp)
+        async def snapshot(rect):
+            shot = await session.send("Page.captureScreenshot", {
+                "clip": rect, "format": "png", "captureBeyondViewport": rect is not area,
+                "optimizeForSpeed": True,
+            })
+            return shot["data"]
+
         clip = work / "motion.mp4"
         base = await snapshot(region["base"])
         (work / "base.png").write_bytes(base64.b64decode(base))
@@ -103,7 +103,7 @@ async def animate(page, target: Path):
             "-framerate", "20", "-i", "base.png", "-framerate", f"20/{batch}", "-i", "%d.png",
             "-filter_complex", graph, "-frames:v", "60", "-c:v", "libx264", "-threads", "2",
             "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags", "+faststart", "-an", clip.name,
-            cwd=tmp, stderr=asyncio.subprocess.PIPE,
+            cwd=work, stderr=asyncio.subprocess.PIPE,
         )
         try:
             _, err = await proc.communicate()
@@ -113,6 +113,35 @@ async def animate(page, target: Path):
                 await proc.wait()
         if proc.returncode:
             raise RuntimeError(err.decode(errors="replace")[:180])
+        if not clip.is_file():
+            raise RuntimeError("FFmpeg 未产出视频")
+        return clip
+    finally:
+        try:
+            await session.detach()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def animate(page, target: Path):
+    """Embed the animation into the still JPEG as a Motion Photo."""
+    target = Path(target)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        work = Path(tmp)
+        clip = await _clip(page, work)
+        if clip is None:
+            return
         result = work / target.name
         result.write_bytes(pack(target.read_bytes(), clip.read_bytes()))
         result.replace(target)
+
+
+async def record(page, target: Path):
+    """Render the animation as a standalone MP4 video (silent, yuv420p)."""
+    target = Path(target)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        work = Path(tmp)
+        clip = await _clip(page, work)
+        if clip is None:
+            raise RuntimeError("卡片没有可动画的媒体部件")
+        clip.replace(target)

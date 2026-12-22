@@ -117,6 +117,7 @@ OneBot V11：
 | `enabledSources` | `[]` | 开启多平台后启用的音源，如 `netease`、`kugou`、`bilibili`、`subsonic` |
 | `primaryProvider` | `""` | 全局主音源，如 `qq`、`netease`、`kugou`、`subsonic`；留空兼容旧偏好 |
 | `renderListCard` | `true` | 是否生成图片卡；失败自动回退文本 |
+| `cardOutputMode` | `false` | 列表/详情/歌词播放器卡输出方式：`false` 静态图；`"motion"` 实况照片（JPG 内嵌动效）；`"video"` / `"mp4"` 渲染为无声 MP4 视频发送。动效需 `renderEngine: "html"` 与支持 libx264 的 FFmpeg，失败回退静态图 |
 | `renderEngine` | `"html"` | `html` 使用与 Yunzai/Karin 同源的主题模板，`pillow` 使用本地简化绘图 |
 | `uiTheme` / `uiDark` | `"classic"` / `"浅色"` | 卡片主题 `classic` / `apple` / `nebula` / `multi` 与明暗 |
 | `sendVocal` / `uploadFile` | `true` / `true` | 语音与文件投递开关 |
