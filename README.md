@@ -1,8 +1,18 @@
-[![nonebot](https://nonebot.dev/logo.png)](https://nonebot.dev/)
+<p align="center">
+  <a href="https://nonebot.dev">
+    <img src="https://nonebot.dev/logo.png" width="120" alt="NoneBot">
+  </a>
+</p>
 
-# nonebot-plugin-qqmusic _✨ NoneBot2 多音源点歌、歌词、MV 与本机曲库插件 ✨_
+<h1 align="center">nonebot-plugin-qqmusic</h1>
 
-[![license](https://img.shields.io/github/license/zaras123/qqmusic-plugin.svg)](LICENSE) ![python](https://img.shields.io/badge/python-3.10+-blue.svg) ![nonebot](https://img.shields.io/badge/nonebot-2.5.0-blue.svg)
+<p align="center">✨ 多音源点歌 · 歌词 · MV · 本机曲库 ✨</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/zaras123/qqmusic-plugin.svg" alt="license"></a>
+  <img src="https://img.shields.io/badge/python-3.10+-blue.svg" alt="python">
+  <img src="https://img.shields.io/badge/nonebot-2.5.0-blue.svg" alt="nonebot">
+</p>
 
 > [!TIP]
 > **🎁 惊喜彩蛋｜记得打开「？？？」！**
