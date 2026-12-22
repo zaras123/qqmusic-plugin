@@ -1,4 +1,5 @@
 """QQ Music for NoneBot 2.5 and OneBot V11."""
+
 from nonebot import get_driver, get_plugin_config, logger, on_message
 from nonebot.adapters.onebot.v11 import Bot, MessageEvent
 from nonebot.matcher import Matcher
@@ -13,8 +14,8 @@ from .session import Session
 
 __plugin_meta__ = PluginMetadata(
     name="QQ音乐点歌",
-    description="多音源点歌、歌词、MV、音乐分享解析及定时推送",
-    usage="#qqm帮助 | #qqm点歌 歌名 | #qqm听 1 | #qqm歌词 歌名 | #qqmMV 歌名",
+    description="多音源点歌、歌词、MV、分享解析、平台任务、AI 翻唱、MCP 工具与本机曲库 WebUI",
+    usage="#qqm帮助 | #qqm点歌 歌名 | #qqm听1 | #qqm歌词 歌名 | #qqmMV 歌名 | #qqm翻唱 歌名 | #qqmAI 来首晴天",
     type="application",
     homepage="https://github.com/zaras123/qqmusic-plugin/tree/NoneBot",
     config=Config,
@@ -56,7 +57,11 @@ async def accepts(bot: Bot, event: MessageEvent, state: T_State) -> bool:
     if len(text) > 16384:
         return False
     matched = list(candidates(text))
-    if not matched and runtime.config.get("enableResolve", True) and not _is_plugin_command_msg(text):
+    if (
+        not matched
+        and runtime.config.get("enableResolve", True)
+        and not _is_plugin_command_msg(text)
+    ):
         if SHARE.search(_collect_message_text(session)):
             matched.append((QQMusicPlugin.resolve, text))
     if not matched:
@@ -88,3 +93,40 @@ async def handle(matcher: Matcher, state: T_State):
         if session.stopped or session.sent:
             matcher.stop_propagation()
             return
+
+
+def register_planner(planner):
+    """Register a trusted async (system_prompt, user_text) -> JSON str callback."""
+    if planner is not None and not callable(planner):
+        raise TypeError("expected async planner")
+    runtime.host.planner = planner
+
+
+async def _bound_session(bot: Bot, event: MessageEvent):
+    if (
+        not isinstance(bot, Bot)
+        or not isinstance(event, MessageEvent)
+        or str(event.self_id) != bot.self_id
+    ):
+        raise ValueError("OneBot event does not belong to this bot")
+    return Session(bot, event, await SUPERUSER(bot, event))
+
+
+async def list_music_tools(bot: Bot, event: MessageEvent):
+    """Schemas safe for model-side use. Routing and user identity remain private."""
+    from .mcp_tasks import public_schema
+
+    session = await _bound_session(bot, event)
+    return [
+        {"name": n, "description": t.description, "inputSchema": public_schema(t)}
+        for n, t in runtime.host.visible(session).items()
+    ]
+
+
+async def call_music_tool(bot: Bot, event: MessageEvent, name: str, arguments: dict):
+    return await runtime.host.call(await _bound_session(bot, event), name, arguments)
+
+
+async def run_music_task(bot: Bot, event: MessageEvent):
+    session = await _bound_session(bot, event)
+    return await runtime.host.plan(session, session.message_str)

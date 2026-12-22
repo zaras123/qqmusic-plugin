@@ -7,7 +7,7 @@ from pathlib import Path
 from . import cards
 
 CATALOG = json.loads(Path(__file__).with_name('help_catalog.json').read_text('utf8'))
-KEYS = '|'.join(re.escape(c['key']) for c in CATALOG['categories']) + '|平台任务'
+KEYS = '|'.join(re.escape(c['key']) for c in CATALOG['categories']) + '|MCP|平台任务'
 HELP_RE = re.compile(r'^#?(?:qqm|qq音乐|qm)\s*(?:(?:help|帮助)(?:\s*(全部|完整|all|full|'+KEYS+r'))?(?:\s*(\d+))?|('+KEYS+r')帮助(?:\s*(\d+))?)$',re.I)
 
 
@@ -23,7 +23,7 @@ def visible(sections, admin):
 def build(cfg, version, admin=False, text='#qqm帮助'):
     match=HELP_RE.fullmatch(text.strip());key=(match.group(1) or match.group(3) or '') if match else ''
     page=int((match.group(2) or match.group(4) or '1')) if match else 1
-    key={'平台任务':'刷歌'}.get(key.lower(),key)
+    key={'mcp':'AI','平台任务':'刷歌'}.get(key.lower(),key)
     sections=visible(CATALOG['sections'],admin)
     from .features import PLATFORMS
     enabled=cfg.get('enabledSources',[]) if cfg.get('unlockV2') else []
@@ -34,7 +34,7 @@ def build(cfg, version, admin=False, text='#qqm帮助'):
     categories=[c for c in CATALOG['categories'] if (admin or not c.get('master')) and 'nonebot' in c.get('frameworks',['nonebot'])]
     if not key:
         quick=next(s for s in sections if s['title']=='点歌播放')
-        entries=[c for c in categories if c['key'] in ('发现','平台','自建','曲库')]
+        entries=[c for c in categories if c['key'] in ('发现','平台','自建','AI')]
         groups=[{'title':'常用命令','items':[{**i,'desc':''} for i in quick['items'][:4]]},
                 {'title':'更多功能','items':[{'name':c['key'],'desc':'','example':'#qqm'+c['key']+'帮助'} for c in entries]}]
         if admin:groups.append({'title':'主人','items':[{'name':'管理','desc':'','example':'#qqm管理帮助'}]})

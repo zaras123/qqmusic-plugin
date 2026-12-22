@@ -242,7 +242,11 @@ class Singer:
         try:
             seconds = min(600, max(5, int(cfg.get("aiSingSeconds", 60))))
             temp = Path(delivery.get_temp_dir(cfg, str(Path(__file__).parent))).resolve()
-            async with asyncio.timeout(900):
+            latest = cfg
+            final = temp / ("sing_" + uuid4().hex + ".mp3")
+
+            async def generate():
+                nonlocal latest
                 with tempfile.TemporaryDirectory(dir=temp) as tmp:
                     folder = Path(tmp)
                     output = folder / "cover.mp3"
@@ -262,8 +266,9 @@ class Singer:
                     if not ((latest.get("sendVocal", True) and delivery.supports(event, "record"))
                             or (latest.get("uploadFile", True) and delivery.supports(event, "file"))):
                         raise SingError("当前会话已关闭语音和文件发送")
-                    final = temp / ("sing_" + uuid4().hex + ".mp3")
                     output.replace(final)
+
+            await asyncio.wait_for(generate(), 900)
             stage = "成品投递"
             await delivery.deliver_song(
                 self.plugin, event, {"songName": LABEL[mode] + " · " + song["songName"],
@@ -273,5 +278,5 @@ class Singer:
         except Exception as exc:
             self.plugin._log_warn(f"{stage}失败：{type(exc).__name__}")
             detail = str(exc) if isinstance(exc, SingError) else (
-                "处理超时" if isinstance(exc, TimeoutError) else "请检查服务、模型和音频格式")
+                "处理超时" if isinstance(exc, (TimeoutError, asyncio.TimeoutError)) else "请检查服务、模型和音频格式")
             await self.plugin._reply(event, f"{stage}失败：{detail}。")

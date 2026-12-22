@@ -1,6 +1,8 @@
 # QQ 音乐 MCP 接入指南
 
-适用于 AstrBot、Karin、Yunzai / TRSS-Yunzai。使用官方 Python MCP SDK 的 **stdio** 服务，提供 39 个独立工具、JSON Schema、结构化结果及 `isError`。框架内的回环 HTTP 接口仅为受保护的业务桥，不是对外的 HTTP MCP 服务。
+适用于 AstrBot、Karin、Yunzai / TRSS-Yunzai 与 NoneBot。使用官方 Python MCP SDK 的 **stdio** 服务，提供 39 个独立工具、JSON Schema、结构化结果及 `isError`。框架内的回环 HTTP 接口仅为受保护的业务桥，不是对外的 HTTP MCP 服务。
+
+> NoneBot 分支由插件托管 stdio 客户端，通过导出的 Python 接口把真实 OneBot V11 事件绑定给工具，不需要手工配置 `mcpServers`。配置项、调用方式和限制见 [NoneBot MCP 接入](nonebot.md)。
 
 > 从 2.1.28 起提供此 MCP 接入。请同时更新配套 API，并按本文启用和绑定真实消息事件。
 

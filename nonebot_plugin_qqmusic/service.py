@@ -4,6 +4,8 @@ import asyncio
 from nonebot import logger
 from .session import Session, Image, Plain
 from .config import Storage
+from .mcp_host import MusicHost
+from .library_web import Dashboard
 import json
 import os
 import random
@@ -111,6 +113,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         self._jobs = None
         self._state_lock = asyncio.Lock()
         self._tools = QQMusicTools(self)
+        self._library_tasks = set()
+        self._library_jobs = {}
+        self.web = Dashboard(self)
+        self.host = MusicHost(self)
         self._ai_sing = Singer(self)
         self._api = qqapi.ApiClient(self._cfg)
         self._listening = ListeningClient(call=self._api.request)
@@ -118,6 +124,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
     async def initialize(self):
         self._data_dir.mkdir(parents=True, exist_ok=True)
         await self._api.open()
+        try:
+            await self.web.start()
+        except Exception as exc:
+            self._log_warn(f"WebUI 未启动，请检查端口和独立密码：{type(exc).__name__}")
+        await self.host.start()
         self._jobs = asyncio.create_task(self._job_loop())
 
     # ──────────── 辅助 ────────────
@@ -165,8 +176,6 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             event.qqmusic_mcp_session = session
         scope = self._scope(event)
         own = f"{scope}:user:{self._user_key(event)}"
-        if event.get_platform_name() in ("qq_official", "qq_official_webhook"):
-            session = {**session, "button_id": session.get("button_id") or uuid4().hex}
         await cardlib.SessionStore.set(self, own, session)
         if not getattr(event, "qqmusic_mcp", False):
             await cardlib.SessionStore.set(self, scope, session)
@@ -1007,15 +1016,13 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                 return
 
             # MV 详情卡（复用 qqmusic-detail 模板）
-            # 受限平台（qq_official 被动回复受限）把卡片并入视频同一条消息，省被动回复额度
-            from .delivery import _is_passive_limited, deliver_video
+            from .delivery import deliver_video
 
-            passive_limited = _is_passive_limited(event)
             img_path = ""
             try:
                 card = cardlib.build_mv_card_data(mv_obj, cfg=self._cfg())
                 img_path = await self._render_card(event, card, "qqmusic-detail") or ""
-                if img_path and not passive_limited:
+                if img_path:
                     await self._send_chain(event, Image.fromFileSystem(img_path))
                 elif not img_path:
                     await self._reply(event, cardlib.format_mv_text(mv_obj))
@@ -1030,7 +1037,6 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                 cfg=self._cfg(),
                 plugin_dir=PLUGIN_DIR,
                 download=is_dl,
-                extra=[Image.fromFileSystem(img_path)] if (img_path and passive_limited) else None,
             )
             if not ret.get("ok"):
                 # 视频/文件均失败：本地文件还在则再试一次发下载文件，否则回退链接
@@ -2555,6 +2561,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             await self._reply(event, "用法：#qqm api http://你的API地址:端口")
             event.stop_event()
             return
+        if self.config.token_managed or (self.config.get("apiToken") and url != self.config.get("apiBase")):
+            await self._reply(event,"已配置凭据，请在宿主环境或 WebUI 同步修改地址与凭据。")
+            event.stop_event()
+            return
         self.config["apiBase"] = url
         try:
             self.config.save_config()
@@ -2692,9 +2702,30 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
     async def subsonic_command(self, event: Session):
         await subsonic.command(self, event)
 
+    @_command(r"(?i)^#?qqm\s*mcp\s*(开启|关闭|状态|重连)?\s*$", priority=10)
+    async def mcp_manage(self,event):
+        match = re.search(r"(开启|关闭|重连)$",event.message_str.strip())
+        if match:
+            if not event.is_admin():
+                return await self._reply(event,"仅 NoneBot 超级用户可以管理 MCP。")
+            await self.host.configure(match[1]!="关闭")
+        await self._reply(event,self.host.status())
+
+    @_command(r"(?i)^#?qqm\s*AI\s+.+$",priority=4)
+    async def ai_request(self,event):
+        text=re.sub(r"(?i)^#?qqm\s*AI\s+", "", event.message_str)
+        results=await self.host.plan(event,text)
+        if not results:
+            return await self._reply(event,"未识别明确的音乐任务，请补充歌名或操作。")
+        for result in results:
+            if not result.get("ok") or not event.sent:
+                await self._reply(event,str(result.get("message") or json.dumps(result,ensure_ascii=False))[:1800])
+
     async def terminate(self):
+        await self.web.close()
+        await self.host.close()
         await self._ai_sing.close()
-        tasks = list(self._login_tasks)
+        tasks = list(self._login_tasks | self._library_tasks)
         for uid in list(self._active_logins):
             self._stop_poll(uid)
         if self._jobs:

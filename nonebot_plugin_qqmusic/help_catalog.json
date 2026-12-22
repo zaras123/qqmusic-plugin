@@ -134,6 +134,14 @@
       ],
       "desc": "主人管理",
       "master": true
+    },
+    {
+      "key": "AI",
+      "name": "AI与MCP",
+      "titles": [
+        "AI与MCP"
+      ],
+      "desc": "AI 与 MCP"
     }
   ],
   "sections": [
@@ -789,6 +797,34 @@
           "name": "配置与保护",
           "desc": "API地址、Token只在 NoneBot 环境配置填写，不发到群里",
           "example": "#qqm设置",
+          "master": true
+        }
+      ]
+    },
+    {
+      "title": "AI与MCP",
+      "tag": "NoneBot",
+      "items": [
+        {
+          "name": "语义点歌",
+          "example": "#qqmAI 来首晴天",
+          "desc": "需开启 MCP 并配置模型或注册规划器"
+        },
+        {
+          "name": "连接状态",
+          "example": "#qqmMCP 状态",
+          "desc": "查看音乐工具连接状态"
+        },
+        {
+          "name": "管理工具",
+          "example": "#qqmMCP 开启",
+          "desc": "开启 / 关闭 / 重连",
+          "master": true
+        },
+        {
+          "name": "本机曲库",
+          "example": "http://127.0.0.1:37892/",
+          "desc": "需在环境配置中启用 WebUI",
           "master": true
         }
       ]

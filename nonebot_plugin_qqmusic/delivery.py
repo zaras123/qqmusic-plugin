@@ -21,13 +21,6 @@ FFPROBE = shutil.which("ffprobe")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 
-_PASSIVE_LIMITED = {"qq_official", "qq_official_webhook", "weixin_official_account"}
-
-
-def _is_passive_limited(event) -> bool:
-    return event.get_platform_name() in _PASSIVE_LIMITED
-
-
 def get_temp_dir(cfg: dict, plugin_dir: str) -> str:
     d = str(cfg.get("tempDir") or "temp/qqmusic")
     p = Path(d)
@@ -650,24 +643,13 @@ async def deliver_video(
     download: bool = False,
     extra: list | None = None,
 ) -> dict:
-    """发送 MV 视频（多适配器降级链）：
-
-    - 受限平台（qq_official 被动回复受限）：跳过 URL 直发（官方 API 不支持外链视频直发），
-      直接落盘发文件；extra（如 MV 详情卡图片）并入同一条消息省被动回复额度
-    - 播放（其余平台）：Video.fromURL 直发 → 失败落盘 → 发下载文件（File，全平台支持）
-    - 下载：落盘后直接发下载文件（File 主发送）
-    - File 也失败：再试 Video.fromFileSystem（内嵌视频）
-    - 全部失败：返回 filePath 供调用方兜底，最终回退 URL 文本
-
-    返回 {"ok": bool, "reason": str, "url": str, "filePath": str}
-    """
+    """OneBot V11 优先使用视频段，下载模式或视频拒绝时走文件上传。"""
     from .session import File, Video
 
     title = mv.get("mvtitle") or mv.get("name") or mv.get("songName") or "MV"
     extra = list(extra or [])
     local_path = ""
     keep_sec = int(cfg.get("keepFileSec", 120))
-    passive_limited = _is_passive_limited(event)
     if not (supports(event, "file") or supports(event, "video")):
         return _publish_receipt(event, {"ok": False, "reason": "unsupported", "url": "", "filePath": ""}, "video")
     file_name = _clean_track_text(title, 30) + ".mp4"
@@ -687,8 +669,7 @@ async def deliver_video(
         except Exception as err:
             plugin._log_warn(f"MV 下载失败: {err}")
 
-    if not local_path and not download and not passive_limited:
-        # 播放：直发 URL（受限平台跳过，官方 API 需先上传文件）
+    if not download:
         try:
             await plugin._send_chain(event, *extra, Video.fromURL(url))
             return _publish_receipt(event, {"ok": True, "reason": "url", "url": url}, "video")
@@ -698,12 +679,6 @@ async def deliver_video(
                 local_path = await _download()
             except Exception as err2:
                 plugin._log_warn(f"MV 落盘失败: {err2}")
-
-    if not local_path and (download or passive_limited):
-        try:
-            local_path = await _download()
-        except Exception as err:
-            plugin._log_warn(f"MV 落盘失败: {err}")
 
     if local_path:
         # 视频发送失败 / 下载模式：发下载文件（适配器支持 File 时发送）
