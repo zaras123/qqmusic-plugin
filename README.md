@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/zaras123/qqmusic-plugin.svg" alt="license"></a>
+  <a href="https://pypi.org/project/nonebot-plugin-qqmusic/"><img src="https://img.shields.io/pypi/v/nonebot-plugin-qqmusic.svg" alt="pypi"></a>
   <img src="https://img.shields.io/badge/python-3.10+-blue.svg" alt="python">
   <img src="https://img.shields.io/badge/nonebot-2.5.0-blue.svg" alt="nonebot">
 </p>
@@ -64,9 +65,9 @@ OneBot V11：
 
 ### qqmusic_data_dir
 
-- 类型：`Path`
-- 默认值：`data/nonebot_plugin_qqmusic`
-- 说明：插件数据目录，保存设置覆盖、KV（音源偏好、统计、订阅、定时任务）、曲库任务与临时媒体文件。
+- 类型：`Path | None`
+- 默认值：`None`（使用 `nonebot-plugin-localstore` 提供的插件数据目录）
+- 说明：插件数据目录，保存设置覆盖、KV（音源偏好、统计、订阅、定时任务）、曲库任务与临时媒体文件；默认由 `nonebot-plugin-localstore` 管理，仅需在迁移或自定义路径时手动填写。
 
 ### qqmusic_web_enabled
 
@@ -141,13 +142,25 @@ OneBot V11：
 ## 安装
 
 1. 使用 **NoneBot 2.5.x**、**Python 3.10+**（建议 3.12）与 **nonebot-adapter-onebot**，按对应 OneBot V11 实现登录机器人账号。
-2. 将本分支安装到 NoneBot 项目环境：
+2. 使用 [nb-cli](https://nb-cli.nonebot.dev/) 安装（推荐）：
 
    ```bash
-   pip install "git+https://github.com/zaras123/qqmusic-plugin.git@NoneBot"
+   nb plugin install nonebot-plugin-qqmusic
    ```
 
-   或在克隆后的插件目录执行 `pip install .`。随后在 NoneBot 的 `.env` 中将其加入 `PLUGINS`（如 `PLUGINS=["nonebot_plugin_qqmusic"]`），重启机器人。
+   或使用 pip 安装：
+
+   ```bash
+   pip install nonebot-plugin-qqmusic
+   ```
+
+   也可以直接从 GitHub 安装开发版：
+
+   ```bash
+   pip install "git+https://github.com/zaras123/nonebot-plugin-qqmusic.git"
+   ```
+
+   安装后确认 NoneBot 的 `.env` 中已加载插件（`PLUGINS=["nonebot_plugin_qqmusic"]` 或由 nb-cli 自动写入），重启机器人。
 3. 卡片主题需要 Playwright：执行 `python -m playwright install chromium`（已有系统 Chrome/Edge 时通常无需下载）。缺少浏览器时不会报错，会回退到 Pillow 简化卡片或文本。
 4. 语音、文件与试听需要宿主机安装 FFmpeg（含 `ffprobe`）并加入 `PATH`；普通文字与图片卡渲染不需要 FFmpeg。
 5. 填写 API 地址与 Token，重启后由超级用户发送 `#qqm测试`，再用 `#qqm点歌 晴天`、`#qqm听1` 验证搜索与投递。

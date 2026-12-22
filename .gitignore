@@ -11,6 +11,8 @@ config/config/*
 # 本地测试环境和输出
 temp/
 data/
+dist/
+build/
 
 # AstrBot/Python development
 __pycache__/

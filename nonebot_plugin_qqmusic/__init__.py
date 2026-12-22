@@ -1,12 +1,14 @@
 """QQ Music for NoneBot 2.5 and OneBot V11."""
 
-from nonebot import get_driver, get_plugin_config, logger, on_message
+from nonebot import get_driver, get_plugin_config, logger, on_message, require
 from nonebot.adapters.onebot.v11 import Bot, MessageEvent
 from nonebot.matcher import Matcher
 from nonebot.permission import SUPERUSER
 from nonebot.plugin import PluginMetadata
 from nonebot.rule import Rule
 from nonebot.typing import T_State
+
+require("nonebot_plugin_localstore")
 
 from .config import Config, Settings
 from .service import QQMusicPlugin, _collect_message_text, _is_plugin_command_msg, SHARE
@@ -17,7 +19,7 @@ __plugin_meta__ = PluginMetadata(
     description="多音源点歌、歌词、MV、分享解析、平台任务、AI 翻唱、MCP 工具与本机曲库 WebUI",
     usage="#qqm帮助 | #qqm点歌 歌名 | #qqm听1 | #qqm歌词 歌名 | #qqmMV 歌名 | #qqm翻唱 歌名 | #qqmAI 来首晴天",
     type="application",
-    homepage="https://github.com/zaras123/qqmusic-plugin/tree/NoneBot",
+    homepage="https://github.com/zaras123/nonebot-plugin-qqmusic",
     config=Config,
     supported_adapters={"~onebot.v11"},
 )

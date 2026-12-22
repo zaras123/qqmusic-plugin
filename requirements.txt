@@ -1,5 +1,6 @@
-nonebot2==2.5.0
+nonebot2>=2.5.0,<2.6
 nonebot-adapter-onebot>=2.4.6,<3
+nonebot-plugin-localstore>=0.7,<1
 pydantic>=2,<3
 aiohttp>=3.11.18,<4
 jsonschema>=4.23,<5

@@ -19,7 +19,7 @@ class Config(BaseModel):
     qqmusic_web_password: SecretStr = SecretStr("")
     qqmusic_api_base: str | None = None
     qqmusic_api_token: SecretStr | None = None
-    qqmusic_data_dir: Path = Path("data/nonebot_plugin_qqmusic")
+    qqmusic_data_dir: Path | None = None
     qqmusic: dict[str, Any] = Field(default_factory=dict, repr=False)
 
 
@@ -55,7 +55,12 @@ class Settings(dict):
             or cfg.qqmusic.get("apiToken")
             or os.getenv("QQMUSIC_API_TOKEN")
         )
-        self.directory = cfg.qqmusic_data_dir.resolve()
+        if cfg.qqmusic_data_dir is not None:
+            self.directory = cfg.qqmusic_data_dir.resolve()
+        else:
+            import nonebot_plugin_localstore as localstore
+
+            self.directory = Path(localstore.get_plugin_data_dir()).resolve()
         self.path = self.directory / "settings.json"
         defaults = json.loads(
             Path(__file__).with_name("defaults.json").read_text("utf8")

@@ -6,10 +6,26 @@ build-backend = "hatchling.build"
 name = "nonebot-plugin-qqmusic"
 version = "2.2.4"
 description = "QQ Music multi-source song requests for NoneBot2 and OneBot V11"
+readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
+authors = [{ name = "zaras123" }]
+keywords = ["nonebot", "nonebot2", "plugin", "qqmusic", "music", "onebot"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Framework :: AsyncIO",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Multimedia :: Sound/Audio",
+]
 dependencies = [
   "nonebot2>=2.5.0,<2.6",
   "nonebot-adapter-onebot>=2.4.6,<3",
+  "nonebot-plugin-localstore>=0.7,<1",
   "pydantic>=2,<3",
   "aiohttp>=3.11.18,<4",
   "jsonschema>=4.23,<5",
@@ -20,13 +36,27 @@ dependencies = [
 
 [project.optional-dependencies]
 browser = ["playwright>=1.40"]
-test = ["nonebot2[fastapi]==2.5.0", "pytest", "pytest-asyncio"]
+test = ["nonebot2[fastapi]>=2.5.0,<2.6", "pytest", "pytest-asyncio"]
+
+[project.urls]
+Homepage = "https://github.com/zaras123/nonebot-plugin-qqmusic"
+Repository = "https://github.com/zaras123/nonebot-plugin-qqmusic"
+Changelog = "https://github.com/zaras123/nonebot-plugin-qqmusic/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]
 packages = ["nonebot_plugin_qqmusic"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/nonebot_plugin_qqmusic", "/tests", "/LICENSE", "/pyproject.toml"]
+include = [
+  "/nonebot_plugin_qqmusic",
+  "/tests",
+  "/docs",
+  "/CHANGELOG.md",
+  "/LICENSE",
+  "/README.md",
+  "/nonebot.env.example",
+  "/pyproject.toml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
