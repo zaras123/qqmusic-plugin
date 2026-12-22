@@ -21,7 +21,7 @@ from .ai_sing import Singer
 from .delivery import deliver_song, send_native_music_card
 from .quality import quality_preference, song_source, QUALITY_LABEL, platform_quality_label, requested_quality_label
 from .transport import SHARE, inbound_segments, send_chain
-from .render import Renderer, card_motion_mode, motion_enabled  # noqa: F401
+from .render import Renderer, card_video_mode  # noqa: F401
 from .features import EXTRA_RE, FeatureCommands, card_output_label, external_ref
 from .plugin_tools import QQMusicTools
 from .help_navigation import HELP_RE, handle as help_center
@@ -273,10 +273,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         from .delivery import get_temp_dir, _schedule_cleanup
 
         cfg = self._cfg()
-        mode = card_motion_mode(tpl_name, cfg)
-        if mode == "motion":
-            ext = "MP.jpg"
-        elif mode == "video":
+        if card_video_mode(tpl_name, cfg) == "video":
             ext = "mp4"
         else:
             ext = "png" if cfg.get("imageFormat") == "png" else "jpg"
@@ -2422,7 +2419,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                     f"音质: {c.get('quality', 'auto')}（自动降级: {c.get('qualityFallback', True) is not False}）  列表: {c.get('maxList', 10)}",
                     f"语音: {c.get('sendVocal', True)}  群文件: {c.get('uploadFile', True)}",
                     f"原生卡: {c.get('sendNativeCard', False)}  自定义卡: {c.get('sendCustomCard', False)}",
-                    f"卡片输出: {card_output_label(c.get('cardOutputMode'))}（#qqm界面 静态/实况/视频）",
+                    f"卡片输出: {card_output_label(c.get('cardOutputMode'))}（#qqm界面 静态/视频）",
                     "",
                     "主人命令：",
                     "#qqm登录          无感扫码（QQ 码，覆盖 QQ/App，主通道）",

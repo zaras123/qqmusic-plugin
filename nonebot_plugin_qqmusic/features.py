@@ -63,22 +63,26 @@ EXTRA_RE = re.compile(
 CARD_OUTPUT_COMMANDS = ("卡片", "卡片模式", "卡片输出", "输出")
 CARD_OUTPUT_ALIASES = {
     "静态": False, "静态图": False, "图片": False, "关闭": False, "static": False, "off": False,
-    "实况": "motion", "实况照片": "motion", "动图": "motion", "motion": "motion", "live": "motion",
     "视频": "video", "mp4": "video", "video": "video",
 }
+_LEGACY_MOTION = {"motion", "live", "实况", "实况照片", "动图"}
 
 
 def card_output_setting(value):
-    """Normalize cardOutputMode to False / "motion" / "video"."""
+    """Normalize cardOutputMode to False / "video" (legacy motion values map to video)."""
     if value is True:
-        return "motion"
+        return "video"
     if isinstance(value, str):
-        return CARD_OUTPUT_ALIASES.get(value.strip().casefold(), False)
+        key = value.strip().casefold()
+        if key in CARD_OUTPUT_ALIASES:
+            return CARD_OUTPUT_ALIASES[key]
+        if key in _LEGACY_MOTION:
+            return "video"
     return False
 
 
 def card_output_label(value):
-    return {"motion": "实况照片", "video": "MP4 视频"}.get(card_output_setting(value), "静态图")
+    return "MP4 视频" if card_output_setting(value) else "静态图"
 
 
 def strict_number(raw):
@@ -582,15 +586,15 @@ class FeatureCommands:
                 return await self._summary(event, "卡片输出设置", [
                     f"当前：{current_mode}",
                     "#qqm界面 静态（静态图片）",
-                    "#qqm界面 实况（JPG 实况照片）",
                     "#qqm界面 视频（MP4 视频，别名 MP4）",
-                    "动效需 HTML 渲染、Playwright Chromium 与支持 libx264 的 FFmpeg；失败回退静态图。",
+                    "视频歌词卡片包含循环唱片动画、同步进度条/时间与逐行歌词高亮。",
+                    "需要 HTML 渲染、Playwright Chromium 与支持 libx264 的 FFmpeg；失败回退静态图。",
                 ])
             if not event.is_admin():
                 return await self._reply(event, "仅 NoneBot 管理员可修改。")
             mode = CARD_OUTPUT_ALIASES.get(value.casefold())
             if mode is None:
-                return await self._reply(event, "未知卡片输出方式，可选：静态 / 实况 / 视频（MP4）。")
+                return await self._reply(event, "未知卡片输出方式，可选：静态 / 视频（MP4）。")
             self.config["cardOutputMode"] = mode
             self.config.save_config()
             await self._reply(event, f"卡片输出已保存：{card_output_label(mode)}。")
@@ -599,9 +603,9 @@ class FeatureCommands:
             return await self._summary(event, "渲染与点歌设置", [
                 f"主题：{self._cfg().get('uiTheme', 'classic')}（classic / apple / nebula / multi）",
                 f"深浅色：{self._cfg().get('uiDark', '浅色')}",
-                f"卡片输出：{current_mode}（静态图 / 实况照片 / MP4 视频）",
+                f"卡片输出：{current_mode}（静态图片 / MP4 视频）",
                 "#qqm界面 深色 / 浅色 / 自动",
-                "#qqm界面 静态 / 实况 / 视频（或 #qqm卡片 实况）",
+                "#qqm界面 静态 / 视频（或 #qqm卡片 视频）",
                 "#qqm默认点歌 开/关 · #qqm补充曲 开/关"])
         if not event.is_admin():
             return await self._reply(event, "仅 NoneBot 管理员可修改。")
@@ -613,7 +617,7 @@ class FeatureCommands:
         elif command in ("界面", "主题", "ui") and value in ("深色", "浅色", "自动"):
             self.config["uiDark"] = value
         else:
-            # #qqm界面 卡片 实况 / #qqm界面 输出 MP4
+            # #qqm界面 卡片 视频 / #qqm界面 输出 MP4
             card_value = re.fullmatch(r"(?:卡片(?:模式|输出)?|输出|模式)\s*(.+)", value, re.I)
             if command in ("界面", "主题", "ui") and card_value:
                 value = card_value[1].strip()

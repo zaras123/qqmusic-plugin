@@ -223,6 +223,18 @@ async def test_library(tmp_path):
                     )
                 ).status == 400
                 assert svc.config["cardOutputMode"] == "video"
+                assert (
+                    await c.post(
+                        card_endpoint,
+                        json={
+                            "apiBase": config_data["apiBase"],
+                            "apiToken": "",
+                            "cardOutputMode": "motion",
+                        },
+                        headers=headers,
+                    )
+                ).status == 400
+                assert svc.config["cardOutputMode"] == "video"
                 restored = await c.post(
                     card_endpoint,
                     json={

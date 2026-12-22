@@ -78,7 +78,25 @@ def player_pages(song, raw):
         total = 0
     if not total and duration:
         total = int(duration[1]) * 60 + int(duration[2])
-    for number, rows in enumerate(pages, 1):
+    def first_time(rows):
+        return next((row["time"] for row in rows if row.get("time") is not None), None)
+
+    bounds = []
+    for index, rows in enumerate(pages):
+        start = first_time(rows)
+        if start is None:
+            start = bounds[-1][1] if bounds else 0
+        next_start = first_time(pages[index + 1]) if index + 1 < len(pages) else None
+        if next_start is not None and next_start > start:
+            end = next_start
+        elif total > start:
+            end = total
+        else:
+            last = max((row["time"] for row in rows if row.get("time") is not None), default=start)
+            end = max(last, start) + 30
+        bounds.append((start, max(end, start + 1)))
+
+    for number, (rows, (page_start, page_end)) in enumerate(zip(pages, bounds), 1):
         count = min(len(rows) or 1, 3 if sum(row["cost"] for row in rows) > TWO_COLUMN_LIMIT else 2)
         columns = balanced_columns(rows, count)
         for column in columns:
@@ -98,6 +116,7 @@ def player_pages(song, raw):
             "songName": song.get("songName") or "未知歌曲", "singerName": song.get("singerName") or "未知歌手",
             "albumName": song.get("albumName") or "", "cover": cover if re.match("https?://", cover, re.I) else "",
             "duration": clock(total) if total else "--:--", "columns": columns, "columnCount": count,
+            "interval": total, "pageStart": page_start, "pageEnd": page_end,
             "cardWidth": WIDTHS[count-1], "lyricFontSize": 24 if count == 1 else 22,
             "left": columns[0], "right": [row for column in columns[1:] for row in column],
             "lines": [row["text"] for row in rows] or ["暂无可用歌词"],

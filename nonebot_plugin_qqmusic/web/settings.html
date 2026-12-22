@@ -50,11 +50,10 @@
             <label class="setting-row">
               <span class="setting-copy">
                 <strong>卡片输出方式</strong>
-                <small>列表 / 详情 / 歌词播放器卡的媒体形式；动效需要 Chromium 与支持 libx264 的 FFmpeg，失败自动回退静态图片。</small>
+                <small>列表 / 详情 / 歌词播放器卡的媒体形式；视频模式包含循环唱片动画、进度条与播放时间、歌词逐行同步高亮，需要 Chromium 与支持 libx264 的 FFmpeg，失败自动回退静态图片。</small>
               </span>
               <select id="card-output-mode" class="setting-control">
                 <option value="static">静态图片</option>
-                <option value="motion">实况照片（JPG）</option>
                 <option value="video">MP4 视频</option>
               </select>
             </label>

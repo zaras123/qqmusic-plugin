@@ -49,9 +49,7 @@ async function loadConfig() {
     $("api-token").placeholder = configured ? "已配置，留空保留原值" : "API Token";
     $("api-token").disabled = $("api-base").disabled = Boolean(data.managed);
     $("save-settings").hidden = false;
-    $("card-output-mode").value = ["motion", "video"].includes(data.cardOutputMode)
-      ? data.cardOutputMode
-      : "static";
+    $("card-output-mode").value = data.cardOutputMode === "video" ? "video" : "static";
     $("settings-status").textContent = data.managed ? "API 由 NoneBot 环境配置管理；卡片输出方式可在此修改。" : configured
       ? "已配置 API Token；保存后立即生效。"
       : "还没有配置 API Token，填写后保存。";

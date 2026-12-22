@@ -117,7 +117,7 @@ OneBot V11：
 | `enabledSources` | `[]` | 开启多平台后启用的音源，如 `netease`、`kugou`、`bilibili`、`subsonic` |
 | `primaryProvider` | `""` | 全局主音源，如 `qq`、`netease`、`kugou`、`subsonic`；留空兼容旧偏好 |
 | `renderListCard` | `true` | 是否生成图片卡；失败自动回退文本 |
-| `cardOutputMode` | `false` | 列表/详情/歌词播放器卡输出方式：`false` 静态图片；`"motion"` 实况照片（JPG 内嵌动效）；`"video"` / `"mp4"` 渲染为无声 MP4 视频发送。管理员可发送 `#qqm界面 静态`、`#qqm界面 实况`、`#qqm界面 视频`（或 `#qqm界面 卡片 MP4`），也可在 WebUI「插件设置」中选择；`#qqm设置` 查看当前值。动效需 `renderEngine: "html"` 与支持 libx264 的 FFmpeg，失败回退静态图 |
+| `cardOutputMode` | `false` | 卡片输出方式：`false` 静态图片；`"video"` / `"mp4"` 渲染为 MP4 视频（旧值 `"motion"` / `true` 自动按视频处理）。管理员可发送 `#qqm界面 静态`、`#qqm界面 视频`（或 `#qqm界面 卡片 MP4`），也可在 WebUI「插件设置」中选择；`#qqm设置` 查看当前值。视频歌词卡片包含循环唱片/磁带动画、与歌词时间轴同步的进度条和播放时间、逐行/逐字填充高亮的当前歌词（最长约 12 秒动画，按页面时间跨度压缩或实时播放）；需要 `renderEngine: "html"`、Chromium 与支持 libx264 的 FFmpeg，失败回退静态图 |
 | `renderEngine` | `"html"` | `html` 使用与 Yunzai/Karin 同源的主题模板，`pillow` 使用本地简化绘图 |
 | `uiTheme` / `uiDark` | `"classic"` / `"浅色"` | 卡片主题 `classic` / `apple` / `nebula` / `multi` 与明暗 |
 | `sendVocal` / `uploadFile` | `true` / `true` | 语音与文件投递开关 |
@@ -186,7 +186,7 @@ OneBot V11：
 | 平台任务 | `#qqm刷歌帮助`、`#qqm平台任务 网易云`；仅超级用户，写操作需「确认」 |
 | AI 翻唱 | `#qqm翻唱 歌名`；需在 `QQMUSIC` 中开启 `aiSingEnabled` 并配置服务 |
 | AI 与 MCP | `#qqmMCP 状态`、`#qqmMCP 开启`（超级用户）、`#qqmAI 来首晴天`；详见 [MCP 文档](docs/mcp/nonebot.md) |
-| 设置与日志 | `#qqm设置`、`#qqm界面 深色`、`#qqm界面 实况`（静态 / 实况 / 视频）、`#qqm音质 flac`；`#qqm更新日志` 查看当前版本更新内容 |
+| 设置与日志 | `#qqm设置`、`#qqm界面 深色`、`#qqm界面 视频`（静态 / 视频）、`#qqm音质 flac`；`#qqm更新日志` 查看当前版本更新内容 |
 
 点歌按 OneBot 实例、会话、用户隔离，个人最近列表优先，无个人列表时退回本会话最新列表。点击播放或收到文件不代表用户实际听完；本地统计只记录成功走过音频投递路径的曲目时长。多平台音源需要先打开「？？？」(`unlockV2`) 并在 `enabledSources` 中启用对应平台，实际可用性取决于后端与账号权益。
 

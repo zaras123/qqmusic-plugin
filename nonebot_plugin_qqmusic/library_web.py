@@ -472,7 +472,7 @@ async def _api_config_handler(plugin, request):
         raw_mode = body.get("cardOutputMode")
         if not mode_keep and not (
             isinstance(raw_mode, bool)
-            or raw_mode in ("static", "motion", "video", "mp4")
+            or raw_mode in ("static", "video", "mp4")
         ):
             return error_response("卡片输出设置无效", status_code=400)
         if cfg.token_managed and (

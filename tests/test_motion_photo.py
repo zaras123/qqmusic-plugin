@@ -1,49 +1,81 @@
 import unittest
-from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
-from PIL import Image
-
 from tests import fixtures as f
 from nonebot_plugin_qqmusic import render
-from nonebot_plugin_qqmusic.motion_photo import pack
+from nonebot_plugin_qqmusic.motion_photo import build_lyric_timeline
 
 FakeEvent, main = f.FakeEvent, f.main
 
 
-class MotionPhotoTests(unittest.TestCase):
-    def test_only_opt_in_music_cards(self):
-        for kind in ("list", "qqmusic-detail", "qqmusic-player"):
-            self.assertFalse(main.motion_enabled(kind, {}))
-            self.assertFalse(main.motion_enabled(kind, {"cardOutputMode": False}))
-            self.assertTrue(main.motion_enabled(kind, {"cardOutputMode": True}))
-            self.assertFalse(main.motion_enabled(kind, {"cardOutputMode": "static"}))
-            self.assertTrue(main.motion_enabled(kind, {"cardOutputMode": "motion"}))
-            self.assertFalse(main.motion_enabled(kind, {"cardOutputMode": "motion", "renderEngine": "pillow"}))
-            self.assertFalse(main.motion_enabled(kind, {"cardOutputMode": "video"}))
-        self.assertFalse(main.motion_enabled("help", {"cardOutputMode": "motion"}))
-
+class CardVideoModelTests(unittest.TestCase):
     def test_video_mode_only_for_animated_cards(self):
         for kind in ("list", "qqmusic-detail", "qqmusic-player"):
-            for mode in ("video", "mp4", "VIDEO"):
+            for mode in ("video", "mp4", "VIDEO", "motion", "live", True):
                 self.assertTrue(render.video_enabled(kind, {"cardOutputMode": mode}), (kind, mode))
+            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": "static"}))
+            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": False}))
             self.assertFalse(render.video_enabled(kind, {"cardOutputMode": "video", "renderEngine": "pillow"}))
-            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": "motion"}))
         self.assertFalse(render.video_enabled("help", {"cardOutputMode": "video"}))
-        self.assertEqual(render.card_motion_mode("qqmusic-player", {"cardOutputMode": "video"}), "video")
+        self.assertEqual(render.card_video_mode("qqmusic-player", {"cardOutputMode": "video"}), "video")
 
-    def test_still_preserved(self):
-        buf = BytesIO()
-        Image.new("RGB", (12, 12), "orange").save(buf, "JPEG")
-        jpg = buf.getvalue()
-        video = b"\x00\x00\x00\x10ftypisom0000"
-        result = pack(jpg, video)
-        self.assertTrue(result.endswith(b"\xff\xd9" + video))
-        self.assertIn(b'Item:Length="16"', result)
-        self.assertEqual(Image.open(BytesIO(result)).tobytes(), Image.open(BytesIO(jpg)).tobytes())
-        with self.assertRaises(ValueError):
-            pack(jpg, b"")
+    def test_card_output_labels_and_legacy_motion(self):
+        self.assertEqual(f.features.card_output_setting("motion"), "video")
+        self.assertEqual(f.features.card_output_setting("live"), "video")
+        self.assertEqual(f.features.card_output_setting("实况"), "video")
+        self.assertEqual(f.features.card_output_setting(True), "video")
+        self.assertEqual(f.features.card_output_setting("mp4"), "video")
+        self.assertIs(f.features.card_output_setting("static"), False)
+        self.assertIs(f.features.card_output_setting(False), False)
+        self.assertEqual(f.features.card_output_label("motion"), "MP4 视频")
+        self.assertEqual(f.features.card_output_label(None), "静态图")
+
+    def test_lyric_timeline_clamps_and_keeps_column_order(self):
+        data = {
+            "interval": 180,
+            "pageStart": 10,
+            "pageEnd": 60,
+            "columns": [
+                [{"text": "第一句", "time": 10}, {"text": "第二句", "time": 25}],
+                [{"text": "第三句", "time": 40}],
+            ],
+        }
+        timeline = build_lyric_timeline(data)
+        self.assertEqual([line["text"] for line in timeline["lines"]], ["第一句", "第二句", "第三句"])
+        self.assertEqual([line["time"] for line in timeline["lines"]], [10.0, 25.0, 40.0])
+        self.assertEqual((timeline["start"], timeline["end"], timeline["total"]), (10.0, 60.0, 180.0))
+        self.assertEqual(timeline["duration"], 12.0)
+        self.assertEqual(timeline["frames"], 240)
+
+        short = build_lyric_timeline({"interval": 20, "pageStart": 5, "pageEnd": 7, "columns": [[{"text": "一句", "time": 5}]]})
+        self.assertEqual((short["duration"], short["frames"]), (3.0, 60))
+
+    def test_player_pages_expose_video_bounds(self):
+        from nonebot_plugin_qqmusic.lyric_layout import player_pages
+        pages = list(player_pages(
+            {"songName": "晴天", "interval": 180, "duration": "3:00"},
+            "[00:10.00]第一句\n[00:20.00]第二句\n[02:50.00]最后一句",
+        ))
+        self.assertEqual(len(pages), 1)
+        page = pages[0]
+        self.assertEqual((page["pageStart"], page["pageEnd"], page["interval"]), (10, 180, 180))
+        timeline = build_lyric_timeline(page)
+        self.assertEqual((timeline["start"], timeline["end"]), (10.0, 180.0))
+        self.assertEqual(timeline["lines"][-1]["text"], "最后一句")
+
+    def test_lyric_timeline_handles_untimed_and_left_right_payload(self):
+        timeline = build_lyric_timeline({
+            "duration": "0:30",
+            "left": [{"text": "左一"}],
+            "right": [{"text": "右一"}],
+        })
+        self.assertEqual([line["text"] for line in timeline["lines"]], ["左一", "右一"])
+        self.assertEqual([line["time"] for line in timeline["lines"]], [None, None])
+        self.assertEqual((timeline["start"], timeline["end"], timeline["total"]), (0.0, 30.0, 30.0))
+        self.assertEqual(timeline["duration"], 12.0)
+        fallback = build_lyric_timeline({"left": [{"text": "暂无可用歌词"}]})
+        self.assertEqual((fallback["start"], fallback["end"], fallback["duration"]), (0.0, 3.0, 3.0))
 
 
 class VideoCardTests(unittest.IsolatedAsyncioTestCase):
@@ -96,11 +128,11 @@ class CardOutputSettingTests(f.ServiceTests):
     async def test_appearance_commands_switch_modes(self):
         for text, expected, label in [
             ("卡片 静态", False, "静态图"),
-            ("卡片模式 实况", "motion", "实况照片"),
+            ("卡片模式 视频", "video", "MP4 视频"),
             ("卡片输出 MP4", "video", "MP4 视频"),
             ("输出 视频", "video", "MP4 视频"),
             ("界面 静态", False, "静态图"),
-            ("界面 实况", "motion", "实况照片"),
+            ("界面 视频", "video", "MP4 视频"),
             ("界面 卡片 mp4", "video", "MP4 视频"),
             ("主题 视频", "video", "MP4 视频"),
         ]:
@@ -114,27 +146,33 @@ class CardOutputSettingTests(f.ServiceTests):
 
     async def test_permission_summary_persistence_and_invalid(self):
         self.config["cardOutputMode"] = False
-        denied = f.FakeEvent("#qqm界面 实况", admin=False)
-        await self.star._appearance(denied, "界面 实况")
+        denied = f.FakeEvent("#qqm界面 视频", admin=False)
+        await self.star._appearance(denied, "界面 视频")
         self.assertIn("仅 NoneBot 管理员", denied.text)
         self.assertFalse(self.config["cardOutputMode"])
 
         summary = f.FakeEvent("#qqm界面")
         await self.star._appearance(summary, "界面")
         self.assertIn("卡片输出：静态图", summary.text)
-        self.assertIn("#qqm界面 静态 / 实况 / 视频", summary.text)
+        self.assertIn("#qqm界面 静态 / 视频", summary.text)
+        self.assertNotIn("实况", summary.text)
 
         card_summary = f.FakeEvent("#qqm卡片")
         await self.star._appearance(card_summary, "卡片")
         self.assertIn("当前：静态图", card_summary.text)
 
-        event = f.FakeEvent("#qqm界面 实况", admin=True)
-        await self.star._appearance(event, "界面 实况")
-        self.assertEqual(self.config["cardOutputMode"], "motion")
+        removed = f.FakeEvent("#qqm卡片 实况", admin=True)
+        await self.star._appearance(removed, "卡片 实况")
+        self.assertIn("未知卡片输出方式", removed.text)
+        self.assertFalse(self.config["cardOutputMode"])
+
+        event = f.FakeEvent("#qqm界面 视频", admin=True)
+        await self.star._appearance(event, "界面 视频")
+        self.assertEqual(self.config["cardOutputMode"], "video")
         reloaded = f.Settings(f.Config(qqmusic_data_dir=Path(self.tmp.name)))
-        self.assertEqual(reloaded["cardOutputMode"], "motion")
+        self.assertEqual(reloaded["cardOutputMode"], "video")
 
         invalid = f.FakeEvent("#qqm卡片 gif", admin=True)
         await self.star._appearance(invalid, "卡片 gif")
         self.assertIn("未知卡片输出方式", invalid.text)
-        self.assertEqual(self.config["cardOutputMode"], "motion")
+        self.assertEqual(self.config["cardOutputMode"], "video")

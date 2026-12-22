@@ -698,8 +698,8 @@ class _TextCache:
             self._items.clear()
 
 
-def card_motion_mode(kind, cfg):
-    """Return "motion" (JPEG live photo), "video" (standalone MP4) or ""."""
+def card_video_mode(kind, cfg):
+    """Return "video" (standalone MP4) for animated music cards or "" for still images."""
     cfg = cfg or {}
     if (
         str(cfg.get("renderEngine", "html")).strip().lower() == "pillow"
@@ -707,19 +707,17 @@ def card_motion_mode(kind, cfg):
     ):
         return ""
     mode = cfg.get("cardOutputMode")
-    if mode is True or (isinstance(mode, str) and mode.strip().lower() == "motion"):
-        return "motion"
-    if isinstance(mode, str) and mode.strip().lower() in ("video", "mp4"):
+    if mode is True:
+        return "video"
+    if isinstance(mode, str) and mode.strip().lower() in (
+        "video", "mp4", "motion", "live", "实况", "实况照片", "动图"
+    ):
         return "video"
     return ""
 
 
-def motion_enabled(kind, cfg):
-    return card_motion_mode(kind, cfg) == "motion"
-
-
 def video_enabled(kind, cfg):
-    return card_motion_mode(kind, cfg) == "video"
+    return card_video_mode(kind, cfg) == "video"
 
 
 class Renderer:
@@ -737,7 +735,7 @@ class Renderer:
                 raise RuntimeError("绘图组件已关闭")
             cfg = cfg or {}
             target = Path(target)
-            mode = card_motion_mode(kind, cfg)
+            mode = card_video_mode(kind, cfg)
             video_target = target if mode == "video" else None
             image_target = (
                 target.with_suffix(".png" if cfg.get("imageFormat") == "png" else ".jpg")
@@ -826,13 +824,9 @@ class Renderer:
             logger.warning(f"[qqmusic] 读取卡片模板失败: {exc}")
             return False
         res_url = RESOURCES.as_uri().rstrip("/") + "/"
-        if video_target:
-            motion = "video"
-        else:
-            motion = "motion" if motion_enabled(card, cfg) and target.lower().endswith(".jpg") else ""
         try:
             box = await self._capture(
-                browser, 3, tpl_path, source, runtime, data, theme, res_url, target, motion,
+                browser, 3, tpl_path, source, runtime, data, theme, res_url, target,
                 video_target,
             )
         except Exception:  # noqa: BLE001
@@ -858,7 +852,6 @@ class Renderer:
         theme: Theme,
         res_url: str,
         target: str,
-        motion: bool | str = False,
         video_target: str = "",
     ):
         width = max(920, min(1760, int(data.get("cardWidth") or 920))) if tpl_path.name == "qqmusic-player.html" else theme.viewport_width
@@ -950,16 +943,14 @@ class Renderer:
                     quality=IMAGE_QUALITY,
                     omit_background=False,
                 )
-            if motion in (True, "motion"):
-                try:
-                    from .motion_photo import animate
-                    await asyncio.wait_for(animate(page, Path(target)), timeout=20)
-                except Exception as exc:
-                    logger.warning(f"[qqmusic] 实况生成失败，保留静态照片: {type(exc).__name__}: {exc}")
-            elif motion == "video" and video_target:
+            if video_target:
                 try:
                     from .motion_photo import record
-                    await asyncio.wait_for(record(page, Path(video_target)), timeout=30)
+                    player = tpl_path.name == "qqmusic-player.html"
+                    await asyncio.wait_for(
+                        record(page, Path(video_target), data if player else None),
+                        timeout=180 if player else 30,
+                    )
                     if not Path(video_target).is_file():
                         raise RuntimeError("未产出视频文件")
                 except Exception as exc:
