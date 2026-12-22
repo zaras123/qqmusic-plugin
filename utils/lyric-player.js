@@ -1,6 +1,7 @@
 import { lyric } from './api.js'
 import { renderCard } from './render.js'
 import { logWarn } from './log.js'
+import { cardOutputModeOf } from './theme.js'
 
 const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 const META = /\[(?:ar|al|ti|by|offset|length|re|ve|ver|id|language|kana|hash|sign|tool|encoding|au|composer|publisher|bpm|total):[^\]]*\]/gi
@@ -145,9 +146,29 @@ export async function sendLyricPlayer(e, song, cfg) {
       Math.max(0, Math.floor(Number(song.interval) || 0)) ||
       (duration ? +duration[1] * 60 + +duration[2] : 0)
     const pages = addTimelineBounds(playerPages(song, raw), total)
-    for (const page of pages) {
-      const image = await renderCard(e, page, 'qqmusic-player')
-      if (image) await e.reply(image)
+    let audio = null
+    if (cardOutputModeOf(cfg) === 'video' && (song.songmid || song.media_mid)) {
+      try {
+        const { prepareVideoAudio } = await import('./card-audio.js')
+        audio = await prepareVideoAudio({
+          songmid: song.songmid || song.media_mid,
+          mediaId: song.media_mid,
+          userKey: String(e.user_id || ''),
+          start: pages[0]?.pageStart || 0,
+          cfg,
+        })
+      } catch {
+        /* 无声视频兜底 */
+      }
+    }
+    try {
+      for (const page of pages) {
+        if (audio) page.videoAudio = { file: audio.file, start: page.pageStart || 0 }
+        const image = await renderCard(e, page, 'qqmusic-player')
+        if (image) await e.reply(image)
+      }
+    } finally {
+      audio?.release?.()
     }
   } catch {
     logWarn('歌词播放器卡片发送失败，继续音频投递')

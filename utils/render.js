@@ -206,13 +206,34 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
     const motionMode = outputMode === 'motion'
     const format = videoMode || motionMode ? 'jpeg' : imageFormatOf(cfg)
     const videoFile = videoMode ? makeVideoPath(theme, card) : ''
-    const buf = await screenshotDirect(outFile, {
-      viewportWidth: vw,
-      pageBg: pageBgOf(theme),
-      format,
-      motion: motionMode,
-      video: videoMode ? { card, data, target: videoFile } : null,
-    })
+    // 单曲详情/播放器卡可配真实音频；没有可用音频时自动退回无声视频。
+    let audio = null
+    if (videoMode && card === 'qqmusic-detail' && data?.songmid && !data?.videoAudio) {
+      try {
+        const { prepareVideoAudio } = await import('./card-audio.js')
+        audio = await prepareVideoAudio({
+          songmid: data.songmid,
+          userKey: String(e?.user_id || ''),
+          start: 0,
+          cfg,
+        })
+        if (audio) data = { ...data, videoAudio: { file: audio.file, start: 0 } }
+      } catch {
+        /* 无声视频兜底 */
+      }
+    }
+    let buf
+    try {
+      buf = await screenshotDirect(outFile, {
+        viewportWidth: vw,
+        pageBg: pageBgOf(theme),
+        format,
+        motion: motionMode,
+        video: videoMode ? { card, data, target: videoFile } : null,
+      })
+    } finally {
+      audio?.release?.()
+    }
     if (videoFile && fs.existsSync(videoFile) && fs.statSync(videoFile).size > 0) {
       const videoSeg = toSegmentVideo(videoFile, videoTitle(data, card))
       if (videoSeg) {

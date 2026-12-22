@@ -180,5 +180,8 @@
     // Let Chromium commit every tile, including offscreen composited layers.
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
   }
+  // Standalone video cards reuse the same opening/playing timeline on the live card.
+  window.qqmMotionRoot = card
+  window.qqmPaintIntro = (root,t) => paint(root,t)
   return {x,y,w,h,cols,rows,base:{x:rect.left+scrollX,y:rect.top+scrollY,width,height,scale:1}}
 })()

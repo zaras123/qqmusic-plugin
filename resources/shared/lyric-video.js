@@ -1,4 +1,6 @@
 // Deterministic frame driver for standalone lyric-card videos (no CSS transitions).
+// Opening/playing deck motion follows resources/shared/media-motion.js; transport state
+// and equalizer rhythm take inspiration from NeriPlayer's playing bars and morphing button.
 (() => {
   window.qqmCardVideo = opts => {
     const lines = Array.isArray(opts.lines) ? opts.lines : []
@@ -7,6 +9,8 @@
     const total = Number(opts.total) || Math.max(end, 1)
     const duration = Math.max(0.1, Number(opts.duration) || 1)
     const fps = Number(opts.fps) || 20
+    const introFrames = Math.min(16, Math.max(8, Math.round(0.8 * fps)))
+    const introDuration = introFrames / fps
     const nodes = [...document.querySelectorAll('.lyric-column p')]
     const pageEl = document.querySelector('.page') || document.body
     const style = document.createElement('style')
@@ -25,15 +29,10 @@
           #ffffff var(--qqm-fill, 0%), rgba(255,255,255,.30) calc(var(--qqm-fill, 0%) + 1%));
         -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
       }
-      .deck .art { rotate:var(--qqm-spin, 0deg); }
-      .deck .vinyl { --groove:var(--qqm-groove, 12deg); }
-      .qm-sleeve[data-media="cd"] .qm-record { rotate:var(--qqm-spin, 0deg); }
-      .qm-sleeve[data-media="cd"] .qm-sticker:after { rotate:calc(-1 * var(--qqm-spin, 0deg)); }
-      .qm-sleeve[data-media="cassette"] .qm-record:before,
-      .qm-sleeve[data-media="cassette"] .qm-record:after { rotate:var(--qqm-spin, 0deg); }
       .track i { transition:none!important; box-shadow:0 0 12px var(--accent); }
       .flow { transform-origin:center; transition:none!important; }
-      .controls .play { transform-origin:center; transition:none!important; }
+      .controls .play { transform-origin:center; transition:none!important; border-radius:34%!important; }
+      header em svg { overflow:visible; }
     `
     document.head.append(style)
     nodes.forEach((node, i) => {
@@ -53,16 +52,38 @@
       if (Number.isFinite(own)) return own
       return start + ((end - start) * i) / Math.max(1, lines.length || nodes.length)
     }
-    const arm = document.querySelector('.deck .arm > g')
-    const flow = document.querySelector('.flow')
+
+    // Playing state transport button: pause glyph inside a squircle (NeriPlayer morphs 50% -> 34%).
     const play = document.querySelector('.controls .play')
+    if (play) {
+      play.innerHTML =
+        '<rect x="7" y="4" width="3.6" height="16" rx="1.2"/>' +
+        '<rect x="13.4" y="4" width="3.6" height="16" rx="1.2"/>'
+    }
+    // Header equalizer bars: staggered ~200ms bounce like NeriPlayer's PlayingBarsMotion.
+    const eq = document.querySelector('header em svg')
+    const bars = []
+    if (eq) {
+      eq.innerHTML = Array.from({ length: 5 }, (_, i) =>
+        `<line x1="${2 + i * 6}" y1="8" x2="${2 + i * 6}" y2="16"/>`
+      ).join('')
+      bars.push(...eq.querySelectorAll('line'))
+    }
+    const flow = document.querySelector('.flow')
+    const arm = document.querySelector('.deck .arm > g')
+    const paintIntro = typeof window.qqmPaintIntro === 'function' ? window.qqmPaintIntro : null
+    const motionRoot = window.qqmMotionRoot || pageEl
 
     window.qqmCardVideoFrame = frame => {
       const t = Math.min(duration, Math.max(0, Number(frame) / fps))
       const u = Math.min(1, Math.max(0, t / duration))
+      // 1:1 real-time playback: video seconds == song seconds, so audio and lyrics stay in sync.
       const song = start + (end - start) * u
       const ratio = total > 0 ? Math.min(1, Math.max(0, song / total)) : u
-      if (trackFill) trackFill.style.width = (ratio * 100).toFixed(2) + '%'
+      if (trackFill) {
+        trackFill.style.width = (ratio * 100).toFixed(2) + '%'
+        trackFill.style.boxShadow = `0 0 ${(10 + 5 * Math.abs(Math.sin(t * 5))).toFixed(1)}px var(--accent)`
+      }
       if (times[0]) times[0].textContent = fmt(song)
 
       let active = -1
@@ -84,16 +105,37 @@
         node.style.setProperty('--qqm-fill', (fill * 100).toFixed(2) + '%')
       })
 
-      const spin = t * 165
-      pageEl.style.setProperty('--qqm-spin', spin.toFixed(2) + 'deg')
-      pageEl.style.setProperty('--qqm-groove', (12 + t * 90).toFixed(2) + 'deg')
-      if (arm) arm.setAttribute('transform', `rotate(${(13 + 1.3 * Math.sin(t * 2.1)).toFixed(2)} 279 49)`)
-      if (flow) {
-        flow.style.transform = `translate3d(${(Math.sin(t * 0.4) * 2.2).toFixed(2)}%, ${(Math.cos(t * 0.31) * 1.6).toFixed(2)}%, 0) scale(1.04)`
+      // Deck intro in the first 0.8s, then continuous playing motion at ~360 deg/s.
+      if (paintIntro) {
+        const introU = Math.min(1, t / introDuration)
+        const motionT = introU < 1
+          ? 0.02 + 0.979 * introU
+          : 0.999 + (t - introDuration) * 0.47
+        paintIntro(motionRoot, motionT)
+      } else {
+        pageEl.style.setProperty('--spin', (t * 360).toFixed(2) + 'deg')
+        pageEl.style.setProperty('--groove', (12 + t * 140).toFixed(2) + 'deg')
       }
-      if (play) play.style.transform = `scale(${(1 + 0.045 * Math.sin(t * 3.2)).toFixed(3)})`
+      const playing = t >= introDuration
+      if (arm) {
+        const park = Math.max(0, Math.min(1, (t / introDuration - 0.55) / 0.23))
+        arm.setAttribute(
+          'transform',
+          `rotate(${(playing ? 13 + 1.6 * Math.sin(t * 6) : 13 - 19 * (1 - park)).toFixed(2)} 279 49)`
+        )
+      }
+      if (flow) {
+        flow.style.transform = `translate3d(${(Math.sin(t * 0.9) * 2.4).toFixed(2)}%, ${(Math.cos(t * 0.7) * 1.8).toFixed(2)}%, 0) scale(1.045)`
+      }
+      if (play) play.style.transform = `scale(${(1 + 0.055 * Math.sin(t * (playing ? 5.2 : 2.6))).toFixed(3)})`
+      bars.forEach((bar, i) => {
+        const phase = (t * 4.8 + i * 0.37) % 1
+        const h = 4 + 16 * (0.5 - 0.5 * Math.cos(phase * Math.PI * 2))
+        bar.setAttribute('y1', (12 - h / 2).toFixed(2))
+        bar.setAttribute('y2', (12 + h / 2).toFixed(2))
+      })
     }
     window.qqmCardVideoFrame(0)
-    return {frames: Math.max(1, Math.round(duration * fps)), fps, duration}
+    return { frames: Math.max(1, Math.round(duration * fps)), fps, duration }
   }
 })()

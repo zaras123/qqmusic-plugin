@@ -12,7 +12,7 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
-const MAX_LYRIC_SECONDS = 12
+const MAX_LYRIC_SECONDS = 8
 const MIN_LYRIC_SECONDS = 3
 const LYRIC_FPS = 20
 
@@ -45,8 +45,8 @@ function toNumber(value) {
 const round3 = (value) => Math.round(value * 1000) / 1000
 
 /**
- * 从歌词页数据构建受约束的播放时间轴（最长约 12 秒、20fps）。
- * 与 NoneBot 分支 motion_photo.build_lyric_timeline 保持同一套计算规则。
+ * 从歌词页数据构建 1:1 实时播放时间轴（3~8 秒、20fps），保证音频与歌词同步。
+ * 超出窗口的歌词由页面分页负责；视频按真实秒数推进进度条、时间与逐字高亮。
  */
 export function buildLyricTimeline(
   data,
@@ -93,19 +93,33 @@ export function buildLyricTimeline(
   if (end <= start) end = start + Math.max(1, minSeconds)
   if (total <= 0) total = Math.max(end, 1)
 
-  const span = end - start
-  const frames = Math.max(
-    1,
-    Math.round(Math.min(maxSeconds, Math.max(minSeconds, span)) * fps)
-  )
+  const span = Math.min(maxSeconds, Math.max(minSeconds, end - start))
+  end = start + span
+  const frames = Math.max(1, Math.round(span * fps))
   return {
     lines,
     start: round3(start),
     end: round3(end),
-    total: round3(total),
+    total: round3(Math.max(total, end)),
     duration: frames / fps,
     fps,
     frames,
+  }
+}
+
+function audioInputArgs(audio, duration, videoMap = '0:v:0') {
+  const file = audio?.file
+  if (!file || !fs.existsSync(file)) return { args: ['-an'], duration }
+  const start = Math.max(0, Number(audio.start) || 0)
+  const fadeOut = Math.max(0, duration - 0.25).toFixed(2)
+  return {
+    args: [
+      '-ss', String(start), '-t', String(duration), '-i', file,
+      '-map', videoMap, '-map', '1:a:0',
+      '-c:a', 'aac', '-b:a', '96k',
+      '-af', `apad,afade=t=in:st=0:d=0.12,afade=t=out:st=${fadeOut}:d=0.25`,
+    ],
+    duration,
   }
 }
 
@@ -131,11 +145,25 @@ export async function recordLyricVideo(page, target, data = {}) {
   try {
     await page.setViewport({ ...page.viewport(), deviceScaleFactor: 1 })
     client = await cdpClient(page)
+    // Load the shared deck motion first so the video opening matches the live-photo intro.
+    try {
+      const motionScript = await readFile(path.join(pluginPath, 'resources/shared/media-motion.js'), 'utf8')
+      await page.evaluate(motionScript)
+      // media-motion.js hides the original deck when preparing its atlas; live video needs it visible.
+      await page.evaluate(() => {
+        document
+          .querySelectorAll('.deck, .qm-tape-shadow, .qm-sleeve:not([data-media="cassette"])')
+          .forEach((el) => { el.style.visibility = 'visible' })
+      })
+    } catch {
+      /* fallback to the simpler spin-only driver */
+    }
     const script = await readFile(path.join(pluginPath, 'resources/shared/lyric-video.js'), 'utf8')
     await page.evaluate(script)
     const meta = await page.evaluate((opts) => window.qqmCardVideo(opts), timeline)
     const frames = Math.max(1, Number(meta?.frames) || timeline.frames)
     const fps = Number(meta?.fps) || timeline.fps
+    const duration = frames / fps
     const geo = await page.evaluate(() => {
       const el = document.querySelector('.page') || document.querySelector('.card') || document.body
       const r = el.getBoundingClientRect()
@@ -163,14 +191,16 @@ export async function recordLyricVideo(page, target, data = {}) {
         Buffer.from(shot, 'base64')
       )
     }
+    const audio = audioInputArgs(data?.videoAudio, duration)
     await run(
       encoder,
       [
         '-nostdin', '-v', 'error', '-framerate', String(fps), '-i', '%05d.jpg',
+        ...audio.args,
         '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
         '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast',
-        '-pix_fmt', 'yuv420p', '-crf', '20', '-movflags', '+faststart', '-an',
-        target,
+        '-pix_fmt', 'yuv420p', '-crf', '20', '-t', String(duration),
+        '-movflags', '+faststart', target,
       ],
       { cwd, windowsHide: true, timeout: Math.max(1000, deadline - Date.now()) }
     )
@@ -183,7 +213,7 @@ export async function recordLyricVideo(page, target, data = {}) {
 }
 
 /** 列表/详情卡：用共享 media-motion.js 图集驱动唱片/磁带开合与旋转，编码为约 3 秒 MP4。 */
-export async function recordMotionVideo(page, target) {
+export async function recordMotionVideo(page, target, data = {}) {
   const encoder = await findEncoder()
   const deadline = Date.now() + 60000
   const cwd = await mkdtemp(path.join(tmpdir(), 'qqm-motion-video-'))
@@ -223,15 +253,17 @@ export async function recordMotionVideo(page, target) {
     const graph =
       '[0:v]format=yuv420p,loop=loop=-1:size=1:start=0[bg];' +
       `[1:v]untile=${cols}x${rows}[motion];[bg][motion]overlay=${x}:${y}:shortest=1,` +
-      'crop=trunc(iw/2)*2:trunc(ih/2)*2'
+      'crop=trunc(iw/2)*2:trunc(ih/2)*2[vout]'
+    const audio = audioInputArgs(data?.videoAudio, 3, '[vout]')
     await run(
       encoder,
       [
         '-nostdin', '-v', 'error', '-filter_complex_threads', '2',
         '-framerate', '20', '-i', 'base.png', '-framerate', '20/' + batch, '-i', '%d.png',
+        ...audio.args,
         '-filter_complex', graph, '-frames:v', '60', '-c:v', 'libx264', '-threads', '2',
-        '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-crf', '16',
-        '-movflags', '+faststart', '-an', target,
+        '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-crf', '16', '-t', '3',
+        '-movflags', '+faststart', target,
       ],
       { cwd, windowsHide: true, timeout: Math.max(1000, deadline - Date.now()) }
     )
@@ -246,5 +278,5 @@ export async function recordMotionVideo(page, target) {
 export async function recordCardVideo(page, target, { card = '', data = null } = {}) {
   return card === 'qqmusic-player'
     ? recordLyricVideo(page, target, data || {})
-    : recordMotionVideo(page, target)
+    : recordMotionVideo(page, target, data || {})
 }
