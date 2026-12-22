@@ -53,12 +53,32 @@ WRITE_NAMES = (
     "私信设置|私信全部已读|私信卡片操作"
 )
 EXTRA_RE = re.compile(
-    rf"^#?qqm\s*(?:{TICKET}|(?:平台状态|音源状态|平台(?!任务)|海报|试听|界面|主题|ui|默认点歌|补充曲|"
+    rf"^#?qqm\s*(?:{TICKET}|(?:平台状态|音源状态|平台(?!任务)|海报|试听|界面|主题|ui|默认点歌|补充曲|卡片|输出|"
     r"一起听|订阅列表|订阅|退订|定时列表|定时|取消定时|听歌榜|听歌状态|官方时长|听歌|"
     rf"勋章|成就进度|账号操作|登录帮助|{WRITE_NAMES})(?:\s*[\s\S]*)|"
     rf"(?!(?:{PREFIX})\s*音质)(?:{PREFIX})(?:点歌|播放|歌词|状态|登录|登陆|清ck|ck|cookie|\s)[\s\S]*|(?:{PREFIX}))$",
     re.I,
 )
+
+CARD_OUTPUT_COMMANDS = ("卡片", "卡片模式", "卡片输出", "输出")
+CARD_OUTPUT_ALIASES = {
+    "静态": False, "静态图": False, "图片": False, "关闭": False, "static": False, "off": False,
+    "实况": "motion", "实况照片": "motion", "动图": "motion", "motion": "motion", "live": "motion",
+    "视频": "video", "mp4": "video", "video": "video",
+}
+
+
+def card_output_setting(value):
+    """Normalize cardOutputMode to False / "motion" / "video"."""
+    if value is True:
+        return "motion"
+    if isinstance(value, str):
+        return CARD_OUTPUT_ALIASES.get(value.strip().casefold(), False)
+    return False
+
+
+def card_output_label(value):
+    return {"motion": "实况照片", "video": "MP4 视频"}.get(card_output_setting(value), "静态图")
 
 
 def strict_number(raw):
@@ -220,7 +240,7 @@ class FeatureCommands:
                 await self._source_command(event, text)
             elif text.startswith(("海报", "试听")):
                 await self._preview_or_poster(event, text)
-            elif text.startswith(("界面", "主题", "ui", "默认点歌", "补充曲")):
+            elif text.startswith(("界面", "主题", "ui", "默认点歌", "补充曲", "卡片", "输出")):
                 await self._appearance(event, text)
             elif text.startswith(("订阅", "退订", "定时", "取消定时")):
                 await self._manage_job(event, text)
@@ -552,12 +572,37 @@ class FeatureCommands:
                            options={"preview": True, "skipNativeCard": True, "skipCustomCard": True})
 
     async def _appearance(self, event, text):
-        command, value = re.fullmatch(r"(默认点歌|补充曲|界面|主题|ui)\s*([\s\S]*)", text, re.I).groups()
-        command = command.lower()
+        command, value = re.fullmatch(
+            r"(默认点歌|补充曲|界面|主题|ui|卡片模式|卡片输出|卡片|输出)\s*([\s\S]*)", text, re.I
+        ).groups()
+        command, value = command.lower(), value.strip()
+        current_mode = card_output_label(self._cfg().get("cardOutputMode"))
+        if command in CARD_OUTPUT_COMMANDS:
+            if not value:
+                return await self._summary(event, "卡片输出设置", [
+                    f"当前：{current_mode}",
+                    "#qqm界面 静态（静态图片）",
+                    "#qqm界面 实况（JPG 实况照片）",
+                    "#qqm界面 视频（MP4 视频，别名 MP4）",
+                    "动效需 HTML 渲染、Playwright Chromium 与支持 libx264 的 FFmpeg；失败回退静态图。",
+                ])
+            if not event.is_admin():
+                return await self._reply(event, "仅 NoneBot 管理员可修改。")
+            mode = CARD_OUTPUT_ALIASES.get(value.casefold())
+            if mode is None:
+                return await self._reply(event, "未知卡片输出方式，可选：静态 / 实况 / 视频（MP4）。")
+            self.config["cardOutputMode"] = mode
+            self.config.save_config()
+            await self._reply(event, f"卡片输出已保存：{card_output_label(mode)}。")
+            return
         if not value:
             return await self._summary(event, "渲染与点歌设置", [
                 f"主题：{self._cfg().get('uiTheme', 'classic')}（classic / apple / nebula / multi）",
-                "#qqm界面 深色 / 浅色 / 自动", "#qqm默认点歌 开/关 · #qqm补充曲 开/关"])
+                f"深浅色：{self._cfg().get('uiDark', '浅色')}",
+                f"卡片输出：{current_mode}（静态图 / 实况照片 / MP4 视频）",
+                "#qqm界面 深色 / 浅色 / 自动",
+                "#qqm界面 静态 / 实况 / 视频（或 #qqm卡片 实况）",
+                "#qqm默认点歌 开/关 · #qqm补充曲 开/关"])
         if not event.is_admin():
             return await self._reply(event, "仅 NoneBot 管理员可修改。")
         if command in ("默认点歌", "补充曲") and value in {"开启", "关闭", "开", "关"}:
@@ -568,7 +613,17 @@ class FeatureCommands:
         elif command in ("界面", "主题", "ui") and value in ("深色", "浅色", "自动"):
             self.config["uiDark"] = value
         else:
-            return await self._reply(event, "未知设置项。")
+            # #qqm界面 卡片 实况 / #qqm界面 输出 MP4
+            card_value = re.fullmatch(r"(?:卡片(?:模式|输出)?|输出|模式)\s*(.+)", value, re.I)
+            if command in ("界面", "主题", "ui") and card_value:
+                value = card_value[1].strip()
+            mode = CARD_OUTPUT_ALIASES.get(value.casefold()) if command in ("界面", "主题", "ui") else None
+            if mode is None:
+                return await self._reply(event, "未知设置项。")
+            self.config["cardOutputMode"] = mode
+            self.config.save_config()
+            await self._reply(event, f"卡片输出已保存：{card_output_label(mode)}。")
+            return
         self.config.save_config()
         await self._reply(event, "已保存设置。")
 

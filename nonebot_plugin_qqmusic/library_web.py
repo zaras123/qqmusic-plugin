@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import api as qqapi
+from .features import card_output_setting
 from .session import ProactiveEvent
 from .delivery import deliver_song
 
@@ -467,6 +468,13 @@ async def _api_config_handler(plugin, request):
             and token == cfg.web_password
         ):
             return error_response("API 地址或配置格式错误", status_code=400)
+        mode_keep = "cardOutputMode" not in body
+        raw_mode = body.get("cardOutputMode")
+        if not mode_keep and not (
+            isinstance(raw_mode, bool)
+            or raw_mode in ("static", "motion", "video", "mp4")
+        ):
+            return error_response("卡片输出设置无效", status_code=400)
         if cfg.token_managed and (
             token or base != qqapi.normalize_api_base(cfg["apiBase"])
         ):
@@ -484,17 +492,21 @@ async def _api_config_handler(plugin, request):
             cfg["apiBase"] = base
             if token:
                 cfg["apiToken"] = token
+            if not mode_keep:
+                cfg["cardOutputMode"] = card_output_setting(raw_mode)
             cfg.save_config()
         except Exception:
             cfg.clear()
             cfg.update(old)
             raise
+    mode = card_output_setting(cfg.get("cardOutputMode"))
     return json_response(
         {
             "apiBase": cfg["apiBase"],
             "hasToken": _has_api_token(plugin),
             "managed": cfg.token_managed,
-            "message": "API 配置已保存",
+            "cardOutputMode": mode or "static",
+            "message": "配置已保存",
         }
     )
 

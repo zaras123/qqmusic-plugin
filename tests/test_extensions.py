@@ -161,10 +161,10 @@ async def test_library(tmp_path):
                     )
                 ).status == 403
                 assert (await c.get(url + "/library/groups")).status == 200
-                assert (
-                    "test-api-only"
-                    not in await (await c.get(url + "/library/api-config")).text()
-                )
+                config_body = await (await c.get(url + "/library/api-config")).text()
+                assert "test-api-only" not in config_body
+                config_data = json.loads(config_body)
+                assert config_data["managed"] and config_data["cardOutputMode"] == "static"
                 result = await (await c.get(url + "/library/search?q=x")).json()
                 assert (
                     result["items"][0]["title"] == "本地样本"
@@ -198,6 +198,41 @@ async def test_library(tmp_path):
                     )
                 ).status == 400
                 assert (await c.get(url + "/library/mcp-config")).status == 200
+                card_endpoint = url + "/library/api-config"
+                saved = await c.post(
+                    card_endpoint,
+                    json={
+                        "apiBase": config_data["apiBase"],
+                        "apiToken": "",
+                        "cardOutputMode": "video",
+                    },
+                    headers=headers,
+                )
+                assert saved.status == 200
+                assert (await saved.json())["cardOutputMode"] == "video"
+                assert svc.config["cardOutputMode"] == "video"
+                assert (
+                    await c.post(
+                        card_endpoint,
+                        json={
+                            "apiBase": config_data["apiBase"],
+                            "apiToken": "",
+                            "cardOutputMode": "gif",
+                        },
+                        headers=headers,
+                    )
+                ).status == 400
+                assert svc.config["cardOutputMode"] == "video"
+                restored = await c.post(
+                    card_endpoint,
+                    json={
+                        "apiBase": config_data["apiBase"],
+                        "apiToken": "",
+                        "cardOutputMode": "static",
+                    },
+                    headers=headers,
+                )
+                assert restored.status == 200 and svc.config["cardOutputMode"] is False
     finally:
         await svc.terminate()
     assert svc.web.runner is None

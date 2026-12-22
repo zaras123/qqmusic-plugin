@@ -5,9 +5,11 @@ from types import SimpleNamespace
 
 from PIL import Image
 
-from tests.fixtures import FakeEvent, main
+from tests import fixtures as f
 from nonebot_plugin_qqmusic import render
 from nonebot_plugin_qqmusic.motion_photo import pack
+
+FakeEvent, main = f.FakeEvent, f.main
 
 
 class MotionPhotoTests(unittest.TestCase):
@@ -88,3 +90,51 @@ class VideoCardTests(unittest.IsolatedAsyncioTestCase):
             event = FakeEvent()
             await main.QQMusicPlugin._send_card_media(plugin, event, path)
             self.assertIsInstance(event.sent[0].chain[0], OutImage)
+
+
+class CardOutputSettingTests(f.ServiceTests):
+    async def test_appearance_commands_switch_modes(self):
+        for text, expected, label in [
+            ("卡片 静态", False, "静态图"),
+            ("卡片模式 实况", "motion", "实况照片"),
+            ("卡片输出 MP4", "video", "MP4 视频"),
+            ("输出 视频", "video", "MP4 视频"),
+            ("界面 静态", False, "静态图"),
+            ("界面 实况", "motion", "实况照片"),
+            ("界面 卡片 mp4", "video", "MP4 视频"),
+            ("主题 视频", "video", "MP4 视频"),
+        ]:
+            self.config["cardOutputMode"] = "invalid-initial"
+            event = f.FakeEvent("x", admin=True)
+            await self.star._appearance(event, text)
+            self.assertEqual(self.config["cardOutputMode"], expected, (text, event.text))
+            self.assertIn(label, event.text)
+            self.assertIn("已保存", event.text)
+            self.assertTrue(f.features.EXTRA_RE.fullmatch("#qqm" + text), text)
+
+    async def test_permission_summary_persistence_and_invalid(self):
+        self.config["cardOutputMode"] = False
+        denied = f.FakeEvent("#qqm界面 实况", admin=False)
+        await self.star._appearance(denied, "界面 实况")
+        self.assertIn("仅 NoneBot 管理员", denied.text)
+        self.assertFalse(self.config["cardOutputMode"])
+
+        summary = f.FakeEvent("#qqm界面")
+        await self.star._appearance(summary, "界面")
+        self.assertIn("卡片输出：静态图", summary.text)
+        self.assertIn("#qqm界面 静态 / 实况 / 视频", summary.text)
+
+        card_summary = f.FakeEvent("#qqm卡片")
+        await self.star._appearance(card_summary, "卡片")
+        self.assertIn("当前：静态图", card_summary.text)
+
+        event = f.FakeEvent("#qqm界面 实况", admin=True)
+        await self.star._appearance(event, "界面 实况")
+        self.assertEqual(self.config["cardOutputMode"], "motion")
+        reloaded = f.Settings(f.Config(qqmusic_data_dir=Path(self.tmp.name)))
+        self.assertEqual(reloaded["cardOutputMode"], "motion")
+
+        invalid = f.FakeEvent("#qqm卡片 gif", admin=True)
+        await self.star._appearance(invalid, "卡片 gif")
+        self.assertIn("未知卡片输出方式", invalid.text)
+        self.assertEqual(self.config["cardOutputMode"], "motion")

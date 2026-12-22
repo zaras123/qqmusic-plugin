@@ -28,7 +28,7 @@
             <p class="kicker">API CONNECTION</p>
             <h2>插件设置</h2>
           </div>
-          <button id="save-settings" class="solid" type="button">保存 API 设置</button>
+          <button id="save-settings" class="solid" type="button">保存设置</button>
         </div>
         <p id="settings-status" class="muted">正在读取 API 配置…</p>
         <div class="settings-group">
@@ -46,6 +46,17 @@
                 <small>未填写时不会请求 API 本地曲库</small>
               </span>
               <input id="api-token" class="setting-control" type="password" autocomplete="off" placeholder="API Token" />
+            </label>
+            <label class="setting-row">
+              <span class="setting-copy">
+                <strong>卡片输出方式</strong>
+                <small>列表 / 详情 / 歌词播放器卡的媒体形式；动效需要 Chromium 与支持 libx264 的 FFmpeg，失败自动回退静态图片。</small>
+              </span>
+              <select id="card-output-mode" class="setting-control">
+                <option value="static">静态图片</option>
+                <option value="motion">实况照片（JPG）</option>
+                <option value="video">MP4 视频</option>
+              </select>
             </label>
           </div>
         </div>

@@ -48,8 +48,11 @@ async function loadConfig() {
     $("api-token").value = "";
     $("api-token").placeholder = configured ? "已配置，留空保留原值" : "API Token";
     $("api-token").disabled = $("api-base").disabled = Boolean(data.managed);
-    $("save-settings").hidden = Boolean(data.managed);
-    $("settings-status").textContent = data.managed ? "由 NoneBot 环境配置管理。" : configured
+    $("save-settings").hidden = false;
+    $("card-output-mode").value = ["motion", "video"].includes(data.cardOutputMode)
+      ? data.cardOutputMode
+      : "static";
+    $("settings-status").textContent = data.managed ? "API 由 NoneBot 环境配置管理；卡片输出方式可在此修改。" : configured
       ? "已配置 API Token；保存后立即生效。"
       : "还没有配置 API Token，填写后保存。";
     setStatus(configured ? "已连接" : "未配置 Token", !configured);
@@ -67,6 +70,7 @@ async function saveConfig() {
     const data = await bridge.saveApiConfig({
       apiBase: $("api-base").value.trim(),
       apiToken: $("api-token").value.trim(),
+      cardOutputMode: $("card-output-mode").value,
     });
     $("settings-status").textContent = data.message || "保存成功";
     setStatus("已保存");

@@ -22,7 +22,7 @@ from .delivery import deliver_song, send_native_music_card
 from .quality import quality_preference, song_source, QUALITY_LABEL, platform_quality_label, requested_quality_label
 from .transport import SHARE, inbound_segments, send_chain
 from .render import Renderer, card_motion_mode, motion_enabled  # noqa: F401
-from .features import EXTRA_RE, FeatureCommands, external_ref
+from .features import EXTRA_RE, FeatureCommands, card_output_label, external_ref
 from .plugin_tools import QQMusicTools
 from .help_navigation import HELP_RE, handle as help_center
 from . import primary_provider, subsonic, provider_features
@@ -2422,6 +2422,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                     f"音质: {c.get('quality', 'auto')}（自动降级: {c.get('qualityFallback', True) is not False}）  列表: {c.get('maxList', 10)}",
                     f"语音: {c.get('sendVocal', True)}  群文件: {c.get('uploadFile', True)}",
                     f"原生卡: {c.get('sendNativeCard', False)}  自定义卡: {c.get('sendCustomCard', False)}",
+                    f"卡片输出: {card_output_label(c.get('cardOutputMode'))}（#qqm界面 静态/实况/视频）",
                     "",
                     "主人命令：",
                     "#qqm登录          无感扫码（QQ 码，覆盖 QQ/App，主通道）",
@@ -2470,7 +2471,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         return {
             "title": "QQ音乐设置",
             "subtitle": "当前插件运行配置一览",
-            "tip": "修改配置后重新发送 #qqm设置 即可看到变化；卡片主题可在配置页切换。",
+            "tip": "修改配置后重新发送 #qqm设置 即可看到变化；卡片主题与输出方式可在 WebUI 插件设置或 #qqm界面 切换。",
             "apiBase": api_base_view,
             "apiHint": api_hint,
             "quality": quality_label,
@@ -2516,6 +2517,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                     "v": f"{quality_label}{' · 自动降级' if c.get('qualityFallback') is not False else ''}",
                 },
                 {"k": "列表数", "v": str(int(c.get("maxList") or 10))},
+                {"k": "卡片输出", "v": card_output_label(c.get("cardOutputMode"))},
                 {
                     "k": "发送",
                     "v": f"语音 {on_off(c.get('sendVocal'))} / 文件 {on_off(c.get('uploadFile'))} / 原生卡 {on_off(c.get('sendNativeCard'))} / 自定义卡 {on_off(c.get('sendCustomCard'))}",
