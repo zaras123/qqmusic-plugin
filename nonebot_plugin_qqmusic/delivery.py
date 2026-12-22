@@ -185,26 +185,111 @@ async def download_audio(
         out.unlink(missing_ok=True)
 
 
-async def _ffmpeg_mp3(path: str, limit: int | None = None, *, compact: bool = False, onebot_voice: bool = False) -> str:
-    suffix = "_compact.mp3" if compact else "_voice.mp3"
-    output = str(Path(path).with_name(Path(path).stem + suffix))
-    args = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", path, "-vn"]
-    if limit:
-        args += ["-t", str(limit)]
-    if onebot_voice:
-        args += ["-ac", "1", "-ar", "24000"]
-    bitrate = "48k" if onebot_voice else ("64k" if compact else "128k")
+def _is_flac_tail_error(stderr: str) -> bool:
+    """FFmpeg 8 treats QQ FLAC trailing bytes after the last frame as an extra packet."""
+    text = str(stderr or "")
+    if not all(token in text for token in ("invalid sync code", "invalid frame header", "decode_frame() failed")):
+        return False
+    return not re.search(
+        r"overread|invalid residual|header crc mismatch|illegal sample rate|invalid channel|"
+        r"reserved blocksize|broken stream|invalid padding",
+        text,
+        re.I,
+    )
+
+
+async def _capture_process(*args: str, timeout: float) -> tuple[int, bytes, bytes]:
     process = await asyncio.create_subprocess_exec(
-        *args, "-c:a", "libmp3lame", "-b:a", bitrate, output,
-        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
     )
     try:
-        if await asyncio.wait_for(process.wait(), timeout=45) != 0 or Path(output).stat().st_size < 256:
-            raise RuntimeError("音频转码失败")
+        out, err = await asyncio.wait_for(process.communicate(), timeout=timeout)
+        return process.returncode or 0, out, err
     except BaseException:
         if process.returncode is None:
             process.kill()
             await process.wait()
+        raise
+
+
+async def _flac_without_tail(path: str) -> str | None:
+    """Trim trailing bytes outside the FLAC stream only after a single benign underread.
+
+    The trimmed copy must still pass a strict -xerror decode; mid-stream corruption is rejected.
+    """
+    source = Path(path).resolve()
+    if source.suffix.lower() != ".flac":
+        return None
+    try:
+        code, _, err = await _capture_process(
+            "ffmpeg", "-nostdin", "-hide_banner", "-v", "debug", "-xerror",
+            "-i", str(source), "-map", "0:a:0", "-vn", "-f", "null", "-",
+            timeout=180,
+        )
+    except Exception:
+        return None
+    text = err.decode("utf-8", "ignore")
+    if code == 0 or not _is_flac_tail_error(text):
+        return None
+    underreads = re.findall(r"underread: (\d+) orig size: (\d+)", text)
+    if len(underreads) != 1 or text.count("decode_frame() failed") != 1:
+        return None
+    trim = int(underreads[0][0])
+    raw = source.read_bytes()
+    if not 0 < trim <= 65536 or trim >= len(raw):
+        return None
+    trimmed = source.with_name(f".{source.name}.tail-{uuid4().hex[:8]}.flac")
+    try:
+        trimmed.write_bytes(raw[:-trim])
+        check, _, _ = await _capture_process(
+            "ffmpeg", "-nostdin", "-hide_banner", "-v", "error", "-xerror",
+            "-i", str(trimmed), "-map", "0:a:0", "-vn", "-f", "null", "-",
+            timeout=180,
+        )
+    except Exception:
+        trimmed.unlink(missing_ok=True)
+        return None
+    if check != 0:
+        trimmed.unlink(missing_ok=True)
+        return None
+    return str(trimmed)
+
+
+async def _ffmpeg_mp3(path: str, limit: int | None = None, *, compact: bool = False, onebot_voice: bool = False) -> str:
+    suffix = "_compact.mp3" if compact else "_voice.mp3"
+    output = str(Path(path).with_name(Path(path).stem + suffix))
+    bitrate = "48k" if onebot_voice else ("64k" if compact else "128k")
+
+    def build_args(source: str) -> list[str]:
+        args = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", source, "-vn"]
+        if limit:
+            args += ["-t", str(limit)]
+        if onebot_voice:
+            args += ["-ac", "1", "-ar", "24000"]
+        return [*args, "-c:a", "libmp3lame", "-b:a", bitrate, output]
+
+    async def run_once(source: str) -> tuple[bool, str]:
+        try:
+            code, _, err = await _capture_process(*build_args(source), timeout=45)
+            stat = Path(output).stat() if Path(output).exists() else None
+            return code == 0 and stat is not None and stat.st_size >= 256, err.decode("utf-8", "ignore")
+        except BaseException:
+            Path(output).unlink(missing_ok=True)
+            raise
+
+    try:
+        ok, err = await run_once(path)
+        if not ok and Path(path).suffix.lower() == ".flac" and _is_flac_tail_error(err):
+            trimmed = await _flac_without_tail(path)
+            if trimmed:
+                try:
+                    Path(output).unlink(missing_ok=True)
+                    ok, _ = await run_once(trimmed)
+                finally:
+                    Path(trimmed).unlink(missing_ok=True)
+        if not ok or not Path(output).exists() or Path(output).stat().st_size < 256:
+            raise RuntimeError("音频转码失败")
+    except BaseException:
         Path(output).unlink(missing_ok=True)
         raise
     return output
