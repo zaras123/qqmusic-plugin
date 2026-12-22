@@ -2,11 +2,6 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
-## v2.2.5
-
-- NoneBot 卡片新增 `cardOutputMode: "video"` / `"mp4"`：列表、详情与歌词播放器卡可复用 HTML 主题模板，经 Chromium 捕获 60 帧并由 FFmpeg 编码为约 3 秒的无声 MP4（H.264 / yuv420p）；发送时优先 OneBot 视频段，失败回退文件或静态图。
-- 原 `cardOutputMode: "motion"` 实况照片保持不变；动效仍要求 `renderEngine: "html"`、Playwright Chromium 与支持 libx264 的 FFmpeg，Pillow 回退路径仅输出静态图。
-
 ## v2.2.4
 
 - NoneBot 分支完成全量功能迁移：多音源点歌与跨平台补歌、平台账号与任务、订阅定时、主音源切换、自建 Navidrome/OpenSubsonic、AI 翻唱、MCP 工具接入、本机曲库 WebUI 与 OneBot V11 语音/文件投递均已就绪。
