@@ -21,7 +21,7 @@ import {
 } from './platforms.js'
 import { maskApiBase, apiHintFor } from './privacy.js'
 import { logoUrl } from './path.js'
-import { resolveTheme, TIME_LABEL, imageFormatOf } from './theme.js'
+import { resolveTheme, TIME_LABEL, imageFormatOf, cardOutputModeOf } from './theme.js'
 import { describeBackground } from './background.js'
 import { enabledPlatforms } from './v2.js'
 
@@ -660,6 +660,7 @@ export async function buildSettingsCardData(e = null) {
       { k: '主人账号', v: publicAccountText },
       { k: '适配器', v: `${adapter.name} (${adapter.kind})` },
       { k: '界面', v: themeText },
+      { k: '卡片输出', v: cardOutputModeOf(c) === 'video' ? 'MP4 视频' : '静态图片' },
       { k: '卡片背景', v: describeBackground(c) },
       { k: '一起听', v: togetherText },
       { k: '音质', v: `${qualityLabel}${c.qualityFallback !== false ? ' · 自动降级' : ''}` },

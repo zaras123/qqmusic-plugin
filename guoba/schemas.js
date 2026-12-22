@@ -3,7 +3,7 @@ import Config from '../components/Config.js'
 import { pullLoginMeta, normalizeApiBase, request } from '../utils/api.js'
 import { QQMUSIC_QUALITY_LIST } from '../utils/quality.js'
 import { resolvePublicAccount } from '../utils/account.js'
-import { listThemeIds, loadManifest, darkPrefOf, imageFormatOf } from '../utils/theme.js'
+import { listThemeIds, loadManifest, darkPrefOf, imageFormatOf, cardOutputModeOf } from '../utils/theme.js'
 import {
   PLATFORMS,
   VISIBLE_PLATFORMS,
@@ -195,10 +195,17 @@ export function buildSchemas() {
   },
   {
     field: 'cardOutputMode',
-    label: '实况照片',
-    component: 'Switch',
-    defaultValue: false,
-    bottomHelpMessage: '默认关闭，关闭时发送静态照片。开启需 Chromium 和支持 libx264 的 FFmpeg；失败回退静态照片，聊天平台压缩可能丢失动效。',
+    label: '卡片输出方式',
+    component: 'Select',
+    defaultValue: 'static',
+    bottomHelpMessage:
+      '列表 / 详情 / 歌词播放器卡的输出形式：静态图片，或 MP4 视频（歌词卡进度条与播放时间随歌词时间轴同步、唱片/磁带动画持续播放、当前歌词逐字高亮；最长约 12 秒）。视频需要 Chromium 和支持 libx264 的 FFmpeg，失败自动回退静态图。',
+    componentProps: {
+      options: [
+        { label: '静态图片', value: 'static' },
+        { label: 'MP4 视频', value: 'video' },
+      ],
+    },
   },
   {
     field: 'uiTheme',
@@ -252,7 +259,7 @@ export function buildSchemas() {
   {
     field: 'imageFormat',
     label: '静态照片格式',
-    bottomHelpMessage: '推荐 JPEG，PNG 体积更大。实况照片固定为 JPG。',
+    bottomHelpMessage: '推荐 JPEG，PNG 体积更大。MP4 视频卡片使用 JPEG 帧渲染。',
     component: 'Select',
     componentProps: {
       options: [
@@ -759,7 +766,7 @@ export function getConfigData() {
     forceMasterAccount: c.forceMasterAccount === true,
     togetherEnable: c.togetherEnable === true,
     togetherAuto: c.togetherAuto === true,
-    cardOutputMode: c.cardOutputMode === 'motion' || c.cardOutputMode === true,
+    cardOutputMode: cardOutputModeOf(c),
     pickMediaStyle: ['vinyl', 'cd', 'cassette'].includes(c.pickMediaStyle) ? c.pickMediaStyle : 'vinyl',
     uiTheme: String(c.uiTheme || 'classic'),
     // 2.0 主题：？？？打开后用它（默认「星云·鎏光」；老主题仍可显式选）
@@ -943,9 +950,8 @@ export async function setConfigData(data, { Result } = {}) {
     for (const k of keys) {
       const v = pickValue(k)
       if (v === undefined) continue
-      // UI is a switch; keep the existing YAML enum for older installations.
       if (k === 'cardOutputMode') {
-        next.cardOutputMode = isOn(v) || v === 'motion' ? 'motion' : 'static'
+        next.cardOutputMode = cardOutputModeOf({ cardOutputMode: v })
         continue
       }
       if (k === 'pickMediaStyle' && !['vinyl', 'cd', 'cassette'].includes(v)) continue

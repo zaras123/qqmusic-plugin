@@ -6,7 +6,7 @@
  * - 热更新：模板文件 mtime 变了就让 art-template 重新编译（见 renderHtmlFile）
  */
 import fs from 'node:fs'
-import { animatePhoto } from './motion-photo.js'
+import { recordCardVideo } from './motion-video.js'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -23,6 +23,7 @@ import {
   // 图片格式与 theme.js 同一处定义（三个常量/归一函数在文件下方转发导出）
   IMAGE_QUALITY,
   imageFormatOf,
+  cardOutputModeOf,
 } from './theme.js'
 
 const require = createRequire(path.join(yunzaiPath, 'package.json'))
@@ -197,12 +198,34 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
     const { outFile } = renderHtmlFile(data, card, theme, { bgUrl: bg?.url || '' })
     const vw = card === 'qqmusic-player' ? Math.max(920, Math.min(1760, Number(data.cardWidth) || 920)) : viewportWidthOf(theme, card)
     // 格式跟着配置走（默认 jpeg：实测同样一张卡 4.98s/9.75MB → 0.56s/1.44MB）
-    const motion = cfg.cardOutputMode === 'motion' && ['qqmusic-list', 'qqmusic-detail', 'qqmusic-player'].includes(card)
-    const format = motion ? 'jpeg' : imageFormatOf(cfg)
-    const buf = await screenshotDirect(outFile, { viewportWidth: vw, pageBg: pageBgOf(theme), format, motion })
+    const videoMode = ['qqmusic-list', 'qqmusic-detail', 'qqmusic-player'].includes(card) && cardOutputModeOf(cfg) === 'video'
+    const format = videoMode ? 'jpeg' : imageFormatOf(cfg)
+    const videoFile = videoMode ? makeVideoPath(theme, card) : ''
+    const buf = await screenshotDirect(outFile, {
+      viewportWidth: vw,
+      pageBg: pageBgOf(theme),
+      format,
+      video: videoMode ? { card, data, target: videoFile } : null,
+    })
+    if (videoFile && fs.existsSync(videoFile) && fs.statSync(videoFile).size > 0) {
+      const videoSeg = toSegmentVideo(videoFile, videoTitle(data, card))
+      if (videoSeg) {
+        scheduleVideoCleanup(videoFile, cfg)
+        logInfo(
+          `[qqmusic-plugin] ${card} 视频生成成功 (video · 主题 ${theme.id}${theme.dark ? '·深色' : ''}${
+            bg ? `·背景${bg.source === 'file' ? '本地' : `远端/${bg.from}`}` : ''
+          }) ${(fs.statSync(videoFile).size / 1024).toFixed(1)}KB`
+        )
+        return videoSeg
+      }
+      try {
+        fs.unlinkSync(videoFile)
+      } catch {
+        /* ignore */
+      }
+    }
     // ⚠️ 扩展名要跟着格式走：把 JPEG 字节写进 `.png` 文件是骗人的（谁打开都会以为文件坏了）
-    const motionSuffix = motion && buf.subarray(0, 2048).includes('Camera:MotionPhoto=') ? '.MP' : ''
-    const shotFile = path.join(yunzaiPath, 'temp', `${theme.id}-${card}${motionSuffix}.${format === 'png' ? 'png' : 'jpg'}`)
+    const shotFile = path.join(yunzaiPath, 'temp', `${theme.id}-${card}.${format === 'png' ? 'png' : 'jpg'}`)
     ensureDir(path.dirname(shotFile))
     fs.writeFileSync(shotFile, buf)
     logInfo(
@@ -473,7 +496,7 @@ function waitFrames(page, n = 2, timeoutMs = 1000) {
 
 export async function screenshotDirect(
   htmlFile,
-  { viewportWidth = 640, pageBg = '#F2F2F7', format = 'png', quality = IMAGE_QUALITY, motion = false } = {}
+  { viewportWidth = 640, pageBg = '#F2F2F7', format = 'png', quality = IMAGE_QUALITY, video = null } = {}
 ) {
   let puppeteer = loadPuppeteer()
   if (!puppeteer) {
@@ -593,11 +616,30 @@ export async function screenshotDirect(
       captureBeyondViewport: false,
     })
     const still = Buffer.isBuffer(buff) ? buff : Buffer.from(buff)
-    if (motion && type === 'jpeg') {
+    if (video?.target) {
       try {
-        return await animatePhoto(page, el, still)
+        let timer
+        try {
+          await Promise.race([
+            recordCardVideo(page, video.target, { card: video.card, data: video.data }),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error('视频生成超时')), 180000)
+              timer.unref?.()
+            }),
+          ])
+        } finally {
+          clearTimeout(timer)
+        }
+        if (!fs.existsSync(video.target) || !fs.statSync(video.target).size) {
+          throw new Error('未产出视频文件')
+        }
       } catch (err) {
-        logWarn('[qqmusic-plugin] 实况生成失败，保留静态照片: ' + err.message)
+        try {
+          fs.unlinkSync(video.target)
+        } catch {
+          /* ignore */
+        }
+        logWarn('[qqmusic-plugin] 视频卡片生成失败，回退静态图: ' + err.message)
       }
     }
     return still
@@ -640,6 +682,47 @@ function toSegmentImage(buf) {
     }
   }
   return { type: 'image', file }
+}
+
+function toSegmentVideo(file, title = 'QQ音乐卡片') {
+  if (!file || !fs.existsSync(file)) return null
+  const name = `${title}.mp4`
+  if (global.segment?.video) {
+    try {
+      return global.segment.video(file, name)
+    } catch {
+      /* fallthrough */
+    }
+  }
+  return { type: 'video', file }
+}
+
+function videoTitle(data, card) {
+  const raw =
+    String(data?.songName || data?.title || String(card).replace(/^qqmusic-/, '')).trim() ||
+    'QQ音乐卡片'
+  return raw.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 40)
+}
+
+function makeVideoPath(theme, card) {
+  const dir = path.join(yunzaiPath, 'temp', 'qqmusic-video')
+  ensureDir(dir)
+  return path.join(
+    dir,
+    `${theme.id}-${card}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp4`
+  )
+}
+
+function scheduleVideoCleanup(file, cfg) {
+  const seconds = Math.max(300, Math.min(3600, Number(cfg?.keepFileSec) || 300))
+  const timer = setTimeout(() => {
+    try {
+      fs.unlinkSync(file)
+    } catch {
+      /* ignore */
+    }
+  }, seconds * 1000)
+  timer.unref?.()
 }
 
 /** Platform task status card shared by QQ, Kugou and the daily plan scheduler. */

@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process'
 const root=path.resolve(process.argv[2]||fileURLToPath(new URL('../',import.meta.url)))
 const runtime=fs.existsSync(path.join(root,'utils/lyric-player.js'))?root:path.join(root,'dist')
 global.logger={info(){},warn(){},error(){},debug(){}}
-const {playerPages}=await import(pathToFileURL(path.join(runtime,'utils/lyric-player.js')).href)
+const {playerPages,addTimelineBounds}=await import(pathToFileURL(path.join(runtime,'utils/lyric-player.js')).href)
 for (const [n,count] of [[2,2],[24,2],[88,2],[89,3],[240,3]]) {
   const page = playerPages({}, 'x\n'.repeat(n))[0]
   assert.equal(page.columnCount,count)
@@ -27,6 +27,15 @@ const repeated=playerPages({},'[00:14.1][00:01.0]回来\n[00:07.2]出发')[0]
 assert.deepEqual(repeated.lines,['回来','出发','回来'])
 assert.deepEqual(playerPages({},'&#91;kana:あ1&#93;\n[Verse]\n[00:01]<00:01.100>正文')[0].lines,['[Verse]','正文'])
 assert.deepEqual(playerPages({},'')[0].lines,['暂无可用歌词'])
+{
+ const song={songName:'边界',interval:214}
+ const pages=playerPages(song,'[00:10.0]第一句\n[00:20.0]第二句')
+ const bounded=addTimelineBounds(pages,214)
+ assert.equal(bounded[0].interval,214)
+ assert.equal(bounded[0].pageStart,10)
+ assert.equal(bounded[0].pageEnd,214)
+ assert.ok(!('pageStart' in pages[0]),'playerPages output stays unchanged for parity tests')
+}
 const asRoot=process.env.QQMUSIC_PYTHON_PLUGIN||path.resolve(root,'../qqmusic-plugin')
 if(fs.existsSync(path.join(asRoot,'lyric_layout.py'))){
  const fixture={song:{songName:'测试',interval:214},raw}

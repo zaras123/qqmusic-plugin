@@ -83,6 +83,48 @@ export function playerPages(song,raw){
   })
 }
 
+function firstTimedRow(page) {
+  for (const column of page.columns || [page.left || []]) {
+    for (const row of column || []) {
+      if (row && row.time != null) return Number(row.time)
+    }
+  }
+  return null
+}
+
+/**
+ * 给播放器页补上视频卡片所需的时间边界（interval / pageStart / pageEnd）。
+ * 只在发送播放器时附加，playerPages() 的输出保持与 Python lyric_layout.py 对拍测试一致。
+ */
+export function addTimelineBounds(pages, total) {
+  const normalizedTotal = Math.max(0, Math.floor(Number(total) || 0))
+  const bounds = []
+  pages.forEach((page, index) => {
+    let start = firstTimedRow(page)
+    if (start === null) start = bounds.length ? bounds[bounds.length - 1][1] : 0
+    const next = index + 1 < pages.length ? firstTimedRow(pages[index + 1]) : null
+    let end
+    if (next !== null && next > start) end = next
+    else if (normalizedTotal > start) end = normalizedTotal
+    else {
+      let last = start
+      for (const column of page.columns || [page.left || []]) {
+        for (const row of column || []) {
+          if (row && row.time != null) last = Math.max(last, Number(row.time))
+        }
+      }
+      end = Math.max(last, start) + 30
+    }
+    bounds.push([start, Math.max(end, start + 1)])
+  })
+  return pages.map((page, index) => ({
+    ...page,
+    interval: normalizedTotal,
+    pageStart: bounds[index][0],
+    pageEnd: bounds[index][1],
+  }))
+}
+
 export async function sendLyricPlayer(e, song, cfg) {
   if (cfg.renderPlayerCard === false || e.qqmusicMcpCapture || e.qqmusicMcpFallback) return
   let raw = song.lyric || ''
@@ -98,7 +140,12 @@ export async function sendLyricPlayer(e, song, cfg) {
     finally { clearTimeout(timer) }
   }
   try {
-    for (const page of playerPages(song, raw)) {
+    const duration = String(song.duration || '').match(/^(\d+):(\d{2})$/)
+    const total =
+      Math.max(0, Math.floor(Number(song.interval) || 0)) ||
+      (duration ? +duration[1] * 60 + +duration[2] : 0)
+    const pages = addTimelineBounds(playerPages(song, raw), total)
+    for (const page of pages) {
       const image = await renderCard(e, page, 'qqmusic-player')
       if (image) await e.reply(image)
     }

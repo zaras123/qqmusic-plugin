@@ -163,6 +163,17 @@ export function imageFormatOf(cfg = {}) {
   return v === 'png' ? 'png' : DEFAULT_IMAGE_FORMAT
 }
 
+/** 卡片输出方式归一：'video'（MP4 视频）或 'static'（静态图）。旧 motion / true 一并按 video 处理 */
+export function cardOutputModeOf(cfg = {}) {
+  const raw = cfg?.cardOutputMode
+  if (raw === true) return 'video'
+  if (typeof raw !== 'string') return 'static'
+  const value = raw.trim().toLowerCase()
+  return ['video', 'mp4', 'motion', 'live', '实况', '实况照片', '动图'].includes(value)
+    ? 'video'
+    : 'static'
+}
+
 /** uiDark 归一：true=深色 / false=浅色 / 'auto'=跟随时间（夜晚自动深色） */
 export function darkPrefOf(v) {
   if (v === true) return 'dark'

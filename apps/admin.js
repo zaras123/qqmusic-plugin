@@ -13,7 +13,7 @@ import { logWarn } from '../utils/log.js'
 import { maskApiBase } from '../utils/privacy.js'
 // displayVersion：解锁？？？后一切"当前版本"文案显示 2.0 专属版；未解锁与 2.0 之前一致
 import { updatePlugin, getUpdateLog, displayVersion } from '../utils/update.js'
-import { listThemeIds, describeThemes, resolveTheme, TIME_LABEL } from '../utils/theme.js'
+import { listThemeIds, describeThemes, resolveTheme, TIME_LABEL, cardOutputModeOf } from '../utils/theme.js'
 import { describeBackground } from '../utils/background.js'
 import { RE_QUALITY, qualityCommand } from '../utils/source-quality.js'
 import { isV2Unlocked } from '../utils/v2.js'
@@ -49,8 +49,8 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
           permission: 'master',
         },
         {
-          // 界面：查看 / 切换主题 / 深浅色 / 热重载模板
-          reg: '^#?(qq|QQ)m\\s*(界面|主题|ui)\\s*\\S*$',
+          // 界面：查看 / 切换主题 / 深浅色 / 卡片输出（静态或视频）/ 热重载模板
+          reg: '^#?(qq|QQ)m\\s*(界面|主题|ui|卡片输出|卡片)\\s*\\S*$',
           fnc: 'themeCmd',
           permission: 'master',
         },
@@ -151,6 +151,7 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
         } · ${themeNow.dark ? '深色' : '浅色'}${themeNow.darkPref === 'auto' ? '·跟随时间' : ''}）${
           themeNow.fallback ? ` ⚠️ 配置的主题「${themeNow.requested}」不存在，已回落` : ''
         }`,
+        `卡片输出: ${cardOutputModeOf(c) === 'video' ? 'MP4 视频' : '静态图片'}（#qqm界面 视频 / 静态）`,
         '',
         '主人命令：',
         '#qqm登录          扫码绑定（QQ 码）',
@@ -246,7 +247,7 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
     const cfg = getCfg()
     const arg = String(e.msg || '')
       .trim()
-      .replace(/^#?(qq|QQ)m\s*(界面|主题|ui)\s*/i, '')
+      .replace(/^#?(qq|QQ)m\s*(界面|主题|ui|卡片输出|卡片)\s*/i, '')
       .trim()
     const current = resolveTheme(cfg)
     const presentTimeColor = current.useTimeColor !== false
@@ -271,11 +272,13 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
           `背景：${describeBackground(cfg)}${
             current.manifest.bg === true ? '' : `（当前主题不支持自定义背景；支持的是 ${bgIds}）`
           }`,
+          `卡片输出：${cardOutputModeOf(cfg) === 'video' ? 'MP4 视频' : '静态图片'}`,
           '',
           '可用主题：',
           ...lines,
           '',
           '切换主题：#qqm界面 <主题id>',
+          '卡片输出：#qqm界面 视频（MP4 动画卡）/ #qqm界面 静态（静态图片）',
           '深浅：   #qqm界面 深色 / 浅色 / 自动（跟随时间）',
           '底色：   #qqm界面 时段（开/关随时段自动换色）',
           '背景：   #qqm界面 背景 <路径或链接>  /  #qqm界面 背景 关',
@@ -327,6 +330,19 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
       const { reloadTemplates } = await import('../utils/render.js')
       reloadTemplates()
       await e.reply('已重载全部模板与主题缓存，改动立即生效')
+      return true
+    }
+
+    if (/^(视频|mp4|video|实况|实况照片|动图)$/i.test(arg)) {
+      Config.mergeConfig('qqmusic', { cardOutputMode: 'video' })
+      await e.reply(
+        '卡片输出已切换为 MP4 视频：列表 / 详情 / 歌词播放器卡将生成无声 MP4（歌词卡进度条与播放时间同步、媒体动画持续播放、当前歌词逐字高亮）。\n需要 Chromium 与支持 libx264 的 FFmpeg；生成失败会自动回退静态图片。'
+      )
+      return true
+    }
+    if (/^(静态|静态图|图片|static|photo|off)$/i.test(arg)) {
+      Config.mergeConfig('qqmusic', { cardOutputMode: 'static' })
+      await e.reply('卡片输出已切换为静态图片')
       return true
     }
 

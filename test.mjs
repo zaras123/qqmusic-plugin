@@ -1293,7 +1293,7 @@ function v2Check(name, got, want) {
       apiBase: 0, pickMediaStyle: 1, cardOutputMode: 1, renderPlayerCard: 1,
       enableSongRequest: 2, quality: 2, defaultPickSong: 2, togetherEnable: 5, unlockV2: 8,
     })) v2Check('锅巴：字段归组 ' + field, groupOf(field), sections[index])
-    v2Check('锅巴：实况照片使用开关', lockedSchemas.find(s => s.field === 'cardOutputMode')?.component, 'Switch')
+    v2Check('锅巴：卡片输出方式使用下拉选择（静态 / 视频）', lockedSchemas.find(s => s.field === 'cardOutputMode')?.component, 'Select')
 
     // ── 闸门：打开 = 2.0 ──
     setCfg({ unlockV2: true, platforms: {} })
