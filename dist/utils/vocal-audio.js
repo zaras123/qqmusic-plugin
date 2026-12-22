@@ -49,6 +49,62 @@ function assertComplete(actual, expected) {
             ' 秒，实际仅 ' + actual.toFixed(2) + ' 秒，请重新下载音源');
     }
 }
+/**
+ * QQ 音乐部分无损 FLAC 在最后一个合法帧（CRC16 校验通过）之后还带少量尾字节。
+ * FFmpeg 6 会忽略它们，但 FFmpeg 8 的 FLAC parser 会把尾字节当成额外包，
+ * 配合 -xerror 在完整解码后报 invalid sync code / invalid frame header / decode_frame() failed。
+ * 只有确认是 FLAC、且 debug 日志里只有一次尾包 underread 时才截掉尾部重跑严格校验；
+ * 中间损坏（多次 underread / residual / overread）仍按原错误拒绝。
+ */
+function isFlacTailError(filePath, error) {
+    if (path.extname(String(filePath || '')).slice(1).toLowerCase() !== 'flac')
+        return false;
+    const text = String(error?.stderr || error?.message || '');
+    if (!/invalid sync code/i.test(text) || !/invalid frame header/i.test(text) ||
+        !/decode_frame\(\) failed/i.test(text))
+        return false;
+    return !/overread|invalid residual|header crc mismatch|illegal sample rate|invalid channel|reserved blocksize|broken stream|invalid padding/i.test(text);
+}
+async function runFfmpegStrict(abs, args) {
+    try {
+        return await run('ffmpeg', args, processOptions);
+    }
+    catch (firstError) {
+        if (!isFlacTailError(abs, firstError))
+            throw firstError;
+        const debugArgs = ['-nostdin', '-hide_banner', '-v', 'debug', '-xerror', '-i', abs,
+            '-map', '0:a:0', '-vn', '-f', 'null', '-'];
+        let debugStderr = '';
+        try {
+            await run('ffmpeg', debugArgs, processOptions);
+        }
+        catch (debugError) {
+            debugStderr = String(debugError?.stderr || '');
+        }
+        if (!debugStderr || /overread|invalid residual|header crc mismatch/i.test(debugStderr))
+            throw firstError;
+        const underreads = [...debugStderr.matchAll(/underread: (\d+) orig size: (\d+)/g)];
+        const decodeFails = (debugStderr.match(/decode_frame\(\) failed/g) || []).length;
+        if (underreads.length !== 1 || decodeFails !== 1)
+            throw firstError;
+        const trim = Number(underreads[0][1]);
+        const fileSize = fs.statSync(abs).size;
+        if (!(trim > 0 && trim <= 65536 && trim < fileSize))
+            throw firstError;
+        const tmp = path.join(path.dirname(abs), '.' + path.basename(abs) + '.tail-' + randomUUID().slice(0, 8) + '.flac');
+        try {
+            const buf = fs.readFileSync(abs);
+            fs.writeFileSync(tmp, buf.subarray(0, buf.length - trim));
+            return await run('ffmpeg', args.map((arg) => (arg === abs ? tmp : arg)), processOptions);
+        }
+        finally {
+            try {
+                fs.unlinkSync(tmp);
+            }
+            catch { }
+        }
+    }
+}
 export async function validateAndPrepareVocal(filePath, { directExt, maxBytes, lowQuality = false, expectedSeconds = 0, } = {}) {
     if (!filePath || typeof filePath !== 'string' || !fs.existsSync(filePath)) {
         throw failure('本地音频文件不存在');
@@ -77,7 +133,7 @@ export async function validateAndPrepareVocal(filePath, { directExt, maxBytes, l
         ]),
     ];
     try {
-        const { stdout } = await run('ffmpeg', args, processOptions);
+        const { stdout } = await runFfmpegStrict(abs, args);
         const times = [...String(stdout).matchAll(/^out_time_us=(\d+)$/gm)];
         const decodedSeconds = times.length ? Number(times.at(-1)[1]) / 1000000 : 0;
         assertComplete(decodedSeconds, sourceSeconds);
