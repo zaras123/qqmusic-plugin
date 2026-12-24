@@ -2,6 +2,10 @@
   "name": "karin-plugin-qqmusic",
   "version": "2.2.6",
   "description": "Karin QQ 音乐点歌/解析插件（node-karin），对接 qqmusic-api-enhanced",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zaras123/qqmusic-plugin.git"
+  },
   "type": "module",
   "main": "dist/index.js",
   "author": "local",
