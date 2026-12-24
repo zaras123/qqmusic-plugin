@@ -230,10 +230,21 @@ export declare function buildSchemas(): ({
     required?: undefined;
     field: string;
     label: string;
-    component: string;
-    defaultValue: boolean;
     bottomHelpMessage: string;
-    componentProps?: undefined;
+    component: string;
+    defaultValue: string;
+    componentProps: {
+        height?: undefined;
+        disabled?: undefined;
+        options: {
+            label: string;
+            value: string;
+        }[];
+        placeholder?: undefined;
+        step?: undefined;
+        min?: undefined;
+        max?: undefined;
+    };
 } | {
     required?: undefined;
     defaultValue?: undefined;

@@ -17,7 +17,7 @@ import Config from '../components/Config.js'
 import { pullLoginMeta, normalizeApiBase, request } from '../utils/api.js'
 import { QQMUSIC_QUALITY_LIST } from '../utils/quality.js'
 import { resolvePublicAccount } from '../utils/account.js'
-import { listThemeIds, loadManifest, darkPrefOf, imageFormatOf } from '../utils/theme.js'
+import { listThemeIds, loadManifest, darkPrefOf, imageFormatOf, cardOutputModeOf } from '../utils/theme.js'
 import {
   PLATFORMS,
   VISIBLE_PLATFORMS,
@@ -576,10 +576,18 @@ export function buildSchemas() {
   },
   {
     field: 'cardOutputMode',
-    label: '实况照片',
-    component: 'Switch',
-    defaultValue: false,
-    bottomHelpMessage: '默认关闭，关闭时发送静态照片。开启需 Chromium 和支持 libx264 的 FFmpeg；失败回退静态照片，聊天平台压缩可能丢失动效。',
+    label: '卡片输出方式',
+    bottomHelpMessage:
+      '静态图片：只发截图；实况照片：列表/详情/播放器带媒体动效（JPEG + MP4 实况）；歌词视频：播放器输出带音频的 MP4（情绪标签、情绪色进度条、全曲副歌高亮带、逐字高亮、外语翻译），列表/详情输出无声 MP4。动态输出需要 Chromium 和支持 libx264 的 FFmpeg；失败回退静态图片，聊天平台压缩可能丢失动效。',
+    component: 'Select',
+    defaultValue: 'static',
+    componentProps: {
+      options: [
+        { label: '静态图片', value: 'static' },
+        { label: '实况照片', value: 'motion' },
+        { label: 'MP4 视频', value: 'video' },
+      ],
+    },
   },
   {
     field: 'uiTheme',
@@ -858,7 +866,7 @@ export function getConfigData() {
     publicAccount: String(c.publicAccount ?? '').trim(),
     togetherEnable: c.togetherEnable === true,
     togetherAuto: c.togetherAuto === true,
-    cardOutputMode: c.cardOutputMode === 'motion' || c.cardOutputMode === true,
+    cardOutputMode: cardOutputModeOf(c),
     pickMediaStyle: ['vinyl', 'cd', 'cassette'].includes(c.pickMediaStyle) ? c.pickMediaStyle : 'vinyl',
     uiTheme: String(c.uiTheme || 'classic'),
     // 2.0 主题：？？？打开后用它（默认「星云·鎏光」；老主题仍可显式选）
@@ -1025,9 +1033,9 @@ export async function setConfigData(data, { Result } = {}) {
     for (const k of keys) {
       const v = pickValue(k)
       if (v === undefined) continue
-      // UI is a switch; keep the existing YAML enum for older installations.
+      // 兼容旧版布尔开关（true = 实况照片）与历史枚举值
       if (k === 'cardOutputMode') {
-        next.cardOutputMode = isOn(v) || v === 'motion' ? 'motion' : 'static'
+        next.cardOutputMode = cardOutputModeOf({ cardOutputMode: isOn(v) ? 'motion' : v })
         continue
       }
       if (k === 'pickMediaStyle' && !['vinyl', 'cd', 'cassette'].includes(v)) continue

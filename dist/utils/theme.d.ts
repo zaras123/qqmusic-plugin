@@ -52,6 +52,14 @@ export declare const DEFAULT_IMAGE_FORMAT = "jpeg";
 export declare const IMAGE_QUALITY = 92;
 /** 归一配置里的图片格式：认不出一律回 jpeg（默认档） */
 export declare function imageFormatOf(cfg?: {}): "jpeg" | "png";
+/**
+ * 卡片输出方式归一：
+ *   static 静态图片 / motion 实况照片（列表、详情、播放器） / video 歌词视频（播放器带音频 MP4，列表详情无声 MP4）
+ * 兼容旧配置里的布尔值（true = 实况照片）与历史中文值。
+ */
+export declare function cardOutputModeOf(cfg?: {}): "motion" | "static" | "video";
+/** 卡片输出方式的中文标签（设置卡 / WebUI 共用） */
+export declare function cardOutputLabel(mode: any): "MP4 视频" | "实况照片" | "静态图片";
 /** uiDark 归一：true=深色 / false=浅色 / 'auto'=跟随时间（夜晚自动深色） */
 export declare function darkPrefOf(v: any): "auto" | "dark" | "light";
 /**

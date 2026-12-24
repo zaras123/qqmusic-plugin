@@ -1,0 +1,352 @@
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { pathToFileURL } from 'node:url'
+
+const root = path.resolve(process.argv[2] || fileURLToPath(new URL('../', import.meta.url)))
+const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/motion-video.js'))
+  ? root
+  : path.join(root, 'dist')
+
+const { cardOutputModeOf, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
+const { buildLyricTimeline } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const {
+  parseEnhancedLrc,
+  detectOnsets,
+  alignLineChars,
+  buildWordTimings,
+  classifyMood,
+  detectChorus,
+} = await import(pathToFileURL(path.join(runtime, 'utils/lyric-align.js')).href)
+const { parseQrc, decryptQrc, parseTransLrc } = await import(pathToFileURL(path.join(runtime, 'utils/qrc.js')).href)
+const { videoWindowStart, playerPages, addTimelineBounds, attachTranslations } = await import(pathToFileURL(path.join(runtime, 'utils/lyric-player.js')).href)
+
+assert.equal(cardOutputModeOf({}), 'static')
+assert.equal(cardOutputModeOf({ cardOutputMode: 'static' }), 'static')
+assert.equal(cardOutputModeOf({ cardOutputMode: 'video' }), 'video')
+assert.equal(cardOutputModeOf({ cardOutputMode: 'mp4' }), 'video')
+assert.equal(cardOutputModeOf({ cardOutputMode: 'motion' }), 'motion')
+assert.equal(cardOutputModeOf({ cardOutputMode: 'live' }), 'motion')
+assert.equal(cardOutputModeOf({ cardOutputMode: true }), 'motion')
+assert.equal(cardOutputModeOf({ cardOutputMode: '实况照片' }), 'motion')
+assert.equal(cardOutputModeOf({ cardOutputMode: false }), 'static')
+assert.equal(cardOutputLabel('static'), '静态图片')
+assert.equal(cardOutputLabel('motion'), '实况照片')
+assert.equal(cardOutputLabel('video'), 'MP4 视频')
+
+const columns = [
+  [
+    { text: '第一句', time: 10 },
+    { text: '第二句', time: 14 },
+  ],
+  [{ text: '第三句', time: 20 }],
+]
+const timeline = buildLyricTimeline({ columns, interval: 240, duration: '4:00', pageStart: 10, pageEnd: 20 })
+assert.equal(timeline.start, 10)
+assert.equal(timeline.end, 20)
+assert.equal(timeline.total, 240)
+assert.deepEqual(timeline.lines, [
+  { text: '第一句', time: 10 },
+  { text: '第二句', time: 14 },
+  { text: '第三句', time: 20 },
+])
+assert.equal(timeline.frames, 200)
+assert.equal(timeline.duration, 10)
+assert.equal(timeline.duration, timeline.end - timeline.start)
+
+// 整首歌视频：长页面覆盖整页时间跨度（不再截成 8 秒），保留 600 秒安全上限
+const longPage = buildLyricTimeline({
+  columns: [[{ text: 'a', time: 5 }, { text: 'b', time: 120 }]],
+  interval: 240,
+  pageStart: 5,
+  pageEnd: 240,
+})
+assert.equal(longPage.frames, 4700)
+assert.equal(longPage.duration, 235)
+assert.equal(longPage.end, 240)
+const capped = buildLyricTimeline({
+  columns: [[{ text: 'a', time: 0 }]],
+  interval: 1200,
+  pageStart: 0,
+  pageEnd: 1200,
+})
+assert.equal(capped.frames, 12000)
+assert.equal(capped.duration, 600)
+assert.equal(capped.end, 600)
+const untimed = buildLyricTimeline({ duration: '3:00', lines: [{ text: '暂无可用歌词', time: null }] })
+assert.equal(untimed.lines.length, 1)
+assert.equal(untimed.start, 0)
+assert.equal(untimed.end, 180)
+assert.equal(untimed.frames, 3600)
+
+// 从 duration 推导总时长（interval 缺省时）；短页面保持原始时间跨度
+const durationOnly = buildLyricTimeline({
+  columns: [[{ text: 'x', time: 10 }]],
+  duration: '1:30',
+  pageStart: 10,
+})
+assert.equal(durationOnly.total, 90)
+assert.equal(durationOnly.end, 90)
+assert.equal(durationOnly.frames, 1600)
+const shortPage = buildLyricTimeline({
+  columns: [[{ text: 'x', time: 10 }]],
+  interval: 90,
+  pageStart: 10,
+  pageEnd: 14,
+})
+assert.equal(shortPage.frames, 80)
+assert.equal(shortPage.duration, 4)
+
+// 增强 LRC 的显式逐字时间戳优先；普通 LRC 用起音对齐
+{
+  const enhanced = parseEnhancedLrc(
+    '[00:23.59]塞<00:23.60>纳<00:23.85>畔<00:24.10> 左<00:24.40>岸<00:24.65>的<00:24.90>咖<00:25.15>啡'
+  )
+  assert.equal(enhanced.enhanced, true)
+  assert.equal(enhanced.rows.length, 1)
+  assert.equal(enhanced.rows[0].text, '塞纳畔 左岸的咖啡')
+  assert.ok(Math.abs(enhanced.rows[0].chars[0].time - 23.59) < 1e-6)
+  assert.ok(Math.abs(enhanced.rows[0].chars[2].time - 23.85) < 1e-6)
+  assert.ok(Math.abs(enhanced.rows[0].chars[4].time - 24.10) < 1e-6)
+  const words = buildWordTimings({ rows: enhanced.rows, onsets: [], start: 23, duration: 8, enhanced: true })
+  assert.equal(words[0].chars.length, enhanced.rows[0].chars.length)
+  assert.equal(words[0].chars[0].time, 23.59)
+}
+{
+  const plain = parseEnhancedLrc('[00:23.59]塞纳河畔 左岸的咖啡\n[00:26.16]我手一杯 品尝你的美')
+  assert.equal(plain.enhanced, false)
+  assert.equal(plain.rows.length, 2)
+  // synthetic PCM: 中频音节脉冲（质心接近中性、起音清晰），用于同时验证起音检测与歌词情绪
+  const pcm = Buffer.alloc(2 * 16000 * 2)
+  for (const t of [0.2, 0.6, 1.0, 1.4]) {
+    for (let i = Math.floor(t * 16000); i < Math.floor((t + 0.08) * 16000); i++) {
+      const s = Math.sin(i * 0.45) * 0.7 + Math.sin(i * 0.78) * 0.3
+      pcm.writeInt16LE(Math.round(s * 18000), i * 2)
+    }
+  }
+  const { onsets, features } = detectOnsets(pcm)
+  assert.ok(onsets.length >= 3, 'detects syllable-like onsets: ' + onsets.length)
+  assert.ok(Math.abs(onsets[0].t - 0.2) < 0.06)
+  assert.ok(features.onsetDensity > 0)
+  const aligned = alignLineChars({ text: '一二三四' }, onsets, 0.1, 1.6)
+  assert.equal(aligned.length, 4)
+  assert.ok(aligned.every((c, i) => i === 0 || c.time > aligned[i - 1].time))
+  const mood = classifyMood({ text: '浪漫 爱上你 甜蜜 微笑 拥抱', features })
+  assert.ok(['romantic', 'sweet'].includes(mood.key), 'romantic lyric maps to mood: ' + mood.key)
+  assert.match(mood.accent, /^#[0-9a-f]{6}$/i)
+}
+
+// 声学门控：纯音/静音不给情绪，歌词也不能绕过（NeriPlayer 4.5 PR #992）
+{
+  const n = 16000 * 4
+  const pure = Buffer.alloc(n * 2)
+  for (let i = 0; i < n; i++) pure.writeInt16LE(Math.round(Math.sin(2 * Math.PI * 440 * i / 16000) * 10000), i * 2)
+  const detected = detectOnsets(pure)
+  assert.equal(detected.features.variationOk, false, 'pure tone fails variation gate')
+  const mood = classifyMood({ text: '开心 快乐 欢笑', features: detected.features })
+  assert.equal(mood.withheld, true)
+  assert.equal(mood.key, 'calm')
+  // 静音同样被拦下
+  const silent = detectOnsets(Buffer.alloc(n * 2))
+  assert.equal(silent.features.variationOk, false)
+  assert.equal(classifyMood({ text: '悲伤 眼泪', features: silent.features }).withheld, true)
+}
+
+// 真实强度曲线、高潮点与节拍线索
+{
+  const sr = 16000
+  const n = sr * 8
+  const pcm = Buffer.alloc(n * 2)
+  for (let i = 0; i < n; i++) {
+    const t = i / sr
+    const chorus = t > 4
+    const amp = chorus ? 0.6 : 0.12
+    const beat = Math.pow(Math.max(0, Math.sin(2 * Math.PI * 2 * t)), 8)
+    const v = amp * (0.5 + 0.5 * beat) * Math.sin(2 * Math.PI * (chorus ? 523 : 220) * t)
+    pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), i * 2)
+  }
+  const detected = detectOnsets(pcm)
+  assert.equal(detected.features.variationOk, true)
+  assert.ok(detected.intensity.length >= 20, 'intensity curve covers the window')
+  assert.ok(detected.intensity.every((v) => v >= 0 && v <= 1))
+  assert.ok(detected.highPoints.length >= 1, 'detects chorus high point')
+  assert.ok(detected.highPoints.some((hp) => hp.start > 4), 'high point falls in the chorus half')
+  const mood = classifyMood({ text: '浪漫 甜蜜', features: detected.features, intensity: detected.intensity, highPoints: detected.highPoints })
+  assert.ok(Array.isArray(mood.moods) && mood.moods.length <= 4)
+  assert.equal(mood.intensity, detected.intensity)
+  assert.equal(mood.highPoints, detected.highPoints)
+}
+
+// 全曲高潮检测：整首歌范围内找副歌峰，返回绝对秒数（跳过前 20s 前奏）
+{
+  const sr = 8000
+  const seconds = 80
+  const pcm = Buffer.alloc(sr * seconds * 2)
+  for (let i = 0; i < sr * seconds; i++) {
+    const t = i / sr
+    const loud = t >= 38 && t <= 58
+    const amp = loud ? 0.55 : 0.06
+    const beat = Math.pow(Math.max(0, Math.sin(2 * Math.PI * 2 * t)), 6)
+    const v = amp * (0.5 + 0.5 * beat) * Math.sin(2 * Math.PI * (loud ? 523 : 220) * t)
+    pcm.writeInt16LE(Math.round(Math.max(-1, Math.min(1, v)) * 32767), i * 2)
+  }
+  const peaks = detectChorus(pcm, sr)
+  assert.ok(peaks.length >= 1, 'detects full-song chorus peak')
+  assert.ok(peaks.every((p) => p.peak >= 20), 'chorus peak skips intro')
+  assert.ok(peaks.some((p) => p.peak >= 38 && p.peak <= 58), 'peak lands in loud section: ' + JSON.stringify(peaks))
+  assert.ok(peaks.every((p) => p.strength > 0 && p.strength <= 1))
+  // 高潮段范围：覆盖峰值、长度 14~36s，供进度条画情绪色高亮带
+  assert.ok(peaks.every((p) => p.start < p.peak && p.end > p.peak), 'peak lies inside chorus span')
+  assert.ok(peaks.every((p) => p.end - p.start >= 14 && p.end - p.start <= 36.1), 'chorus span length is bounded')
+  // 太短的音频不误报
+  assert.deepEqual(detectChorus(Buffer.alloc(sr * 2 * 2), sr), [])
+}
+
+// 视频时间轴透传全曲高潮数据
+{
+  const withChorus = buildLyricTimeline({
+    columns: [[{ text: '第一句', time: 10 }]],
+    interval: 240,
+    pageStart: 10,
+    pageEnd: 18,
+    videoChorus: [{ start: 55.6, peak: 55.6, strength: 0.48 }],
+  })
+  assert.equal(withChorus.chorus.length, 1)
+  assert.equal(withChorus.chorus[0].peak, 55.6)
+  assert.equal(timeline.chorus, null)
+}
+
+// 低置信度声学行应回退整行高亮：有起音时置信度高，无声/稀疏时置信度低
+{
+  const sr = 16000
+  const pcm = Buffer.alloc(sr * 4 * 2)
+  for (const t of [0.1, 0.3, 0.5, 0.7, 0.9, 1.1]) {
+    for (let i = Math.floor(t * sr); i < Math.floor((t + 0.06) * sr); i++) {
+      pcm.writeInt16LE(Math.round(Math.sin(i * 0.4) * 16000), i * 2)
+    }
+  }
+  const { onsets } = detectOnsets(pcm)
+  const rows = [{ text: '一二三四五六', time: 0.1 }]
+  const good = buildWordTimings({ rows, onsets, start: 0, duration: 2 })
+  const bad = buildWordTimings({ rows, onsets: [], start: 0, duration: 2 })
+  assert.ok(good[0].confidence >= 0.55, 'aligned line with onsets is confident: ' + good[0].confidence)
+  assert.equal(bad[0].confidence, 0, 'no onsets yields zero confidence')
+  const enhanced = buildWordTimings({ rows: [{ text: '你好', time: 1, chars: [{ text: '你', time: 1 }, { text: '好', time: 1.3 }] }], onsets: [], start: 0, duration: 2, enhanced: true })
+  assert.equal(enhanced[0].confidence, 1, 'enhanced LRC keeps full confidence')
+}
+
+// 无音频时歌词也要能区分唤醒度轴：平静与热烈不能都滑向中间情绪
+{
+  const calm = classifyMood({ text: '宁静 平静 安静 心安 平和 风平浪静 心如止水' })
+  const wild = classifyMood({ text: '狂欢 派对 尖叫 沸腾 嗨起来 兴奋 舞池 一起跳 不醉不归' })
+  assert.equal(calm.key, 'calm', 'calm lyrics map to calm: ' + calm.key)
+  assert.equal(wild.key, 'euphoric', 'wild lyrics map to euphoric: ' + wild.key)
+  assert.ok(wild.arousal - calm.arousal > 0.25, 'lyric arousal separates calm from wild')
+  // 同一份歌词，有音频时声学唤醒度参与融合，情绪依旧稳定
+  const withAudio = classifyMood({ text: '奔跑 勇敢 不放弃 乘风破浪 燃烧 热血 我相信自己 永不言败' })
+  assert.ok(['energetic', 'passionate', 'confident'].includes(withAudio.key), 'energetic lyrics: ' + withAudio.key)
+  assert.ok(withAudio.arousal > 0.6, 'energetic lyrics raise arousal: ' + withAudio.arousal)
+}
+
+// 视频窗口可以跳过开头制作信息，从第一句真正唱的歌词开始
+const skippedIntro = buildLyricTimeline({
+  columns: [[{ text: '作词：某人', time: 0 }, { text: '第一句', time: 20 }, { text: '第二句', time: 24 }]],
+  interval: 240,
+  pageStart: 0,
+  pageEnd: 24,
+  videoStart: 20,
+})
+assert.equal(skippedIntro.start, 20)
+assert.equal(skippedIntro.end, 24)
+assert.equal(skippedIntro.frames, 80)
+
+// 开头「歌名 - 歌手」标题行与制作信息都应跳过，从第一句真正唱的歌词起算
+{
+  const raw = [
+    '[00:00.00]告白气球 - 周杰伦 (Jay Chou)',
+    '[00:05.89]词：方文山',
+    '[00:11.79]曲：周杰伦',
+    '[00:17.69]编曲：林迈可',
+    '[00:23.59]塞纳河畔 左岸的咖啡',
+    '[00:26.16]我手一杯 品尝你的美',
+  ].join('\n')
+  const song = { songName: '告白气球', singerName: '周杰伦', duration: '3:35', interval: 215 }
+  const pages = addTimelineBounds(playerPages(song, raw), 215)
+  assert.equal(videoWindowStart(pages[0], song), 23.59)
+  // 无歌名元数据时，带「- 歌手」的标题行与制作信息同样跳过
+  assert.equal(videoWindowStart(pages[0], {}), 23.59)
+}
+
+// QRC 逐字歌词解析：行 [起始ms,时长ms]字(起始ms,时长ms)
+{
+  const xml = `<?xml version="1.0" encoding="utf-8"?><QrcInfos><Lyric_1 LyricType="1" LyricContent="[ti:测试]
+[1000,2000]你(1000,500)好(1500,500) (2000,200)世(2200,400)界(2600,400)
+[3000,1500]Hello(3000,400) (3400,100)world(3500,700)"/>`
+  const qrc = parseQrc(xml)
+  assert.equal(qrc.rows.length, 2)
+  assert.equal(qrc.rows[0].text, '你好 世界')
+  assert.equal(qrc.rows[0].time, 1)
+  assert.equal(qrc.rows[0].chars[0].time, 1)
+  assert.equal(qrc.rows[0].chars[1].time, 1.5)
+  assert.equal(qrc.rows[0].chars[4].time, 2.6)
+  assert.equal(qrc.rows[0].chars[0].end, 1.5)
+  assert.equal(qrc.rows[1].text, 'Hello world')
+  assert.equal(qrc.rows[1].chars[0].text, 'Hello')
+  // 非 hex 文本不是密文，应抛出而不是返回乱码
+  assert.throws(() => decryptQrc('not-a-valid-hex-payload'))
+}
+
+// 情绪识别：多种情绪并存、否定词处理、无依据时不做猜测
+{
+  const love = classifyMood({ text: '亲爱的 爱上你 甜蜜的很轻易\n亲爱的 别任性 你的眼睛' })
+  assert.ok(['romantic', 'sweet'].includes(love.key), 'love lyric maps to romantic/sweet: ' + love.key)
+  assert.ok(love.chips.length >= 1 && love.chips.length <= 2)
+  assert.equal(love.glyph.length, 5)
+  assert.ok(love.chips[0].percent > 0)
+  // 情绪标签渲染所需字段：key/label/accent/percent + 五柱 glyph
+  assert.equal(love.chips[0].key, love.key)
+  assert.match(love.chips[0].accent, /^#[0-9a-f]{6}$/i)
+  assert.equal(love.chips[0].glyph.length, 5)
+  assert.ok(love.chips[0].glyph.every((g) => g.y2 > g.y1))
+  const total = love.moods.reduce((n, m) => n + m.weight, 0)
+  assert.ok(Math.abs(total - 1) < 1e-6)
+
+  const denied = classifyMood({ text: '我不难过 也不会伤心 一点都不失落' })
+  assert.equal(denied.evidence, 0)
+  assert.equal(denied.key, 'calm')
+  const englishDenied = classifyMood({ text: 'not happy, never smile, no joy at all' })
+  assert.equal(englishDenied.evidence, 0)
+
+  const hype = classifyMood({ text: 'I am so happy and I smile, dancing all night' })
+  assert.ok(['happy', 'euphoric', 'energetic'].includes(hype.key), 'english happy lyric: ' + hype.key)
+  const calm = classifyMood({ text: '安静的夜晚 微风轻轻吹过' })
+  assert.ok(['calm', 'relaxed', 'dreamy'].includes(calm.key), 'calm lyric: ' + calm.key)
+}
+
+// 外语歌小字翻译：base64 行级 LRC 解析 + 按时间对齐，中文歌不受影响
+{
+  const lrc = '[ti:lovesong]\n[ar:Adele]\n[00:00.00]//\n[00:26.17]每当和你呆在一起\n[00:34.29]我仿佛又嗅到家的气息'
+  const trans = parseTransLrc(Buffer.from(lrc, 'utf8').toString('base64'))
+  assert.equal(trans.length, 2)
+  assert.equal(trans[0].time, 26.17)
+  assert.equal(trans[0].text, '每当和你呆在一起')
+  assert.equal(parseTransLrc('not-base64-!!!'), null)
+
+  const pages = [{ columns: [[
+    { text: 'Whenever I am alone with you', time: 26.17, cost: 1 },
+    { text: 'You make me feel at home again', time: 34.29, cost: 1 },
+    { text: 'Whenever I am alone with you', time: 42.51, cost: 1 },
+  ]] }]
+  attachTranslations(pages, trans)
+  const rows = pages[0].columns[0]
+  assert.equal(rows[0].trans, '每当和你呆在一起')
+  assert.equal(rows[1].trans, '我仿佛又嗅到家的气息')
+  assert.equal(rows[2].trans, undefined, 'no translation beyond given lines')
+
+  const cn = [{ columns: [[{ text: '塞纳河畔 左岸的咖啡', time: 23.59, cost: 1 }]] }]
+  attachTranslations(cn, [{ time: 23.59, text: '不该出现的译文' }])
+  assert.equal(cn[0].columns[0][0].trans, undefined, 'Chinese lyric gets no translation')
+}
+
+console.log('PASS card output mode, real-time timeline, word alignment, mood recognition and translations')
+process.exit(0)

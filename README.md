@@ -112,3 +112,7 @@ Karin WebUI 的「QQ音乐插件」配置项现在会打开独立管理页「QQ�
 ## License
 
 MIT
+
+## 多音源功能接入
+
+网易云、酷狗浏览与三音源 MV 的指令和边界见 [功能说明](docs/platform-features.md)。需同步更新配套 API。

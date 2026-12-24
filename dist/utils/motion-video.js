@@ -1,0 +1,1397 @@
+/**
+ * 视频卡片输出：列表/详情卡的媒体动效压成无声 MP4，歌词播放器卡按歌词时间轴同步动画。
+ * 失败时由 render.js 回退静态图片；需要 Chromium（Puppeteer）与支持 libx264 的 FFmpeg。
+ */
+import { pluginPath } from './path.js';
+import fs from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+const run = promisify(execFile);
+const MAX_LYRIC_SECONDS = 600;
+const MIN_LYRIC_SECONDS = 3;
+const LYRIC_FPS = 20;
+function availableMemoryMb() {
+    try {
+        let avail = null;
+        if (process.platform === 'linux') {
+            const info = fs.readFileSync('/proc/meminfo', 'utf8');
+            const match = info.match(/^MemAvailable:\s+(\d+)\s+kB/m);
+            if (match)
+                avail = Math.floor(Number(match[1]) / 1024);
+        }
+        else {
+            avail = Math.floor(os.freemem() / (1024 * 1024));
+        }
+        if (process.platform === 'linux') {
+            // 容器 cgroup 内存上限（防止大宿主机小容器误开多 worker）
+            try {
+                const maxRaw = fs.readFileSync('/sys/fs/cgroup/memory.max', 'utf8').trim();
+                if (maxRaw !== 'max') {
+                    const limitMb = Math.floor(Number(maxRaw) / (1024 * 1024));
+                    if (limitMb > 0 && limitMb < 1048576) {
+                        const curRaw = Number(fs.readFileSync('/sys/fs/cgroup/memory.current', 'utf8').trim()) || 0;
+                        const curMb = Math.floor(curRaw / (1024 * 1024));
+                        const budget = Math.min(limitMb - 180, limitMb - Math.min(curMb, limitMb - 400) + 150);
+                        avail = avail == null ? budget : Math.min(avail, budget);
+                    }
+                }
+            }
+            catch { /* cgroup v1 fallback */ }
+            if (process.platform === 'linux') {
+                try {
+                    const lim = Number(fs.readFileSync('/sys/fs/cgroup/memory/memory.limit_in_bytes', 'utf8').trim());
+                    if (lim > 0 && lim < 1e15) {
+                        const limitMb = Math.floor(lim / (1024 * 1024));
+                        if (avail == null || limitMb < avail)
+                            avail = Math.min(avail ?? limitMb, limitMb - 180);
+                    }
+                }
+                catch { /* ignore */ }
+            }
+        }
+        return avail;
+    }
+    catch {
+        return null;
+    }
+}
+let cachedEncoder;
+export async function findEncoder() {
+    if (cachedEncoder)
+        return cachedEncoder;
+    const candidates = [];
+    if (process.env.FFMPEG_PATH)
+        candidates.push(process.env.FFMPEG_PATH);
+    // 先试 PATH 里的 ffmpeg 本身：绝大多数环境一次就命中，避免逐个 PATH 目录试错
+    candidates.push('ffmpeg');
+    for (const dir of new Set((process.env.PATH || '').split(path.delimiter))) {
+        if (!path.isAbsolute(dir))
+            continue;
+        candidates.push(path.join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'));
+    }
+    const seen = new Set();
+    for (const exe of candidates) {
+        if (seen.has(exe))
+            continue;
+        seen.add(exe);
+        try {
+            const { stdout } = await run(exe, ['-hide_banner', '-encoders'], { windowsHide: true, timeout: 2000 });
+            if (stdout.includes(' libx264 ')) {
+                cachedEncoder = exe;
+                return exe;
+            }
+        }
+        catch {
+            /* try next candidate */
+        }
+    }
+    throw new Error('需要支持 libx264 的 FFmpeg');
+}
+function toNumber(value) {
+    if (value === null || value === undefined || value === '')
+        return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+}
+const round3 = (value) => Math.round(value * 1000) / 1000;
+/**
+ * 从歌词页数据构建 1:1 实时播放时间轴（3~8 秒、20fps），保证音频与歌词同步。
+ * 超出窗口的歌词由页面分页负责；视频按真实秒数推进进度条、时间与逐字高亮。
+ */
+export function buildLyricTimeline(data, { fps = LYRIC_FPS, maxSeconds = MAX_LYRIC_SECONDS, minSeconds = MIN_LYRIC_SECONDS } = {}) {
+    const source = data && typeof data === 'object' ? data : {};
+    let groups = source.columns;
+    if (!Array.isArray(groups)) {
+        groups = [source.left || []];
+        if (source.right)
+            groups.push(source.right);
+    }
+    const lines = [];
+    for (const group of groups) {
+        if (!Array.isArray(group))
+            continue;
+        for (const row of group) {
+            if (!row || typeof row !== 'object')
+                continue;
+            const text = String(row.text || '');
+            if (!text.trim())
+                continue;
+            const at = toNumber(row.time);
+            lines.push({ text, time: at !== null && at >= 0 ? at : null });
+        }
+    }
+    if (!lines.length)
+        lines.push({ text: '暂无可用歌词', time: null });
+    let total = toNumber(source.interval) || 0;
+    if (total <= 0) {
+        const clock = String(source.duration || '').trim();
+        if (clock.includes(':') && clock !== '--:--') {
+            const [minutes, seconds] = clock.split(':');
+            if (/^\d+$/.test(minutes) && /^\d+$/.test(seconds)) {
+                total = Number(minutes) * 60 + Number(seconds);
+            }
+        }
+    }
+    const timed = lines.filter((line) => line.time !== null).map((line) => line.time);
+    let start = toNumber(source.videoStart);
+    if (start === null)
+        start = toNumber(source.pageStart);
+    if (start === null)
+        start = timed.length ? timed[0] : 0;
+    let end = toNumber(source.pageEnd);
+    if (end === null || end <= start) {
+        if (total > start)
+            end = total;
+        else if (timed.length)
+            end = Math.max(Math.max(...timed), start) + 3;
+        else
+            end = start + minSeconds;
+    }
+    if (end <= start)
+        end = start + Math.max(1, minSeconds);
+    if (total <= 0)
+        total = Math.max(end, 1);
+    const span = Math.min(maxSeconds, Math.max(minSeconds, end - start));
+    end = start + span;
+    const frames = Math.max(1, Math.round(span * fps));
+    return {
+        lines,
+        words: Array.isArray(source.videoWords) ? source.videoWords : null,
+        mood: source.videoMood && typeof source.videoMood === 'object' ? source.videoMood : null,
+        intensity: Array.isArray(source.videoIntensity) ? source.videoIntensity : null,
+        highPoints: Array.isArray(source.videoHighPoints) ? source.videoHighPoints : null,
+        chorus: Array.isArray(source.videoChorus) ? source.videoChorus : null,
+        start: round3(start),
+        end: round3(end),
+        total: round3(Math.max(total, end)),
+        duration: frames / fps,
+        fps,
+        frames,
+    };
+}
+function audioInputArgs(audio, duration, videoMap = '0:v:0') {
+    const file = audio?.file;
+    if (!file || !fs.existsSync(file))
+        return { args: ['-an'], duration };
+    const start = Math.max(0, Number(audio.start) || 0);
+    const fadeOut = Math.max(0, duration - 0.25).toFixed(2);
+    return {
+        args: [
+            '-ss', String(start), '-t', String(duration), '-i', file,
+            '-map', videoMap, '-map', '1:a:0',
+            '-c:a', 'aac', '-b:a', '96k',
+            '-af', `apad,afade=t=in:st=0:d=0.12,afade=t=out:st=${fadeOut}:d=0.25`,
+        ],
+        duration,
+    };
+}
+async function cdpClient(page) {
+    return page.createCDPSession ? await page.createCDPSession() : await page.target().createCDPSession();
+}
+async function detachClient(client) {
+    try {
+        await client?.detach?.();
+    }
+    catch {
+        /* ignore */
+    }
+}
+const FLOW_BAKE_CSS = 'html.qqm-baking .page > *:not(.flow), html.qqm-baking .page > *:not(.flow) * { visibility: hidden !important } ' +
+    'html.qqm-baking .page:before { display: none !important } ' +
+    'html.qqm-baking .flow { transform: none !important }';
+/** 把烘焙好的流场背景图装进页面：替换 .flow 内的 3 张模糊封面，去掉逐帧重复的大半径模糊合成。 */
+async function installBakedFlow(page, dataUrl) {
+    try {
+        await page.evaluate(async (url) => {
+            const flow = document.querySelector('.flow');
+            if (!flow || !url)
+                return;
+            const img = new Image();
+            img.id = 'flow-baked';
+            img.style.cssText =
+                'position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;' +
+                    'object-fit:fill!important;transform:none!important;mask-image:none!important;filter:none!important;display:block!important';
+            img.src = url;
+            flow.innerHTML = '';
+            flow.append(img);
+            flow.style.background = 'transparent';
+            const pg = document.querySelector('.page');
+            if (pg)
+                pg.style.background = 'transparent';
+            const deck = document.querySelector('.deck');
+            if (deck)
+                deck.style.backdropFilter = 'none';
+            try {
+                await img.decode();
+            }
+            catch { /* ignore */ }
+        }, dataUrl);
+    }
+    catch {
+        /* ignore */
+    }
+}
+/**
+ * 把流场背景的 3 层 blur(68px) 封面烘焙成一张静态图并安装回主页面。
+ * 逐帧截图不再重复计算大半径模糊与 mask（60 秒片段渲染快约 5%，多 worker 争用 CPU 时更明显）；
+ * .flow 外层的漂移 transform 仍由 lyric-video.js 逐帧驱动，观感与原版一致（PSNR≈54dB）。
+ * 返回 data URL 可直接注入其他 worker，避免每个 worker 重复烘焙。
+ */
+async function bakeFlow(page, client) {
+    try {
+        const ready = await page.evaluate((css) => {
+            const flow = document.querySelector('.flow');
+            if (!flow)
+                return false;
+            const imgs = Array.from(flow.querySelectorAll('img'));
+            if (!imgs.length || imgs.some((im) => !im.complete || !im.naturalWidth))
+                return false;
+            const st = document.createElement('style');
+            st.id = 'qqm-bake-style';
+            st.textContent = css;
+            document.head.append(st);
+            document.documentElement.classList.add('qqm-baking');
+            return true;
+        }, FLOW_BAKE_CSS);
+        if (!ready)
+            return null;
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const { data } = await client.send('Page.captureScreenshot', {
+            format: 'png', fromSurface: true, captureBeyondViewport: false,
+        });
+        await page.evaluate(() => {
+            document.documentElement.classList.remove('qqm-baking');
+            document.getElementById('qqm-bake-style')?.remove();
+        });
+        const url = `data:image/png;base64,${data}`;
+        await installBakedFlow(page, url);
+        return url;
+    }
+    catch {
+        try {
+            await page.evaluate(() => {
+                document.documentElement.classList.remove('qqm-baking');
+                document.getElementById('qqm-bake-style')?.remove();
+            });
+        }
+        catch {
+            /* ignore */
+        }
+        return null;
+    }
+}
+/** 打开/初始化一个歌词视频页：注入驱动脚本，并把视口调成卡片实际尺寸（截图不再需要 clip） */
+async function prepareLyricPage(page, timeline, scripts) {
+    await page.setViewport({ ...page.viewport(), deviceScaleFactor: 1 });
+    const client = await cdpClient(page);
+    try {
+        await page.evaluate(scripts.motion);
+        // media-motion.js hides the original deck when preparing its atlas; live video needs it visible.
+        await page.evaluate(() => {
+            document
+                .querySelectorAll('.deck, .qm-tape-shadow, .qm-sleeve:not([data-media="cassette"])')
+                .forEach((el) => { el.style.visibility = 'visible'; });
+        });
+        await page.evaluate(scripts.lyric);
+        const meta = await page.evaluate((opts) => window.qqmCardVideo(opts), timeline);
+        const geo = await page.evaluate(() => {
+            document.documentElement.style.margin = '0';
+            document.body.style.margin = '0';
+            const el = document.querySelector('.page') || document.querySelector('.card') || document.body;
+            const r = el.getBoundingClientRect();
+            return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
+        });
+        const width = Math.max(2, Math.ceil(geo.w));
+        const height = Math.max(2, Math.ceil(geo.h));
+        const view = page.viewport();
+        if (view.width !== width || view.height !== height) {
+            await page.setViewport({ width, height, deviceScaleFactor: 1 });
+            // 后台标签页的 rAF 可能被节流，这里用定时器等一轮提交即可（截图本身会强制出帧）
+            await page.evaluate(() => new Promise((done) => setTimeout(done, 40)));
+        }
+        return { page, client, meta };
+    }
+    catch (err) {
+        await detachClient(client);
+        throw err;
+    }
+}
+async function openExtraLyricPage(worker, url) {
+    const page = worker.page;
+    if (worker.ready)
+        return page;
+    try {
+        // 让后台标签页保持活跃：否则 Chrome 会节流定时器/字体回调，页面初始化会一直等下去
+        try {
+            const focusClient = await cdpClient(page);
+            await focusClient.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+            await focusClient.send('Page.setWebLifecycleState', { state: 'active' });
+            await detachClient(focusClient);
+        }
+        catch {
+            /* 独立浏览器 worker 不需要这些，失败也无妨 */
+        }
+        await page.goto(url, { waitUntil: 'load', timeout: 60000 });
+        await page.evaluate(async () => {
+            try {
+                await document.fonts?.ready;
+            }
+            catch {
+                /* ignore */
+            }
+            await Promise.allSettled([...document.images].map((img) => img.decode?.() || Promise.resolve()));
+        });
+        return page;
+    }
+    catch (err) {
+        await Promise.resolve(worker.close?.()).catch(() => { });
+        throw err;
+    }
+}
+function startLyricEncoder(encoder, fps, duration, audio, target) {
+    const args = [
+        '-y', '-nostdin', '-v', 'error',
+        '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0',
+        ...audio.args,
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast',
+        '-pix_fmt', 'yuv420p', '-crf', '20', '-t', String(duration),
+        '-movflags', '+faststart', target,
+    ];
+    const proc = spawn(encoder, args, { windowsHide: true });
+    let stderr = '';
+    let settled = false;
+    let failure = null;
+    let resolveDone;
+    let rejectDone;
+    const done = new Promise((resolve, reject) => {
+        resolveDone = resolve;
+        rejectDone = reject;
+    });
+    const fail = (err) => {
+        failure = err;
+        if (settled)
+            return;
+        settled = true;
+        try {
+            proc.kill('SIGKILL');
+        }
+        catch { /* ignore */ }
+        rejectDone(err);
+    };
+    proc.stderr.on('data', (chunk) => { stderr += String(chunk); });
+    proc.on('error', (err) => fail(new Error(`FFmpeg 启动失败: ${err.message}`)));
+    proc.on('close', (code) => {
+        if (settled)
+            return;
+        settled = true;
+        if (code === 0)
+            resolveDone();
+        else {
+            failure = new Error(`FFmpeg 编码失败 (${code}): ${stderr.trim().slice(-300)}`);
+            rejectDone(failure);
+        }
+    });
+    proc.stdin.on('error', () => { });
+    return {
+        async write(buffer) {
+            if (!buffer)
+                return;
+            if (settled)
+                throw failure || new Error('FFmpeg 已退出');
+            let ok = false;
+            try {
+                ok = proc.stdin.write(buffer);
+            }
+            catch (err) {
+                throw failure || err;
+            }
+            if (!ok) {
+                await new Promise((resolve) => {
+                    const resume = () => { proc.stdin.off('drain', resume); proc.stdin.off('close', resume); resolve(); };
+                    proc.stdin.once('drain', resume);
+                    proc.stdin.once('close', resume);
+                });
+            }
+        },
+        async end() {
+            if (!settled)
+                proc.stdin.end();
+            await done;
+        },
+        abort() {
+            try {
+                proc.kill('SIGKILL');
+            }
+            catch { /* ignore */ }
+        },
+    };
+}
+function finishLyricVideo(encoder, segments, workDir, target, duration, audioPath) {
+    return new Promise((resolve, reject) => {
+        const listFile = path.join(workDir, 'segments.txt');
+        const list = segments.map((seg) => `file '${path.basename(seg)}'`).join('\n') + '\n';
+        fs.writeFileSync(listFile, list, 'utf8');
+        const args = [
+            '-y', '-nostdin', '-v', 'error',
+            '-f', 'concat', '-safe', '0', '-i', path.basename(listFile),
+        ];
+        if (audioPath && fs.existsSync(audioPath)) {
+            args.push('-i', path.basename(audioPath), '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'copy', '-t', String(duration));
+        }
+        else {
+            args.push('-map', '0:v:0', '-c:v', 'copy', '-t', String(duration));
+        }
+        args.push('-movflags', '+faststart', path.resolve(target));
+        const proc = spawn(encoder, args, { cwd: workDir, windowsHide: true });
+        let stderr = '';
+        proc.stderr.on('data', (chunk) => { stderr += String(chunk); });
+        proc.on('error', reject);
+        proc.on('close', (code) => {
+            if (code === 0 && fs.existsSync(target) && fs.statSync(target).size)
+                resolve();
+            else
+                reject(new Error(`FFmpeg 拼接失败 (${code}): ${stderr.trim().slice(-300)}`));
+        });
+    });
+}
+/** 有效 CPU 核数：考虑 Docker/cgroup v2 配额（别人 2h2g 容器里 os.cpus() 往往是宿主机核数）。 */
+function effectiveCpuCount() {
+    let cores = typeof os.availableParallelism === 'function'
+        ? os.availableParallelism()
+        : (os.cpus()?.length || 4);
+    try {
+        if (process.platform === 'linux') {
+            try {
+                const raw = fs.readFileSync('/sys/fs/cgroup/cpu.max', 'utf8').trim().split(/\s+/);
+                if (raw[0] !== 'max') {
+                    const quota = Number(raw[0]);
+                    const period = Number(raw[1]);
+                    if (quota > 0 && period > 0)
+                        cores = Math.min(cores, Math.max(1, Math.floor(quota / period)));
+                }
+            }
+            catch { /* cgroup v1 */ }
+            try {
+                const quota = Number(fs.readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_quota_us', 'utf8').trim());
+                const period = Number(fs.readFileSync('/sys/fs/cgroup/cpu/cpu.cfs_period_us', 'utf8').trim()) || 100000;
+                if (quota > 0 && period > 0)
+                    cores = Math.min(cores, Math.max(1, Math.floor(quota / period)));
+            }
+            catch { /* ignore */ }
+        }
+    }
+    catch {
+        /* ignore */
+    }
+    return Math.max(1, cores);
+}
+/**
+ * 低配友好分档：2C/2G 单 ffmpeg 进程、x264 2 线程；4C 2 进程；更高配 2~4 进程。
+ * 每进程峰值 RSS 约 0.7~0.8GB，按可用内存预留 450MB 给宿主进程与系统，避免 OOM。
+ */
+function planFastWorkers(frameCount) {
+    const cores = effectiveCpuCount();
+    const memMb = availableMemoryMb();
+    const frameCap = Math.max(1, Math.floor(Math.max(1, frameCount) / 60));
+    const envW = Number(process.env.QQM_VIDEO_WORKERS);
+    let workers;
+    if (Number.isFinite(envW) && envW >= 1) {
+        workers = Math.round(envW);
+    }
+    else if (cores <= 2) {
+        workers = 1;
+    }
+    else if (cores <= 4) {
+        workers = 2;
+    }
+    else {
+        // 高配机器按逻辑核数并行更多 ffmpeg 分段：整首实测 4 进程 ~32s、8 进程 ~22s、11~12 进程 ~21.5s，
+        // 再多收益趋平且内存线性上涨（每进程约 0.7GB），因此封顶 12，内存上限由下方 memWorkers 兜底
+        workers = Math.min(12, Math.max(2, Math.floor(cores / 2)));
+    }
+    workers = Math.min(workers, frameCap, framesMin(frameCount));
+    const memWorkers = memMb ? Math.max(1, Math.floor((memMb - 450) / 800)) : 1;
+    workers = Math.max(1, Math.min(workers, memWorkers));
+    const ftEnv = Number(process.env.QQM_VIDEO_FILTER_THREADS);
+    const ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : 1;
+    const x264Threads = 2;
+    return { workers, ft, x264Threads, cores, memMb };
+}
+function framesMin(frames) {
+    return Math.max(1, Math.round(frames));
+}
+function runFfmpegProcess(encoder, args, { cwd, deadline = 0 } = {}) {
+    return new Promise((resolve, reject) => {
+        const proc = spawn(encoder, args, { cwd, windowsHide: true });
+        let stderr = '';
+        let settled = false;
+        const timer = deadline
+            ? setTimeout(() => {
+                if (settled)
+                    return;
+                try {
+                    proc.kill('SIGKILL');
+                }
+                catch { /* ignore */ }
+                settled = true;
+                reject(new Error('FFmpeg 合成超时'));
+            }, Math.max(1000, deadline - Date.now()))
+            : null;
+        timer?.unref?.();
+        proc.stderr.on('data', (chunk) => {
+            stderr = (stderr + String(chunk)).slice(-8000);
+        });
+        proc.on('error', (err) => {
+            if (timer)
+                clearTimeout(timer);
+            if (settled)
+                return;
+            settled = true;
+            reject(new Error(`FFmpeg 启动失败: ${err.message}`));
+        });
+        proc.on('close', (code) => {
+            if (timer)
+                clearTimeout(timer);
+            if (settled)
+                return;
+            settled = true;
+            if (code === 0)
+                resolve();
+            else
+                reject(new Error(`FFmpeg 合成失败 (${code}): ${stderr.trim().slice(-500)}`));
+        });
+    });
+}
+const round6 = (v) => Number(v).toFixed(6);
+function buildLineGeqFacExpr(plan, segStart) {
+    const runs = plan.runs;
+    const OX0 = plan.OX0;
+    const FPS = plan.fps;
+    const TG = `(T+${round6(segStart)})`;
+    const DUR_G = Number(plan.duration) || 1;
+    const SG_G = `((${round6(plan.start)})+${round6(plan.end - plan.start)}*min(1,max(0,${TG}/${round6(DUR_G)})))`;
+    const pxExpr = `(${OX0}+X+0.5)`;
+    const endSong = Number(plan.end);
+    let acc = '0';
+    for (let ri = runs.length - 1; ri >= 0; ri--) {
+        const [a, b, act] = runs[ri];
+        if (b / FPS <= segStart + 1e-9)
+            continue;
+        const endT = round6(b / FPS);
+        const cond = `lt(${TG},${endT})`;
+        let sub = '0';
+        if (act >= 0 && plan.lyrics[act]) {
+            const it = plan.lyrics[act];
+            if (!it.worded || !it.spans?.length) {
+                const lnW = Math.max(1, Number(it.w) || 100);
+                const cx = Number(it.x) + lnW / 2;
+                const fromT = Number(plan.timesFor[act]) || 0;
+                const nextT = act + 1 < plan.timesFor.length ? Number(plan.timesFor[act + 1]) : endSong;
+                const span = Math.max(0.15, nextT - fromT);
+                const fx = `min(${round6(lnW)},max(0,(${SG_G}-${round6(fromT)})/${round6(span)}*${round6(lnW)}))`;
+                const lx = `((${pxExpr}-${round6(cx)})/1.032+${round6(lnW / 2)})`;
+                sub = `(1-0.7*max(0,min(1,(${lx}-${fx})/${round6(0.01 * lnW)})))`;
+            }
+            else {
+                const scale = 1.032;
+                const cx = Number(it.x) + Number(it.w) / 2;
+                const ranges = [];
+                for (let k = 0; k < it.spans.length && k < it.times.length; k++) {
+                    const sp = it.spans[k];
+                    const at = Number(it.times[k]);
+                    const until = Math.max(at + 0.02, Number(it.ends[k]));
+                    const lx0 = Number(it.x) + Number(sp.x);
+                    const lx1 = lx0 + Number(sp.w);
+                    ranges.push([cx + scale * (lx0 - cx), cx + scale * (lx1 - cx), at, until]);
+                }
+                let wexpr = '0.3';
+                for (let k = ranges.length - 1; k >= 0; k--) {
+                    const [x0, x1, at, until] = ranges[k];
+                    const wf = `(0.3+0.62*min(1,max(0,(${SG_G}-${round6(at)})/${round6(Math.max(0.02, until - at))})))`;
+                    wexpr = `if(lt(${pxExpr},${x1.toFixed(3)}),if(lt(${pxExpr},${x0.toFixed(3)}),0.3,${wf}),${wexpr})`;
+                }
+                sub = wexpr;
+            }
+        }
+        acc = `if(${cond},${sub},${acc})`;
+    }
+    return acc;
+}
+/**
+ * 用 ffmpeg filter_complex 把一次性预烘焙的精灵合成成一整段视频（无浏览器逐帧截图、无 Pillow）。
+ * 坐标对齐：静态图 2px 扩边使 overlay 全落在偶数坐标（避免 yuv420 下奇数坐标被向下取整导致错位）。
+ */
+function buildFastSegmentFilter(plan, seg, opts) {
+    const { f0, f1, workDir } = seg;
+    const { ft } = opts;
+    const FPS = plan.fps;
+    const W = plan.width;
+    const H = plan.height;
+    const segStart = f0 / FPS;
+    const segDur = (f1 - f0) / FPS;
+    const nFrames = f1 - f0;
+    const INTRO_D = plan.introDuration;
+    const DUR = Number(plan.duration) || segDur + segStart;
+    const TOTAL = Number(plan.total) || DUR;
+    const tempo = Number(plan.tempo) || 1;
+    const runs = plan.runs;
+    const pad3 = (v) => String(v).padStart(3, '0');
+    const segRuns = runs.filter(([a, b]) => b > f0 && a < f1);
+    // ffconcat：帧率选项 + duration + 末尾重复一条 file，保证状态切换帧精确
+    const writeConcat = (name, items) => {
+        const lines = ['ffconcat version 1.0'];
+        let lastFile = '';
+        for (const [aa, bb, file] of items) {
+            if (bb <= aa)
+                continue;
+            lines.push(`file 'assets/${file}'`, `option framerate ${FPS}`, `duration ${round6((bb - aa) / FPS)}`);
+            lastFile = file;
+        }
+        if (!lastFile)
+            throw new Error('分段没有可用素材: ' + name);
+        lines.push(`file 'assets/${lastFile}'`);
+        fs.writeFileSync(path.join(workDir, name), lines.join('\n') + '\n', 'utf8');
+    };
+    {
+        const stItems = [], actItems = [];
+        for (let i = 0; i < runs.length; i++) {
+            const [a, b, act] = runs[i];
+            if (b <= f0 || a >= f1)
+                continue;
+            stItems.push([Math.max(a, f0), Math.min(b, f1), `st_${pad3(i)}.png`]);
+            actItems.push([Math.max(a, f0), Math.min(b, f1), act >= 0 ? `la_${act}.png` : 'la_blank.png']);
+        }
+        writeConcat(`states-${seg.w}.txt`, stItems);
+        writeConcat(`active-${seg.w}.txt`, actItems);
+    }
+    const introItems = [];
+    for (let f = 0; f < plan.introFrames; f++) {
+        const aa = Math.max(f, f0), bb = Math.min(f + 1, f1);
+        if (bb > aa)
+            introItems.push([aa, bb, `e_intro_${pad3(f)}.png`]);
+    }
+    if (!introItems.length)
+        introItems.push([f0, f0 + 1, 'e_intro_000.png']);
+    writeConcat(`intro-${seg.w}.txt`, introItems);
+    const inputArgs = [
+        '-filter_threads', String(ft), '-filter_complex_threads', String(ft),
+        '-framerate', String(FPS), '-i', 'assets/flow_big.png',
+        '-f', 'concat', '-safe', '0', '-i', `states-${seg.w}.txt`,
+        '-f', 'concat', '-safe', '0', '-i', `active-${seg.w}.txt`,
+        '-f', 'concat', '-safe', '0', '-i', `intro-${seg.w}.txt`,
+    ];
+    let nextInput = 4;
+    const loopIn = (file) => {
+        inputArgs.push('-framerate', String(FPS), '-i', `assets/${file}`);
+        const i = nextInput++;
+        return `[${i}:v]`;
+    };
+    const P = [];
+    const NF = `(n+${f0})`;
+    const TA = `((t)+${round6(segStart)})`;
+    const TG = `(T+${round6(segStart)})`;
+    const SG = `((${round6(plan.start)})+${round6(plan.end - plan.start)}*min(1,max(0,${TA}/${round6(DUR)})))`;
+    const SG_T = `((${round6(plan.start)})+${round6(plan.end - plan.start)}*min(1,max(0,${TG}/${round6(DUR)})))`;
+    const minEase = (ex) => {
+        const v = `min(1,max(0,${ex}))`;
+        return `(${v}*${v}*(3-2*${v}))`;
+    };
+    const clamp01 = (ex) => `min(1,max(0,${ex}))`;
+    const fb = plan.flowBig;
+    P.push(`[0:v]loop=loop=-1:size=1,fps=${FPS},crop=${W}:${H}:x='${fb.mx}+${round6(fb.ax)}*sin(${TA}*${round6(0.9 * tempo)})':y='${fb.my}+${round6(fb.ay)}*cos(${TA}*${round6(0.7 * tempo)})'[bg]`);
+    P.push(`[1:v]tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},format=rgba,setpts=PTS-STARTPTS[ui]`);
+    P.push(`[bg][ui]overlay=0:0:format=yuv420[v0]`);
+    let last = 'v0';
+    let seq = 0;
+    const tag = (p) => `${p}${seq++}`;
+    const ovStatic = (file, pos, enable = '') => {
+        const lin = loopIn(file);
+        const l = tag('l');
+        const out = tag('v');
+        P.push(`${lin}loop=loop=-1:size=1,fps=${FPS}[${l}]`);
+        P.push(`[${last}][${l}]overlay=${pos[0]}:${pos[1]}:format=yuv420${enable ? `:enable='${enable}'` : ''}[${out}]`);
+        last = out;
+    };
+    const sheetSlice = (lin, sheet, idxExpr, cropW, cropH) => {
+        const ev = sheet.ev;
+        return `${lin}loop=loop=-1:size=1,fps=${FPS},crop=${cropW}:${cropH}:x='mod((${idxExpr}),${sheet.cols})*${sheet.cw}+${2 - ev[2]}':y='floor((${idxExpr})/${sheet.cols})*${sheet.ch}+${2 - ev[3]}'`;
+    };
+    const ovSheet = (file, sheet, idxExpr, cropW, cropH, enable = '') => {
+        const lin = loopIn(file);
+        const c = tag('sc');
+        const out = tag('v');
+        P.push(`${sheetSlice(lin, sheet, idxExpr, cropW, cropH)}[${c}]`);
+        P.push(`[${last}][${c}]overlay=${sheet.ev[0]}:${sheet.ev[1]}:format=yuv420${enable ? `:enable='${enable}'` : ''}[${out}]`);
+        last = out;
+    };
+    if (plan.eq) {
+        ovSheet('p_eq.png', plan.eq, `mod(${NF},${plan.eq.n})`, plan.eq.cw + 2, plan.eq.ch + 2);
+    }
+    if (plan.chips) {
+        ovSheet('p_chips.png', plan.chips, `mod(${NF},${plan.chips.n})`, plan.chips.cw + 2, plan.chips.ch + 2);
+    }
+    // 进度条（底条 -> 情绪色填充 -> 圆点 -> 高潮高亮带 -> 时钟）
+    ovStatic('e_tb.png', plan.ev.tb);
+    const ratioT = clamp01(`(${SG})/${round6(TOTAL)}`);
+    const ratioTg = clamp01(`(${SG_T})/${round6(TOTAL)}`);
+    {
+        const tfIn = loopIn('e_tf.png');
+        const tfL = tag('tf');
+        const out = tag('v');
+        P.push(`${tfIn}loop=loop=-1:size=1,fps=${FPS},format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(X-${plan.ev.tfDx || 0},(${ratioTg})*${plan.ev.tfW}),alpha(X,Y),0)'[${tfL}]`);
+        P.push(`[${last}][${tfL}]overlay=${plan.ev.tf[0]}:${plan.ev.tf[1]}:format=yuv420[${out}]`);
+        last = out;
+    }
+    {
+        const thIn = loopIn('track_thumb.png');
+        const thL = tag('th');
+        const out = tag('v');
+        P.push(`${thIn}loop=loop=-1:size=1,fps=${FPS}[${thL}]`);
+        P.push(`[${last}][${thL}]overlay=x='${round6(plan.track.thumbA)}+(${ratioT})*${round6(plan.track.w)}':y=${plan.track.thumbY}:format=yuv420[${out}]`);
+        last = out;
+    }
+    ovStatic('e_hp.png', plan.ev.hp);
+    // 时钟
+    {
+        const ci = plan.clock;
+        const secExpr = `min(${ci.maxSec},floor((${SG})+0.000001))`;
+        const idx = `(${secExpr})`;
+        const lin = loopIn('p_clock.png');
+        const c = tag('clk');
+        const out = tag('v');
+        P.push(`${lin}loop=loop=-1:size=1,fps=${FPS},crop=${ci.cellW + 2}:${ci.cellH + 2}:x='mod(${idx},${ci.cols})*${ci.cellW}+${2 - ci.ev[2]}':y='floor((${idx})/${ci.cols})*${ci.cellH}+${2 - ci.ev[3]}'[${c}]`);
+        P.push(`[${last}][${c}]overlay=${ci.ev[0]}:${ci.ev[1]}:format=yuv420[${out}]`);
+        last = out;
+    }
+    // 播放键缩放查表
+    if (plan.play) {
+        const settleP = minEase(`(${TA}-${round6(INTRO_D)})/0.35`);
+        const pulse = `(1+0.028*${settleP}*sin(${TA}*${round6(4.6 * tempo)}))`;
+        const psi = `min(${plan.play.count - 1},max(0,floor((${pulse}-0.97)/0.001+0.5)))`;
+        ovSheet('p_play.png', plan.play, psi, plan.play.cw + 2, plan.play.ch + 2);
+    }
+    // 当前活动歌词行（字级时间 / 行内渐变）
+    {
+        const alphaExpr = buildLineGeqFacExpr(plan, segStart);
+        const actIdx = 2;
+        const orIn = loopIn('one_row.png');
+        const wfIn = loopIn('white_fill.png');
+        P.push(`[${actIdx}:v]tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},fps=${FPS},setpts=N/(${FPS}*TB),format=rgba,alphaextract[act_a]`);
+        P.push(`${orIn}loop=loop=-1:size=1,fps=${FPS},format=gray,geq=lum='255*(${alphaExpr})'[fac1]`);
+        P.push(`[fac1]scale=${plan.MW}:${plan.MH}:flags=neighbor,format=gray,setpts=N/(${FPS}*TB)[facm]`);
+        P.push(`[act_a][facm]blend=all_mode=multiply[amix]`);
+        P.push(`${wfIn}loop=loop=-1:size=1,fps=${FPS},format=rgb24,setpts=N/(${FPS}*TB)[wsrc]`);
+        P.push(`[wsrc][amix]alphamerge,format=rgba[actl]`);
+        let oyExpr = '0';
+        for (let i = segRuns.length - 1; i >= 0; i--) {
+            const [a, b, act] = segRuns[i];
+            const val = act >= 0 && plan.lyrics[act] ? (plan.lyrics[act].oyS & ~1) : 0;
+            oyExpr = `if(lt(${TA},${round6(b / FPS)}),${val},${oyExpr})`;
+        }
+        P.push(`[${last}][actl]overlay=x=${plan.OX0}:y='${oyExpr}':format=yuv420[vact]`);
+        last = 'vact';
+    }
+    // 左上角媒体：先叠开场段（精确逐帧截图），再叠播放后查表层
+    P.push(`[3:v]tpad=stop_mode=clone:stop_duration=${(segDur + 2).toFixed(2)},fps=${FPS}[introl]`);
+    P.push(`[${last}][introl]overlay=${plan.ev.intro[0]}:${plan.ev.intro[1]}:enable='lt(${TA},${round6(INTRO_D)})':format=yuv420[d0]`);
+    last = 'd0';
+    const gte = `gte(${TA},${round6(INTRO_D)})`;
+    if (plan.style === 'vinyl' && plan.vinyl) {
+        const mt = `(0.999+(${TA}-${round6(INTRO_D)})*0.26)`;
+        const el = `max(0,${mt}-0.47)`;
+        const turn = `(if(lt(${el},0.12),${el}*${el}/0.24,${el}-0.06)/0.47)`;
+        const spin = `(360*${turn})`;
+        const groove = `(12+9*sin(2*PI*${turn}))`;
+        ovStatic('e_dp.png', plan.ev.dp, gte);
+        const sc = plan.vinyl.conic;
+        ovSheet('p_conic.png', sc, `min(${sc.count - 1},max(0,floor((${groove}-3)/0.25+0.5)))`, sc.cw + 2, sc.ch + 2, gte);
+        ovStatic('e_vo.png', plan.ev.vo, gte);
+        ovStatic('e_ar.png', plan.ev.ar, gte);
+        const sa = plan.vinyl.art;
+        ovSheet('p_art.png', sa, `mod(floor((${spin})/0.5+0.5),${sa.count})`, sa.cw + 2, sa.ch + 2, gte);
+        ovStatic('e_sp.png', plan.ev.sp, gte);
+        ovStatic('e_ab.png', plan.ev.ab, gte);
+        const sa2 = plan.vinyl.arm;
+        const settleA = minEase(`(${TA}-${round6(INTRO_D)})/0.35`);
+        const uu = `(${TA}/${round6(DUR)})`;
+        const tracking = `(${settleA}*(0.9*${uu}+0.35*sin(${TA}*${round6(4.6 * tempo)})))`;
+        const ang = `(13+${tracking})`;
+        ovSheet('p_arm.png', sa2, `min(${sa2.count - 1},max(0,floor((${ang}-12.5)/0.05+0.5)))`, sa2.cw + 2, sa2.ch + 2, gte);
+    }
+    else if (plan.style === 'cd' && plan.cd) {
+        ovStatic('e_cdcase.png', plan.ev.cdcase, gte);
+        const d = plan.cd.disc;
+        ovSheet('p_cd_disc.png', d, `mod(max(0,${NF}-${plan.introFrames}),${d.count})`, d.cw + 2, d.ch + 2, gte);
+        ovStatic('e_cdjacket.png', plan.ev.cdjacket, gte);
+    }
+    else if (plan.style === 'cassette' && plan.cas) {
+        const mt = `(0.999+(${TA}-${round6(INTRO_D)})*0.26)`;
+        const ph = `mod(${mt},1)`;
+        const bk = plan.cas.bank;
+        ovSheet('p_cas_bank.png', bk, `mod(floor((${ph})*${bk.n}+0.5),${bk.n})`, bk.cw + 2, bk.ch + 2, gte);
+        const hub = plan.cas.hub;
+        const bankExpr = `(-3*sin(2*PI*(${mt})))`;
+        const rad = `((${bankExpr})*PI/180)`;
+        const cb = `(cos(${rad}))`, sb = `(sin(${rad}))`;
+        for (const [key, feedRate] of [['left', 720], ['right', 1080]]) {
+            const h = hub[key];
+            const lin = loopIn('p_cas_hub.png');
+            const c = tag('hubc');
+            const out = tag('vh');
+            const hidx = `mod(floor(mod(${feedRate}*(${mt}),60)/0.5+0.5),${hub.count})`;
+            P.push(`${lin}loop=loop=-1:size=1,fps=${FPS},crop=${hub.hcw}:${hub.hch}:x='mod((${hidx}),${hub.cols})*${hub.hcw}+2':y='floor((${hidx})/${hub.cols})*${hub.hch}+2'[${c}]`);
+            const hx = `(${round6(hub.scx)}+${round6(h.dx)}*${cb}-${round6(h.dy)}*${sb})`;
+            const hy = `(${round6(hub.scy)}+${round6(h.dx)}*${sb}+${round6(h.dy)}*${cb})`;
+            P.push(`[${last}][${c}]overlay=x='${hx}-${round6(hub.hcw / 2)}':y='${hy}-${round6(hub.hch / 2)}':enable='${gte}':format=yuv420[${out}]`);
+            last = out;
+        }
+    }
+    P.push(`[${last}]format=yuv420p,setpts=N/(${FPS}*TB)[vout]`);
+    const filterFile = `fc-${seg.w}.txt`;
+    fs.writeFileSync(path.join(workDir, filterFile), P.join(';'), 'utf8');
+    const args = [
+        '-hide_banner', '-nostdin', '-y',
+        ...inputArgs,
+        // 滤镜链内的像素格式转换用 fast_bilinear：与默认 swscale 输出一致（交错基准 PSNR inf），整段合成快约 6%
+        '-sws_flags', 'fast_bilinear',
+        '-filter_complex_script', filterFile,
+        '-map', '[vout]', '-r', String(FPS), '-frames:v', String(nFrames),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+        '-threads', String(opts.x264Threads), '-x264-params', 'rc-lookahead=10',
+        '-movflags', '+faststart', `seg-${String(seg.w).padStart(2, '0')}.mp4`,
+    ];
+    return args;
+}
+/**
+ * 纯 ffmpeg 快速歌词视频：浏览器一次性预烘焙精灵 -> 关闭预烘焙 DOM -> ffmpeg 全帧合成 + libx264 + AAC。
+ * 2C/2G 默认单 ffmpeg 进程（峰值 RSS 约 0.7GB）；高配机器按核数与可用内存自动并行最多 12 段。
+ */
+export async function recordLyricVideoFast(page, target, data = {}, { onStage = null } = {}) {
+    let enriched = data;
+    const analysis = data?.videoAudio?.analysis;
+    if (analysis && typeof analysis.then === 'function') {
+        const result = await Promise.race([
+            Promise.resolve(analysis).catch(() => null),
+            new Promise((resolve) => {
+                const timer = setTimeout(() => resolve(null), 2500);
+                timer.unref?.();
+            }),
+        ]);
+        if (result) {
+            enriched = {
+                ...data,
+                ...(result.mood ? { videoMood: result.mood, videoIntensity: result.intensity, videoHighPoints: result.highPoints } : {}),
+                videoChorus: Array.isArray(result.chorus) ? result.chorus : null,
+            };
+        }
+    }
+    const envFps = Number(process.env.QQM_VIDEO_FPS);
+    const timeline = buildLyricTimeline(enriched, Number.isFinite(envFps) && envFps >= 10 && envFps <= 30 ? { fps: Math.round(envFps) } : undefined);
+    const encoder = await findEncoder();
+    const deadline = Date.now() + 900000;
+    const origViewport = page.viewport ? { ...page.viewport() } : null;
+    const pageUrl = typeof page.url === 'function' ? page.url() : '';
+    const workDir = await mkdtemp(path.join(path.dirname(target), 'qqm-ff-'));
+    const assetDir = path.join(workDir, 'assets');
+    fs.mkdirSync(assetDir, { recursive: true });
+    const tStart = Date.now();
+    let client = null;
+    let plan = null;
+    let audioJob = null;
+    const segProcs = new Set();
+    try {
+        const [motionScript, lyricScript, prebakeScript] = await Promise.all([
+            readFile(path.join(pluginPath, 'resources/shared/media-motion.js'), 'utf8'),
+            readFile(path.join(pluginPath, 'resources/shared/lyric-video.js'), 'utf8'),
+            readFile(path.join(pluginPath, 'resources/shared/lyric-prebake.js'), 'utf8'),
+        ]);
+        // 准备歌词页（注入媒体/歌词驱动并初始化 qqmCardVideo），同时拿到卡片尺寸视口
+        const prepared = await prepareLyricPage(page, timeline, { motion: motionScript, lyric: lyricScript });
+        client = prepared.client;
+        await client.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+        await page.exposeFunction('qqmSaveAsset', (name, b64) => {
+            const safe = path.basename(String(name));
+            fs.writeFileSync(path.join(assetDir, safe), Buffer.from(String(b64), 'base64'));
+            return true;
+        });
+        await page.evaluate(prebakeScript);
+        const beginInfo = await page.evaluate((opts) => window.qqmPrebakeBegin(opts), {
+            ...timeline,
+            duration: (Number(prepared.meta?.frames) || timeline.frames) / (Number(prepared.meta?.fps) || timeline.fps),
+            frames: Number(prepared.meta?.frames) || timeline.frames,
+            fps: Number(prepared.meta?.fps) || timeline.fps,
+        });
+        for (const job of beginInfo.jobs) {
+            if (Date.now() > deadline)
+                throw new Error('预烘焙超时');
+            const spec = await page.evaluate((id) => window.qqmPrebakePrepareJob(id), job.id);
+            const vw = Math.max(2, Math.round(spec.needViewport.width));
+            const vh = Math.max(2, Math.round(spec.needViewport.height));
+            await client.send('Emulation.setDeviceMetricsOverride', {
+                width: vw, height: vh, deviceScaleFactor: 1, mobile: false,
+            });
+            await page.evaluate(() => window.qqmPrebakeFlush());
+            const shot = await client.send('Page.captureScreenshot', {
+                format: 'png', fromSurface: true, captureBeyondViewport: false,
+                // 预烘焙截图只是中间素材（后续仍经 canvas 合成 PNG），开启快速编码省约 1.3s，像素无损
+                optimizeForSpeed: true,
+                clip: {
+                    x: Math.floor(spec.clip.x), y: Math.floor(spec.clip.y),
+                    width: Math.ceil(spec.clip.width), height: Math.ceil(spec.clip.height), scale: 1,
+                },
+            });
+            fs.writeFileSync(path.join(assetDir, job.file), Buffer.from(shot.data, 'base64'));
+        }
+        // 把需要 canvas 合成的原图以 base64 交给页面 canvas 处理（一次性批量传入）
+        const canvasInputs = {};
+        for (const file of fs.readdirSync(assetDir)) {
+            if (file.startsWith('raw_') || file === 'bg_base.png' || file === 'lyric_sheet.png' || file === 'overlay.png') {
+                canvasInputs[file] = fs.readFileSync(path.join(assetDir, file)).toString('base64');
+            }
+        }
+        plan = await page.evaluate((m) => window.qqmPrebakePhase2(m), canvasInputs);
+        if (!plan?.ok)
+            throw new Error('预烘焙未生成合成计划');
+        fs.writeFileSync(path.join(workDir, 'plan.json'), JSON.stringify(plan), 'utf8');
+        onStage?.('prebake-done', { ms: Date.now() - tStart, style: plan.style });
+        // 预烘焙结束：恢复截图背景色与视口覆盖，释放绑定与 CDP，尽量让 Chrome 空闲
+        try {
+            await client.send('Emulation.setDefaultBackgroundColorOverride', {});
+        }
+        catch { /* ignore */ }
+        try {
+            await client.send('Emulation.clearDeviceMetricsOverride');
+        }
+        catch { /* ignore */ }
+        try {
+            await page.removeExposedFunction?.('qqmSaveAsset');
+        }
+        catch { /* ignore */ }
+        detachClient(client);
+        client = null;
+        // 素材已全部落盘：切到空白页释放预烘焙 DOM / canvas，避免编码期间与 ffmpeg 争抢 2G 内存
+        try {
+            await page.goto('about:blank', { waitUntil: 'load', timeout: 15000 });
+        }
+        catch { /* ignore */ }
+        const fps = plan.fps;
+        const frames = plan.frames;
+        const duration = frames / fps;
+        const tier = planFastWorkers(frames);
+        onStage?.('tier', tier);
+        // 音频后台预编码（AAC 完成后混流只需 copy）
+        audioJob = (async () => {
+            let audioInfo = data?.videoAudio;
+            if (!audioInfo)
+                return null;
+            if (typeof audioInfo.promise?.then === 'function') {
+                const file = await Promise.resolve(audioInfo.promise).catch(() => null);
+                audioInfo = file ? { ...audioInfo, file } : { ...audioInfo, file: null };
+            }
+            if (!audioInfo?.file || !fs.existsSync(audioInfo.file))
+                return null;
+            const out = path.join(workDir, 'audio.m4a');
+            const start = Math.max(0, Number(audioInfo.start) || 0);
+            const fadeOut = Math.max(0, duration - 0.25).toFixed(2);
+            await runFfmpegProcess(encoder, [
+                '-y', '-nostdin', '-v', 'error',
+                '-ss', String(start), '-t', String(duration), '-i', audioInfo.file,
+                '-vn', '-c:a', 'aac', '-b:a', '96k',
+                '-af', `apad,afade=t=in:st=0:d=0.12,afade=t=out:st=${fadeOut}:d=0.25`,
+                '-t', String(duration), out,
+            ], { cwd: workDir, deadline });
+            return out;
+        })().catch(() => null); // async-ok: async IIFE 返回 Promise
+        const active = Math.min(tier.workers, frames);
+        const tasks = [];
+        const segments = [];
+        for (let w = 0; w < active; w++) {
+            const f0 = Math.floor((frames * w) / active);
+            const f1 = Math.floor((frames * (w + 1)) / active);
+            if (f1 <= f0)
+                continue;
+            const args = buildFastSegmentFilter(plan, { w, f0, f1, workDir }, tier);
+            segments.push(path.join(workDir, `seg-${String(w).padStart(2, '0')}.mp4`));
+            tasks.push((async () => {
+                const proc = spawn(encoder, args, { cwd: workDir, windowsHide: true });
+                segProcs.add(proc);
+                let stderr = '';
+                proc.stderr.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
+                const timer = setTimeout(() => {
+                    try {
+                        proc.kill('SIGKILL');
+                    }
+                    catch { /* ignore */ }
+                }, Math.max(1000, deadline - Date.now()));
+                timer.unref?.();
+                try {
+                    await new Promise((resolve, reject) => {
+                        proc.on('error', (e) => reject(e));
+                        proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`分段编码失败 (${code}): ${stderr.slice(-400)}`))));
+                    });
+                }
+                finally {
+                    clearTimeout(timer);
+                    segProcs.delete(proc);
+                }
+            })());
+        }
+        try {
+            await Promise.all(tasks);
+        }
+        catch (err) {
+            for (const p of segProcs) {
+                try {
+                    p.kill('SIGKILL');
+                }
+                catch { /* ignore */ }
+            }
+            throw err;
+        }
+        const audioPath = await audioJob;
+        await finishLyricVideo(encoder, segments, workDir, target, duration, audioPath);
+        if (!fs.existsSync(target) || !fs.statSync(target).size)
+            throw new Error('FFmpeg 未产出视频');
+        onStage?.('done', { totalMs: Date.now() - tStart, workers: tier.workers });
+        return target;
+    }
+    catch (err) {
+        for (const p of segProcs) {
+            try {
+                p.kill('SIGKILL');
+            }
+            catch { /* ignore */ }
+        }
+        try {
+            fs.unlinkSync(target);
+        }
+        catch { /* ignore */ }
+        // 预烘焙可能已改动主页面 DOM：如后续需要回退浏览器逐帧渲染，先重载干净 HTML 页
+        if (pageUrl) {
+            try {
+                await page.goto(pageUrl, { waitUntil: 'load', timeout: 60000 });
+                if (origViewport)
+                    await page.setViewport({ ...origViewport, deviceScaleFactor: 1 });
+                await page.evaluate(async () => {
+                    document.documentElement.style.margin = '0';
+                    document.body.style.margin = '0';
+                    try {
+                        await document.fonts?.ready;
+                    }
+                    catch { /* ignore */ }
+                });
+            }
+            catch {
+                /* 回退自身仍会报错并由上层兜底静态图 */
+            }
+        }
+        throw err;
+    }
+    finally {
+        detachClient(client);
+        for (const p of segProcs) {
+            try {
+                p.kill('SIGKILL');
+            }
+            catch { /* ignore */ }
+        }
+        if (process.env.QQM_VIDEO_KEEP_WORK) {
+            onStage?.('keep-work', { workDir });
+        }
+        else {
+            rm(workDir, { recursive: true, force: true }).catch(() => { }); // async-ok: fs.promises.rm 返回 Promise
+        }
+    }
+}
+/**
+ * 歌词播放器卡：按歌词时间轴逐帧驱动进度条、时间、媒体动画与歌词逐字高亮。
+ * 逐帧截图是主要耗时，因此把整首时间轴按帧区间分给多个独立浏览器 worker 并行渲染，
+ * 每个 worker 连续渲染一段并直接管道送进自己的 FFmpeg 编码成分段，
+ * 全部完成后再流拷贝拼接并混入预编码音频，避免分块同步等待与单管道写入瓶颈。
+ */
+export async function recordLyricVideoBrowser(page, target, data = {}, { launchWorker = null } = {}) {
+    // 音频后台下载完成后会补做声学分析；用有界等待拿到真实强度曲线/高潮点与修正情绪，
+    // 超时就用纯歌词情绪继续，避免拖慢首帧渲染。
+    let enriched = data;
+    const analysis = data?.videoAudio?.analysis;
+    if (analysis && typeof analysis.then === 'function') {
+        const result = await Promise.race([
+            Promise.resolve(analysis).catch(() => null),
+            new Promise((resolve) => {
+                const timer = setTimeout(() => resolve(null), 2500);
+                timer.unref?.();
+            }),
+        ]);
+        if (result) {
+            enriched = {
+                ...data,
+                ...(result.mood
+                    ? { videoMood: result.mood, videoIntensity: result.intensity, videoHighPoints: result.highPoints }
+                    : {}),
+                videoChorus: Array.isArray(result.chorus) ? result.chorus : null,
+            };
+        }
+    }
+    const envFps = Number(process.env.QQM_VIDEO_FPS);
+    const timeline = buildLyricTimeline(enriched, Number.isFinite(envFps) && envFps >= 10 && envFps <= 30 ? { fps: Math.round(envFps) } : undefined);
+    const encoder = await findEncoder();
+    const deadline = Date.now() + 900000;
+    const created = [];
+    const prepared = [];
+    const lyricEncoders = [];
+    let workDirPath = null;
+    let audioProc = null;
+    try {
+        const [motionScript, lyricScript] = await Promise.all([
+            readFile(path.join(pluginPath, 'resources/shared/media-motion.js'), 'utf8'),
+            readFile(path.join(pluginPath, 'resources/shared/lyric-video.js'), 'utf8'),
+        ]);
+        const scripts = { motion: motionScript, lyric: lyricScript };
+        const framesGuess = Math.max(1, timeline.frames);
+        const cores = os.cpus()?.length || 4;
+        // 截图以延迟为主、CPU 占用不高，实测 8 worker 比 4 worker 快 16%~25%；
+        // 每个 worker 至少分到约 75 帧（3.75 秒）才划算，并按可用内存（每浏览器约 0.7GB）限流。
+        const requested = Number(process.env.QQM_VIDEO_WORKERS) || 8;
+        const memCap = availableMemoryMb();
+        const frameCap = Math.max(1, Math.floor(framesGuess / 75));
+        const desired = Math.max(1, Math.min(requested, Math.max(1, Math.ceil(cores / 2)), frameCap, memCap ? Math.max(1, Math.floor(memCap / 700)) : requested));
+        const workers = framesGuess < 16 ? 1 : Math.min(desired, framesGuess);
+        // 同一浏览器里的后台标签页会被节流甚至冻结，并行 worker 必须各开一个独立浏览器
+        const canSpawn = typeof launchWorker === 'function' && typeof page.url === 'function';
+        const count = workers > 1 && canSpawn ? workers : 1;
+        let resolveBake;
+        const bakeReady = new Promise((resolve) => { resolveBake = resolve; });
+        const first = prepareLyricPage(page, timeline, scripts).then(async (item) => {
+            prepared.push(item);
+            resolveBake(await bakeFlow(page, item.client).catch(() => null));
+            return item;
+        }, (err) => {
+            resolveBake(null);
+            throw err;
+        });
+        const tasks = [first];
+        for (let i = 1; i < count; i++) {
+            tasks.push(Promise.resolve()
+                .then(() => launchWorker())
+                .then((worker) => {
+                created.push(worker);
+                return openExtraLyricPage(worker, page.url());
+            })
+                .then((extra) => prepareLyricPage(extra, timeline, scripts))
+                .then(async (item) => {
+                prepared.push(item);
+                const baked = await bakeReady;
+                if (baked)
+                    await installBakedFlow(item.page, baked);
+                return item;
+            }));
+        }
+        const ready = await Promise.all(tasks);
+        const meta = ready[0].meta;
+        const frames = Math.max(1, Number(meta?.frames) || timeline.frames);
+        const fps = Number(meta?.fps) || timeline.fps;
+        const duration = frames / fps;
+        const active = Math.min(count, frames);
+        workDirPath = await mkdtemp(path.join(path.dirname(target), 'qqm-video-'));
+        // 音频后台下载并预编码（AAC 编码约 6 秒），与逐帧渲染并行，收尾只做流拷贝拼接
+        const audioJob = (async () => {
+            let audioInfo = data?.videoAudio;
+            if (!audioInfo)
+                return null;
+            if (typeof audioInfo.promise?.then === 'function') {
+                const file = await Promise.resolve(audioInfo.promise).catch(() => null);
+                audioInfo = file ? { ...audioInfo, file } : { ...audioInfo, file: null };
+            }
+            if (!audioInfo?.file || !fs.existsSync(audioInfo.file))
+                return null;
+            const out = path.join(workDirPath, 'audio.m4a');
+            const start = Math.max(0, Number(audioInfo.start) || 0);
+            const fadeOut = Math.max(0, duration - 0.25).toFixed(2);
+            await new Promise((resolve, reject) => {
+                const proc = spawn(encoder, [
+                    '-y', '-nostdin', '-v', 'error',
+                    '-ss', String(start), '-t', String(duration), '-i', audioInfo.file,
+                    '-vn', '-c:a', 'aac', '-b:a', '96k',
+                    '-af', `apad,afade=t=in:st=0:d=0.12,afade=t=out:st=${fadeOut}:d=0.25`,
+                    '-t', String(duration), out,
+                ], { windowsHide: true });
+                audioProc = proc;
+                let err = '';
+                proc.stderr.on('data', (chunk) => { err += String(chunk); });
+                proc.on('error', reject);
+                proc.on('close', (code) => {
+                    if (code === 0 && fs.existsSync(out))
+                        resolve();
+                    else
+                        reject(new Error(`音频编码失败 (${code}): ${err.trim().slice(-200)}`));
+                });
+            });
+            return out;
+        })().catch(() => null); // async-ok: async IIFE 返回 Promise
+        // 每个 worker 连续渲染自己的帧区间并直接编码成独立分段，避免分块同步等待
+        const segments = [];
+        const renderTasks = [];
+        for (let w = 0; w < active; w++) {
+            const from = Math.floor((frames * w) / active);
+            const to = Math.floor((frames * (w + 1)) / active);
+            if (to <= from)
+                continue;
+            const segPath = path.join(workDirPath, `segment-${String(w).padStart(2, '0')}.mp4`);
+            segments.push(segPath);
+            const segDuration = (to - from) / fps;
+            const segEncoder = startLyricEncoder(encoder, fps, segDuration, { args: ['-an'], duration: segDuration }, segPath);
+            lyricEncoders.push(segEncoder);
+            const { page: workerPage, client } = ready[w];
+            renderTasks.push((async () => {
+                for (let index = from; index < to; index++) {
+                    if (Date.now() > deadline)
+                        throw new Error('歌词视频渲染超时');
+                    await workerPage.evaluate((frame) => window.qqmCardVideoFrame(frame), index);
+                    const { data: shot } = await client.send('Page.captureScreenshot', {
+                        format: 'jpeg',
+                        quality: 82,
+                        fromSurface: true,
+                        captureBeyondViewport: false,
+                        // 快速 JPEG 编码：输出体积与 PSNR 与默认编码一致，仅编码更快
+                        optimizeForSpeed: true,
+                    });
+                    await segEncoder.write(Buffer.from(shot, 'base64'));
+                }
+                await segEncoder.end();
+            })());
+        }
+        try {
+            await Promise.all(renderTasks);
+        }
+        catch (err) {
+            for (const enc of lyricEncoders)
+                enc.abort();
+            throw err;
+        }
+        const audioPath = await audioJob;
+        await finishLyricVideo(encoder, segments, workDirPath, target, duration, audioPath);
+        if (!fs.existsSync(target) || !fs.statSync(target).size)
+            throw new Error('FFmpeg 未产出视频');
+        return target;
+    }
+    finally {
+        for (const enc of lyricEncoders) {
+            try {
+                enc.abort();
+            }
+            catch { /* ignore */ }
+        }
+        try {
+            audioProc?.kill('SIGKILL');
+        }
+        catch { /* ignore */ }
+        // 不等待 CDP detach / 浏览器优雅退出：页面马上会关，worker 直接结束子进程
+        for (const item of prepared)
+            detachClient(item.client);
+        for (const worker of created) {
+            try {
+                Promise.resolve(worker.close?.()).catch(() => { });
+            }
+            catch { /* ignore */ }
+        }
+        if (workDirPath) {
+            // Windows 杀毒扫描新视频文件时删除分段目录可能耗时 1~2 秒，放到后台清理
+            rm(workDirPath, { recursive: true, force: true }).catch(() => { }); // async-ok: fs.promises.rm 返回 Promise
+        }
+    }
+}
+/** 列表/详情卡：用共享 media-motion.js 图集驱动唱片/磁带开合与旋转，编码为约 3 秒 MP4。 */
+export async function recordMotionVideo(page, target, data = {}) {
+    const encoder = await findEncoder();
+    const deadline = Date.now() + 60000;
+    const cwd = await mkdtemp(path.join(tmpdir(), 'qqm-motion-video-'));
+    let client = null;
+    try {
+        await page.setViewport({ ...page.viewport(), deviceScaleFactor: 1 });
+        const script = await readFile(path.join(pluginPath, 'resources/shared/media-motion.js'), 'utf8');
+        const region = await page.evaluate(script);
+        if (!region)
+            throw new Error('卡片没有可动画的媒体部件');
+        const { x, y, w, h, cols, rows, base } = region;
+        const batch = cols * rows;
+        client = await cdpClient(page);
+        const capture = async (clip, file) => {
+            if (Date.now() > deadline)
+                throw new Error('视频截图超时');
+            const { data } = await client.send('Page.captureScreenshot', {
+                clip,
+                format: 'png',
+                captureBeyondViewport: file === 'base.png',
+                optimizeForSpeed: true,
+            });
+            await writeFile(path.join(cwd, file), Buffer.from(data, 'base64'));
+            return data;
+        };
+        const png = await capture(base, 'base.png');
+        await page.evaluate((data) => window.qqmAtlas(data), png);
+        const area = { x: 0, y: 0, width: w * cols, height: h * rows, scale: 1 };
+        await client.send('Emulation.setDeviceMetricsOverride', {
+            width: area.width,
+            height: area.height,
+            deviceScaleFactor: 1,
+            mobile: false,
+        });
+        for (let i = 0; i < 60 / batch; i++) {
+            await page.evaluate((offset) => window.qqmBatch(offset), i * batch);
+            await capture(area, `${i}.png`);
+        }
+        const graph = '[0:v]format=yuv420p,loop=loop=-1:size=1:start=0[bg];' +
+            `[1:v]untile=${cols}x${rows}[motion];[bg][motion]overlay=${x}:${y}:shortest=1,` +
+            'crop=trunc(iw/2)*2:trunc(ih/2)*2[vout]';
+        const audio = audioInputArgs(data?.videoAudio, 3, '[vout]');
+        await run(encoder, [
+            '-nostdin', '-v', 'error', '-filter_complex_threads', '2',
+            '-framerate', '20', '-i', 'base.png', '-framerate', '20/' + batch, '-i', '%d.png',
+            ...audio.args,
+            '-filter_complex', graph, '-frames:v', '60', '-c:v', 'libx264', '-threads', '2',
+            '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-crf', '16', '-t', '3',
+            '-movflags', '+faststart', target,
+        ], { cwd, windowsHide: true, timeout: Math.max(1000, deadline - Date.now()) });
+        if (!fs.existsSync(target) || !fs.statSync(target).size)
+            throw new Error('FFmpeg 未产出视频');
+        return target;
+    }
+    finally {
+        await detachClient(client);
+        rm(cwd, { recursive: true, force: true }).catch(() => { }); // async-ok: fs.promises.rm 返回 Promise
+    }
+}
+export async function recordLyricVideo(page, target, data = {}, { launchWorker = null } = {}) {
+    const engine = String(process.env.QQM_VIDEO_ENGINE || 'auto').toLowerCase();
+    const debug = Boolean(process.env.QQM_VIDEO_DEBUG);
+    if (engine !== 'browser') {
+        try {
+            return await recordLyricVideoFast(page, target, data, {
+                onStage: (stage, info) => {
+                    if (debug)
+                        console.info('[qqmusic] fast lyric video stage', stage, JSON.stringify(info || {}));
+                },
+            });
+        }
+        catch (err) {
+            if (debug)
+                console.warn('[qqmusic] 纯 ffmpeg 歌词视频失败，回退浏览器逐帧管线:', err?.message || err);
+            try {
+                fs.unlinkSync(target);
+            }
+            catch { /* ignore */ }
+        }
+    }
+    return recordLyricVideoBrowser(page, target, data, { launchWorker });
+}
+export async function recordCardVideo(page, target, { card = '', data = null, launchWorker = null } = {}) {
+    return card === 'qqmusic-player'
+        ? recordLyricVideo(page, target, data || {}, { launchWorker })
+        : recordMotionVideo(page, target, data || {});
+}
+//# sourceMappingURL=motion-video.js.map

@@ -104,7 +104,9 @@
     const wave = Math.sin(2*Math.PI*t)
     // Open once. The printed disc turns under a stationary retaining hub.
     const open = ramp(.02,.46)
-    const disc = 360*ramp(.12,59/60)
+    const discOpen = ramp(.12,59/60)
+    // CD 盒打开后光盘持续匀速旋转（与黑胶 1 圈/秒一致），不再转一圈就停
+    const disc = 360*(t <= 59/60 ? discOpen : 1 + (t-59/60)/.47)
     const hinge = 169*open
     // Reframe only as the lid extends beyond the hinge.
     const extension = ease((open-.28)/.59)
@@ -180,5 +182,8 @@
     // Let Chromium commit every tile, including offscreen composited layers.
     await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
   }
+  // Standalone video cards reuse the same opening/playing timeline on the live card.
+  window.qqmMotionRoot = card
+  window.qqmPaintIntro = (root,t) => paint(root,t)
   return {x,y,w,h,cols,rows,base:{x:rect.left+scrollX,y:rect.top+scrollY,width,height,scale:1}}
 })()
