@@ -28,3 +28,87 @@ class MotionPhotoTests(unittest.TestCase):
         self.assertEqual(Image.open(BytesIO(result)).tobytes(), Image.open(BytesIO(jpg)).tobytes())
         with self.assertRaises(ValueError):
             pack(jpg, b"")
+
+
+class LyricVideoTests(unittest.TestCase):
+    def test_video_mode_only_for_player(self):
+        for mode in ("video", "mp4", "VIDEO", "motion", "live", "实况", True):
+            self.assertEqual(main.card_video_mode("qqmusic-player", {"cardOutputMode": mode}), "video", mode)
+            self.assertEqual(main.card_video_mode("qqmusic-detail", {"cardOutputMode": mode}), "", mode)
+            self.assertEqual(main.card_video_mode("list", {"cardOutputMode": mode}), "", mode)
+        self.assertEqual(main.card_video_mode("qqmusic-player", {"cardOutputMode": False}), "")
+        self.assertEqual(main.card_video_mode("qqmusic-player", {"cardOutputMode": "static"}), "")
+        self.assertEqual(
+            main.card_video_mode("qqmusic-player", {"cardOutputMode": "video", "renderEngine": "pillow"}), ""
+        )
+        # 列表/详情卡仍走实况照片
+        self.assertTrue(main.motion_enabled("qqmusic-detail", {"cardOutputMode": True}))
+        self.assertTrue(main.motion_enabled("qqmusic-player", {"cardOutputMode": True}))
+
+    def test_lyric_timeline_real_time_window_and_analysis_fields(self):
+        import astrbot_plugin_qqmusic.motion_photo as mp
+
+        timeline = mp.build_lyric_timeline({
+            "interval": 180, "pageStart": 10, "pageEnd": 60,
+            "videoStart": 12.0,
+            "videoMood": {"key": "happy", "chips": [{"key": "happy"}]},
+            "videoWords": [{"text": "第一句", "time": 12, "chars": [{"text": "第", "time": 12}]}],
+            "videoChorus": [{"start": 48, "end": 62, "peak": 55, "strength": 0.48}],
+            "columns": [[{"text": "第一句", "time": 12}, {"text": "第二句", "time": 25}]],
+        })
+        self.assertEqual((timeline["start"], timeline["end"], timeline["total"]), (12.0, 60.0, 180.0))
+        self.assertEqual((timeline["duration"], timeline["frames"]), (48.0, 960))
+
+        capped = mp.build_lyric_timeline({"interval": 1200, "pageStart": 0, "pageEnd": 1200, "columns": [[{"text": "一句", "time": 0}]]})
+        self.assertEqual((capped["end"], capped["duration"], capped["frames"]), (600.0, 600.0, 12000))
+        self.assertEqual(timeline["mood"]["key"], "happy")
+        self.assertEqual(timeline["words"][0]["chars"][0]["text"], "第")
+        self.assertEqual(timeline["chorus"][0]["start"], 48)
+
+        short = mp.build_lyric_timeline({"interval": 20, "pageStart": 5, "pageEnd": 7, "columns": [[{"text": "一句", "time": 5}]]})
+        self.assertEqual((short["duration"], short["frames"]), (3.0, 60))
+
+    def test_qrc_parse_and_translation(self):
+        import base64
+        from astrbot_plugin_qqmusic.qrc import parse_qrc, parse_trans_lrc
+
+        raw = (
+            '<QrcInfos><LyricInfo LyricContent="'
+            '[0,1500]晴(0,160)天(160,160) - (320,160)周(480,160)杰(640,160)伦(800,160)\n'
+            '[1500,2000]故(1500,200)事(1700,200)的(1900,200)小(2100,200)黄(2300,200)花(2500,200)'
+            '"/></QrcInfos>'
+        )
+        parsed = parse_qrc(raw)
+        self.assertTrue(parsed["enhanced"])
+        self.assertEqual([row["text"] for row in parsed["rows"]], ["晴天 - 周杰伦", "故事的小黄花"])
+        self.assertAlmostEqual(parsed["rows"][1]["chars"][0]["end"], 1.7)
+
+        lrc = base64.b64encode("[00:01.50]Story of little yellow flower\n[00:03.00]//".encode()).decode()
+        self.assertEqual(parse_trans_lrc(lrc), [{"time": 1.5, "text": "Story of little yellow flower"}])
+        self.assertIsNone(parse_trans_lrc("not base64 lrc"))
+
+    def test_translation_attach_and_video_window_start(self):
+        from astrbot_plugin_qqmusic.lyric_layout import (
+            attach_translations, player_pages, video_window_start,
+        )
+
+        pages = list(player_pages(
+            {"songName": "Lovesong", "interval": 120},
+            "[00:00.00]Lovesong - Adele\n[00:04.00]作词：Someone\n[00:08.00]You make me feel like\n[00:12.00]I am home",
+        ))
+        page = pages[0]
+        self.assertEqual(video_window_start(page, {"songName": "Lovesong"}), 8.0)
+        attach_translations(pages, [
+            {"time": 8.0, "text": "你让我感觉"},
+            {"time": 12.0, "text": "我回到了家"},
+        ])
+        rows = [row for column in page["columns"] for row in column]
+        by_text = {row["text"]: row for row in rows}
+        self.assertEqual(by_text["You make me feel like"].get("trans"), "你让我感觉")
+        self.assertEqual(by_text["I am home"].get("trans"), "我回到了家")
+        self.assertNotIn("trans", by_text["Lovesong - Adele"])
+
+        # 中文歌不显示翻译
+        cn_pages = list(player_pages({"songName": "晴天", "interval": 120}, "[00:08.00]故事的小黄花"))
+        attach_translations(cn_pages, [{"time": 8.0, "text": "The little yellow flower"}])
+        self.assertNotIn("trans", cn_pages[0]["columns"][0][0])

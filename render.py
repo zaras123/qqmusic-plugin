@@ -541,6 +541,22 @@ async def _wait_frames(page, count: int = 2, timeout_ms: int = 1000) -> None:
     await page.evaluate(_WAIT_FRAMES_JS, [count, timeout_ms])
 
 
+_closing_contexts: set = set()
+
+
+def _close_context_soon(context) -> None:
+    """后台关闭页面上下文：共享浏览器下 context.close 偶发耗时数百毫秒，不阻塞交付。"""
+    async def _close():
+        try:
+            await asyncio.wait_for(context.close(), timeout=10)
+        except Exception:  # noqa: BLE001
+            pass
+
+    task = asyncio.create_task(_close())
+    _closing_contexts.add(task)
+    task.add_done_callback(_closing_contexts.discard)
+
+
 class _BrowserHost:
     """常驻 Chromium；浏览器/依赖不可用时短路，后续直接走 Pillow。"""
 
@@ -548,6 +564,7 @@ class _BrowserHost:
         self._lock = asyncio.Lock()
         self._playwright = None
         self._browser = None
+        self._launch_kwargs = None
         self._failed = False
         self._retry_at = 0.0
         self._hint_logged = False
@@ -618,6 +635,7 @@ class _BrowserHost:
                         continue
                     self._playwright = playwright
                     self._browser = browser
+                    self._launch_kwargs = kwargs
                     logger.info(
                         "[qqmusic] 卡片渲染已启用 Chromium（主题模板与 Yunzai/Karin 同源）"
                     )
@@ -641,10 +659,22 @@ class _BrowserHost:
                         pass
                 return None
 
+    async def new_browser(self):
+        """启动一个独立 Chromium 供歌词视频并行渲染，避免后台标签页被节流。"""
+        if self._playwright is None or self._launch_kwargs is None:
+            return None
+        try:
+            return await self._playwright.chromium.launch(
+                headless=True, args=_CHROME_ARGS, **self._launch_kwargs
+            )
+        except Exception:  # noqa: BLE001
+            return None
+
     async def close(self) -> None:
         browser, playwright = self._browser, self._playwright
         self._browser = None
         self._playwright = None
+        self._launch_kwargs = None
         if browser is not None:
             try:
                 await browser.close()
@@ -706,6 +736,28 @@ def motion_enabled(kind, cfg):
     )
 
 
+def card_video_mode(kind, cfg):
+    """歌词播放器卡在动效模式下输出带音频的 MP4 视频；其余卡片保持实况照片。"""
+    cfg = cfg or {}
+    if (
+        str(cfg.get("renderEngine", "html")).strip().lower() == "pillow"
+        or kind.removeprefix("qqmusic-") != "player"
+    ):
+        return ""
+    mode = cfg.get("cardOutputMode")
+    if mode is True:
+        return "video"
+    if isinstance(mode, str) and mode.strip().lower() in (
+        "video", "mp4", "motion", "live", "实况", "实况照片", "动图"
+    ):
+        return "video"
+    return ""
+
+
+def video_enabled(kind, cfg):
+    return card_video_mode(kind, cfg) == "video"
+
+
 class Renderer:
     def __init__(self):
         self._limit = asyncio.Semaphore(2)
@@ -721,19 +773,35 @@ class Renderer:
                 raise RuntimeError("绘图组件已关闭")
             cfg = cfg or {}
             target = Path(target)
+            mode = card_video_mode(kind, cfg)
+            video_target = target if mode == "video" else None
+            image_target = (
+                target.with_suffix(".png" if cfg.get("imageFormat") == "png" else ".jpg")
+                if video_target else target
+            )
+
+            def cleanup():
+                target.unlink(missing_ok=True)
+                if image_target != target:
+                    image_target.unlink(missing_ok=True)
+
             engine = str(cfg.get("renderEngine") or "html").strip().lower()
             if engine != "pillow":
                 job = asyncio.create_task(
-                    self._render_html(kind, data, str(target), cfg)
+                    self._render_html(
+                        kind, data, str(image_target), cfg,
+                        str(video_target) if video_target else "",
+                    )
                 )
                 self._active.add(job)
                 job.add_done_callback(self._active.discard)
                 try:
-                    if await asyncio.shield(job):
-                        return
+                    done = await asyncio.shield(job)
+                    if done:
+                        return Path(done)
                 except asyncio.CancelledError:
                     await asyncio.gather(job, return_exceptions=True)
-                    target.unlink(missing_ok=True)
+                    cleanup()
                     raise
                 except Exception as exc:  # noqa: BLE001
                     if not self._fallback_logged:
@@ -741,20 +809,21 @@ class Renderer:
                         logger.warning(
                             f"[qqmusic] HTML 卡片渲染失败（{type(exc).__name__}: {exc}），回退 Pillow"
                         )
-                if not target.exists() and not self._fallback_logged:
+                if not image_target.exists() and not target.exists() and not self._fallback_logged:
                     self._fallback_logged = True
                     logger.warning("[qqmusic] HTML 卡片渲染未产出文件，回退 Pillow")
 
             card = describe(kind, data)
-            job = asyncio.create_task(self._render_pillow(card, str(target), cfg, data if kind.removeprefix("qqmusic-") == "player" else None))
+            job = asyncio.create_task(self._render_pillow(card, str(image_target), cfg, data if kind.removeprefix("qqmusic-") == "player" else None))
             self._active.add(job)
             job.add_done_callback(self._active.discard)
             try:
                 await asyncio.shield(job)
             except asyncio.CancelledError:
                 await asyncio.gather(job, return_exceptions=True)
-                target.unlink(missing_ok=True)
+                cleanup()
                 raise
+            return image_target
 
     async def _render_pillow(self, card, target, cfg, player_data=None):
         if player_data is not None:
@@ -769,7 +838,7 @@ class Renderer:
 
     # ────────── Chromium 截图主路径 ──────────
 
-    async def _render_html(self, kind, data, target: str, cfg: dict) -> bool:
+    async def _render_html(self, kind, data, target: str, cfg: dict, video_target: str = "") -> str | bool:
         browser = await self._host.get()
         if browser is None:
             return False
@@ -793,15 +862,23 @@ class Renderer:
             logger.warning(f"[qqmusic] 读取卡片模板失败: {exc}")
             return False
         res_url = RESOURCES.as_uri().rstrip("/") + "/"
-        motion = motion_enabled(card, cfg) and target.lower().endswith(".jpg")
+        motion = not video_target and motion_enabled(card, cfg) and target.lower().endswith(".jpg")
         try:
             box = await self._capture(
-                browser, 3, tpl_path, source, runtime, data, theme, res_url, target, motion
+                browser, 3, tpl_path, source, runtime, data, theme, res_url, target,
+                motion, video_target,
             )
-            return bool(box) and Path(target).is_file()
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             Path(target).unlink(missing_ok=True)
+            if video_target:
+                Path(video_target).unlink(missing_ok=True)
             raise
+        if not box:
+            return False
+        if video_target and Path(video_target).is_file():
+            Path(target).unlink(missing_ok=True)
+            return video_target
+        return target if Path(target).is_file() else False
 
     async def _capture(
         self,
@@ -815,7 +892,12 @@ class Renderer:
         res_url: str,
         target: str,
         motion: bool = False,
+        video_target: str = "",
     ):
+        # 以 "_" 开头的键是 Python 侧的运行期数据（音频任务、逐字歌词等），不进入模板上下文
+        clean = {key: value for key, value in data.items() if not str(key).startswith("_")}
+        extra = {key: value for key, value in data.items() if str(key).startswith("_")}
+        data = clean
         width = max(920, min(1760, int(data.get("cardWidth") or 920))) if tpl_path.name == "qqmusic-player.html" else theme.viewport_width
         context = await browser.new_context(
             viewport={"width": width, "height": 2200},
@@ -826,6 +908,16 @@ class Renderer:
         try:
             await page.goto(tpl_path.as_uri(), wait_until="load", timeout=60000)
             await page.add_script_tag(content=runtime)
+            if tpl_path.name == "qqmusic-player.html" and extra.get("_videoMode"):
+                align_path = RESOURCES / "shared" / "lyric-analysis.js"
+                if align_path.is_file():
+                    align_js = await asyncio.to_thread(self._text_cache.read, align_path)
+                    await page.add_script_tag(content=align_js)
+                    mood = await page.evaluate(
+                        "text => window.qqmLyricMood(text)", str(extra.get("_videoText") or "")
+                    )
+                    if isinstance(mood, dict):
+                        data["videoMood"] = mood
             html = await page.evaluate(
                 "([source, data]) => template.render(source, {data})", [source, data]
             )
@@ -879,33 +971,66 @@ class Renderer:
 
             # Choose the final DPR before encoding. Reuse the loaded fonts and covers.
             suffix = Path(target).suffix.lower()
-            if dpr == 3 and box["width"] * box["height"] * 9 > CARD_PIXEL_BUDGET:
-                session = await context.new_cdp_session(page)
-                await session.send("Emulation.setDeviceMetricsOverride", {
-                    **page.viewport_size, "deviceScaleFactor": 2, "mobile": False,
-                })
-                options = {"format": "png"} if suffix == ".png" else {
-                    "format": "jpeg", "quality": IMAGE_QUALITY,
-                }
-                shot = await session.send("Page.captureScreenshot", {
-                    **options, "captureBeyondViewport": True,
-                    "clip": {**box, "scale": 1, "width": math.ceil(box["width"]),
-                             "height": math.ceil(box["height"])},
-                })
-                Path(target).write_bytes(base64.b64decode(shot["data"]))
-                await session.detach()
-            elif suffix == ".png":
-                await element.screenshot(
-                    path=target, type="png", omit_background=False
-                )
-            else:
-                await element.screenshot(
-                    path=target,
-                    type="jpeg",
-                    quality=IMAGE_QUALITY,
-                    omit_background=False,
-                )
-            if motion:
+
+            async def capture_still():
+                if dpr == 3 and box["width"] * box["height"] * 9 > CARD_PIXEL_BUDGET:
+                    session = await context.new_cdp_session(page)
+                    await session.send("Emulation.setDeviceMetricsOverride", {
+                        **page.viewport_size, "deviceScaleFactor": 2, "mobile": False,
+                    })
+                    options = {"format": "png"} if suffix == ".png" else {
+                        "format": "jpeg", "quality": IMAGE_QUALITY,
+                    }
+                    shot = await session.send("Page.captureScreenshot", {
+                        **options, "captureBeyondViewport": True,
+                        "clip": {**box, "scale": 1, "width": math.ceil(box["width"]),
+                                 "height": math.ceil(box["height"])},
+                    })
+                    Path(target).write_bytes(base64.b64decode(shot["data"]))
+                    await session.detach()
+                elif suffix == ".png":
+                    await element.screenshot(
+                        path=target, type="png", omit_background=False
+                    )
+                else:
+                    await element.screenshot(
+                        path=target,
+                        type="jpeg",
+                        quality=IMAGE_QUALITY,
+                        omit_background=False,
+                    )
+
+            # 视频模式只在视频失败时才需要静态照片作为回退，成功时无需白截一张
+            if not video_target:
+                await capture_still()
+            if video_target:
+                try:
+                    from .motion_photo import record
+                    player = tpl_path.name == "qqmusic-player.html"
+                    video_extra = {
+                        **extra,
+                        "_launchWorker": self._host.new_browser,
+                        "_colorScheme": "dark" if theme.dark else "light",
+                    }
+                    await asyncio.wait_for(
+                        record(
+                            page,
+                            Path(video_target),
+                            data if player else None,
+                            video_extra if player else None,
+                        ),
+                        timeout=900 if player else 30,
+                    )
+                    if not Path(video_target).is_file():
+                        raise RuntimeError("未产出视频文件")
+                except Exception as exc:
+                    Path(video_target).unlink(missing_ok=True)
+                    logger.warning(f"[qqmusic] MP4 视频生成失败，回退静态照片: {type(exc).__name__}: {exc}")
+                    try:
+                        await capture_still()
+                    except Exception:  # noqa: BLE001
+                        pass
+            elif motion:
                 try:
                     from .motion_photo import animate
                     await asyncio.wait_for(animate(page, Path(target)), timeout=20)
@@ -913,10 +1038,7 @@ class Renderer:
                     logger.warning(f"[qqmusic] 实况生成失败，保留静态照片: {type(exc).__name__}: {exc}")
             return (box["width"], box["height"])
         finally:
-            try:
-                await context.close()
-            except Exception:  # noqa: BLE001
-                pass
+            _close_context_soon(context)
 
     async def close(self):
         self._closed = True

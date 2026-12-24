@@ -317,8 +317,8 @@
   },
   "cardOutputMode": {
     "type": "bool",
-    "description": "实况照片",
-    "hint": "默认关闭，关闭时发送静态照片。开启需 HTML 渲染和支持 libx264 的 FFmpeg；生成失败回退静态照片，聊天平台压缩可能丢失动效。",
+    "description": "实况照片 / 歌词视频",
+    "hint": "默认关闭，关闭时发送静态照片。开启需 HTML 渲染和支持 libx264/aac 的 FFmpeg；歌词播放器卡输出带原曲音频的 MP4 视频（情绪标签、情绪色进度条与全曲副歌高亮带、QRC 逐字高亮、外语歌小字翻译、黑胶/CD/磁带开启动效），列表/详情卡输出实况照片；生成失败回退静态照片，聊天平台压缩可能丢失动效。",
     "default": false
   },
   "renderPlayerCard": {

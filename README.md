@@ -94,3 +94,7 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 已在 Python 3.12.13、AstrBot 4.29.4 上通过本地回归。安装包解压后验证了真实框架加载、重载、帮助图片和后台更新日志。适配器测试使用模拟事件验证消息组件和降级，**未逐平台验收真实账号扫码和语音、视频、文件实发**。
 
 发版时，在 [CHANGELOG.md](CHANGELOG.md) 增加 `## vX.Y.Z` 版本标题和简要变更，并同步 [metadata.yaml](metadata.yaml) 的版本号与功能描述。运行 `python scripts/package_astrbot.py` 校验后生成安装包。
+
+## 多音源功能接入
+
+网易云、酷狗浏览与三音源 MV 的指令和边界见 [功能说明](docs/platform-features.md)。需同步更新配套 API。
