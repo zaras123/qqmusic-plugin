@@ -2,6 +2,10 @@
 
 这里只记录 AstrBot 分支的版本；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.7
+
+- 修复审核问题：`motion_photo.py` 的日志记录器改为从 `astrbot.api` 导入（`from astrbot.api import logger`），不再使用 Python 内置 logging 自行创建 logger。
+
 ## v2.2.6
 
 - 歌词视频卡片升级为整首完整歌词视频（上限 600 秒）：整首原曲混流，进度条、播放时间与逐字高亮和歌曲 1:1 同步；逐字时间优先取 QRC 官方字级时间，其次取增强 LRC 的显式时间戳，否则按音频起音对齐每个字（低置信度退化为整行高亮）。
