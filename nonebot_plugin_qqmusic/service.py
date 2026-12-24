@@ -571,6 +571,48 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             await self._reply(event, f"播放失败：{err}")
         event.stop_event()
 
+    async def _prepare_player_audio(self, song, event):
+        """下载歌词视频卡用的音频（128k 即可），失败返回 None 走无声视频。"""
+        from .delivery import download_audio, get_temp_dir
+
+        songmid = str(song.get("songmid") or "")
+        library_id = str(song.get("libraryId") or "")
+        if not songmid and not library_id:
+            return None
+        try:
+            play = await asyncio.wait_for(
+                self._api.song_url_best(
+                    songmid,
+                    quality="128",
+                    media_id=song.get("media_mid") or songmid,
+                    fallback=True,
+                    user_key=self._user_key(event),
+                    source=song_source(song),
+                    library_id=library_id,
+                ),
+                12,
+            )
+            url = play.get("url")
+            if not url:
+                return None
+            dl = await asyncio.wait_for(
+                download_audio(
+                    url,
+                    get_temp_dir(self._cfg(), PLUGIN_DIR),
+                    "qqmv",
+                    20000,
+                    str(play.get("quality") or ""),
+                    self._user_key(event),
+                    client=self._api,
+                ),
+                25,
+            )
+            path = (dl or {}).get("filePath")
+            return path if path and Path(path).is_file() else None
+        except Exception as exc:  # noqa: BLE001
+            self._log_warn(f"视频卡片音频准备失败，按无声视频生成（{type(exc).__name__}）")
+            return None
+
     async def _send_player(self, event, song):
         if not self._cfg().get("renderPlayerCard", True) or getattr(event, "qqmusic_mcp", False):
             return
@@ -582,10 +624,76 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                     raw = (result or {}).get("lyric") or ""
                 except Exception:
                     pass  # 无歌词时仍展示封面与播放信息
-            for page in player_pages(song, raw):
-                path = await self._render_card(event, page, "qqmusic-player")
-                if path:
-                    await self._send_card_media(event, path)
+            pages = list(player_pages(song, raw))
+            cfg = self._cfg()
+            video = card_video_mode("qqmusic-player", cfg) == "video" and bool(pages)
+            audio_task = None
+            if video:
+                from .lyric_layout import attach_translations, video_window_start
+                from .qrc import fetch_qrc
+
+                songmid = str(song.get("songmid") or song.get("media_mid") or "")
+                meta = None
+                try:
+                    meta = await fetch_qrc(songmid, timeout=2.6)
+                except Exception:  # noqa: BLE001
+                    meta = None
+                text = ""
+                words = None
+                trans_rows = None
+                if meta and meta.get("rows"):
+                    text = "\n".join(row["text"] for row in meta["rows"])
+                    words = [
+                        {
+                            "text": row["text"],
+                            "time": row["time"],
+                            "end": row["end"],
+                            "chars": [
+                                {"text": c["text"], "time": c["time"], "end": c["end"]}
+                                for c in row["chars"]
+                            ],
+                        }
+                        for row in meta["rows"]
+                    ]
+                    trans_rows = meta.get("trans_rows")
+                if not text:
+                    rows = []
+                    for page in pages:
+                        for column in page.get("columns") or [page.get("left") or []]:
+                            rows.extend(str(row.get("text") or "") for row in column or [])
+                    text = "\n".join(rows)
+                if trans_rows:
+                    attach_translations(pages, trans_rows)
+                for index, page in enumerate(pages):
+                    # 完整歌曲视频从 0:00 开始（进度条 0%、歌词从第一行起）；
+                    # 声学分析仍从第一句真正唱的歌词开始，避免把前奏/制作信息当成人声。
+                    page["videoStart"] = 0.0 if index == 0 else float(page.get("pageStart") or 0.0)
+                # 音频下载与卡片渲染并行：先起后台任务，渲染帧时继续下载，编码前有界等待
+                audio_task = asyncio.create_task(self._prepare_player_audio(song, event))
+                for page in pages:
+                    page["_videoMode"] = True
+                    page["_videoText"] = text
+                    page["_videoWords"] = words
+                    page["_videoAudio"] = {
+                        "task": audio_task,
+                        "start": page.get("videoStart", 0.0),
+                        "analysisStart": video_window_start(page, song),
+                    }
+            try:
+                for page in pages:
+                    path = await self._render_card(event, page, "qqmusic-player")
+                    if path:
+                        await self._send_card_media(event, path)
+            finally:
+                if audio_task is not None:
+                    audio_path = None
+                    try:
+                        audio_path = await asyncio.wait_for(asyncio.shield(audio_task), timeout=30)
+                    except Exception:  # noqa: BLE001
+                        audio_path = None
+                    if audio_path:
+                        from .delivery import _schedule_cleanup
+                        _schedule_cleanup(str(audio_path), 30)
         except Exception as exc:
             self._log_warn(f"歌词播放器卡片不可用（{type(exc).__name__}），继续音频投递")
 

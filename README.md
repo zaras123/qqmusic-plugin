@@ -117,7 +117,7 @@ OneBot V11：
 | `enabledSources` | `[]` | 开启多平台后启用的音源，如 `netease`、`kugou`、`bilibili`、`subsonic` |
 | `primaryProvider` | `""` | 全局主音源，如 `qq`、`netease`、`kugou`、`subsonic`；留空兼容旧偏好 |
 | `renderListCard` | `true` | 是否生成图片卡；失败自动回退文本 |
-| `cardOutputMode` | `false` | 卡片输出方式：`false` 静态图片；`"video"` / `"mp4"` 渲染为 MP4 视频（旧值 `"motion"` / `true` 自动按视频处理）。管理员可发送 `#qqm界面 静态`、`#qqm界面 视频`（或 `#qqm界面 卡片 MP4`），也可在 WebUI「插件设置」中选择；`#qqm设置` 查看当前值。视频歌词卡片包含循环唱片/磁带动画、与歌词时间轴同步的进度条和播放时间、逐行/逐字填充高亮的当前歌词（最长约 12 秒动画，按页面时间跨度压缩或实时播放）；需要 `renderEngine: "html"`、Chromium 与支持 libx264 的 FFmpeg，失败回退静态图 |
+| `cardOutputMode` | `false` | 卡片输出方式：`false` 静态图片；`"video"` / `"mp4"` 渲染为 MP4 视频（旧值 `"motion"` / `true` 自动按视频处理）。管理员可发送 `#qqm界面 静态`、`#qqm界面 视频`（或 `#qqm界面 卡片 MP4`），也可在 WebUI「插件设置」中选择；`#qqm设置` 查看当前值。视频歌词卡片包含循环唱片/磁带动画（黑胶、CD 盒开合持续转盘、磁带）、1:1 实时同步的进度条与播放时间、QRC 逐字高亮、情绪标签（歌词行标题左侧五柱标签）、情绪色进度条与全曲副歌段高亮带、外语歌小字翻译，并混流整首原曲音频（整首上限 600 秒）；默认使用「浏览器预烘焙精灵 + FFmpeg 合成」快速引擎（失败自动回退浏览器逐帧渲染）；需要 `renderEngine: "html"`、Chromium 与支持 libx264/aac 的 FFmpeg，失败回退静态图 |
 | `renderEngine` | `"html"` | `html` 使用与 Yunzai/Karin 同源的主题模板，`pillow` 使用本地简化绘图 |
 | `uiTheme` / `uiDark` | `"classic"` / `"浅色"` | 卡片主题 `classic` / `apple` / `nebula` / `multi` 与明暗 |
 | `sendVocal` / `uploadFile` | `true` / `true` | 语音与文件投递开关 |

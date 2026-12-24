@@ -3,20 +3,184 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
+import logging
 import math
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
-MAX_LYRIC_SECONDS = 12.0
+logger = logging.getLogger("qqmusic.motion")
+
+MAX_LYRIC_SECONDS = 600.0
 MIN_LYRIC_SECONDS = 3.0
 LYRIC_FPS = 20
+
+def _available_memory_mb():
+    """Best-effort available physical memory in MB (None when unknown)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class _MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemoryStatus()
+            status.dwLength = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullAvailPhys // (1024 * 1024))
+        else:
+            avail = None
+            with open("/proc/meminfo", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("MemAvailable:"):
+                        avail = int(line.split()[1]) // 1024
+                        break
+            # 容器 cgroup 内存上限：防止大宿主机小容器误开多 worker
+            try:
+                max_raw = Path("/sys/fs/cgroup/memory.max").read_text(encoding="utf-8").strip()
+                if max_raw != "max":
+                    limit_mb = int(int(max_raw) // (1024 * 1024))
+                    if 0 < limit_mb < 1048576:
+                        try:
+                            cur_mb = int(int(Path("/sys/fs/cgroup/memory.current").read_text(encoding="utf-8").strip()) // (1024 * 1024))
+                        except Exception:  # noqa: BLE001
+                            cur_mb = 0
+                        budget = min(limit_mb - 180, limit_mb - min(cur_mb, limit_mb - 400) + 150)
+                        avail = budget if avail is None else min(avail, budget)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                lim = int(Path("/sys/fs/cgroup/memory/memory.limit_in_bytes").read_text(encoding="utf-8").strip())
+                if 0 < lim < 10**15:
+                    limit_mb = lim // (1024 * 1024)
+                    if avail is None or limit_mb < avail:
+                        avail = min(avail if avail is not None else limit_mb, limit_mb - 180)
+            except Exception:  # noqa: BLE001
+                pass
+            return avail
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _effective_cpu_count() -> int:
+    """有效 CPU 核数：优先取调度亲和性（sched_getaffinity / Windows 亲和掩码）与 cgroup CPU 配额。"""
+    cores = None
+    try:
+        cores = len(os.sched_getaffinity(0))
+    except Exception:  # noqa: BLE001
+        pass
+    if not cores and os.name == "nt":
+        try:
+            import ctypes
+
+            k32 = ctypes.windll.kernel32
+            pm = ctypes.c_size_t()
+            sm = ctypes.c_size_t()
+            if k32.GetProcessAffinityMask(ctypes.c_void_p(-1), ctypes.byref(pm), ctypes.byref(sm)):
+                cnt = bin(pm.value).count("1")
+                if cnt:
+                    cores = cnt
+        except Exception:  # noqa: BLE001
+            pass
+    if not cores:
+        cores = os.cpu_count() or 4
+    if os.name != "nt":
+        try:
+            parts = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+            if parts and parts[0] != "max":
+                quota, period = int(parts[0]), int(parts[1])
+                if quota > 0 and period > 0:
+                    cores = min(cores, max(1, quota // period))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            quota = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cores = min(cores, max(1, quota // period))
+        except Exception:  # noqa: BLE001
+            pass
+    return max(1, int(cores))
+
+
+def _plan_fast_workers(frame_count: int) -> dict:
+    """低配友好分档：2C/2G 单 ffmpeg 进程、x264 2 线程；按可用内存与帧数再限流。"""
+    cores = _effective_cpu_count()
+    mem_mb = _available_memory_mb()
+    try:
+        env_w = float(os.environ.get("QQM_VIDEO_WORKERS") or 0)
+    except ValueError:
+        env_w = 0.0
+    if env_w >= 1:
+        workers = max(1, int(math.floor(env_w + 0.5)))
+    elif cores <= 2:
+        workers = 1
+    elif cores <= 4:
+        workers = 2
+    else:
+        # 高配机器按逻辑核数并行更多 ffmpeg 分段（整首实测 4 进程 ~32s、8 进程 ~22s、11~12 进程 ~21.5s），
+        # 再多收益趋平且内存线性上涨（每进程约 0.7GB），因此封顶 12，内存上限由下方 mem_workers 兜底
+        workers = min(12, max(2, cores // 2))
+    frame_cap = max(1, max(1, int(frame_count)) // 60)
+    workers = min(workers, frame_cap, max(1, int(frame_count)))
+    mem_workers = max(1, int(math.floor((mem_mb - 450) / 800))) if mem_mb else 1
+    workers = max(1, min(workers, mem_workers))
+    try:
+        ft_env = int(os.environ.get("QQM_VIDEO_FILTER_THREADS") or 1)
+    except ValueError:
+        ft_env = 1
+    ft = ft_env if 1 <= ft_env <= 4 else 1
+    return {"workers": workers, "ft": ft, "x264Threads": 2, "cores": cores, "memMb": mem_mb}
+
+
+
+_closing_browsers: set = set()
+_cleanup_tasks: set = set()
+
+
+def _cleanup_dir_soon(path: Path) -> None:
+    """后台删除临时分段目录：Windows 杀毒扫描新视频文件时删除可能耗时 1~2 秒。"""
+    async def _clean():
+        try:
+            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+    task = asyncio.create_task(_clean())
+    _cleanup_tasks.add(task)
+    task.add_done_callback(_cleanup_tasks.discard)
+
+
+def _close_browser_soon(browser) -> None:
+    """后台关闭 worker 浏览器：Chrome 优雅退出约需 1.5 秒，不再阻塞视频交付。"""
+    async def _close():
+        try:
+            await asyncio.wait_for(browser.close(), timeout=10)
+        except Exception:  # noqa: BLE001
+            pass
+
+    task = asyncio.create_task(_close())
+    _closing_browsers.add(task)
+    task.add_done_callback(_closing_browsers.discard)
 
 
 def build_lyric_timeline(data, *, fps: int = LYRIC_FPS, max_seconds: float = MAX_LYRIC_SECONDS,
                          min_seconds: float = MIN_LYRIC_SECONDS) -> dict:
-    """Build a bounded lyric/progress timeline from a rendered player page payload."""
+    """Build a bounded 1:1 real-time lyric/progress timeline from a rendered player page payload."""
     data = data if isinstance(data, dict) else {}
     groups = data.get("columns")
     if not isinstance(groups, (list, tuple)):
@@ -54,7 +218,9 @@ def build_lyric_timeline(data, *, fps: int = LYRIC_FPS, max_seconds: float = MAX
             if minutes.isdigit() and seconds.isdigit():
                 total = float(int(minutes) * 60 + int(seconds))
     timed = [line["time"] for line in lines if line["time"] is not None]
-    start = number(data.get("pageStart"))
+    start = number(data.get("videoStart"))
+    if start is None:
+        start = number(data.get("pageStart"))
     if start is None:
         start = timed[0] if timed else 0.0
     end = number(data.get("pageEnd"))
@@ -70,15 +236,22 @@ def build_lyric_timeline(data, *, fps: int = LYRIC_FPS, max_seconds: float = MAX
     if total <= 0:
         total = max(end, 1.0)
 
-    span = end - start
-    frames = max(1, round(min(max_seconds, max(min_seconds, span)) * fps))
-    duration = frames / fps
+    span = min(max_seconds, max(min_seconds, end - start))
+    end = start + span
+    frames = max(1, round(span * fps))
+    mood = data.get("videoMood") if isinstance(data.get("videoMood"), dict) else None
+    words = data.get("videoWords") if isinstance(data.get("videoWords"), list) else None
     return {
         "lines": lines,
+        "words": words,
+        "mood": mood,
+        "intensity": data.get("videoIntensity") if isinstance(data.get("videoIntensity"), list) else None,
+        "highPoints": data.get("videoHighPoints") if isinstance(data.get("videoHighPoints"), list) else None,
+        "chorus": data.get("videoChorus") if isinstance(data.get("videoChorus"), list) else None,
         "start": round(start, 3),
         "end": round(end, 3),
-        "total": round(total, 3),
-        "duration": duration,
+        "total": round(max(total, end), 3),
+        "duration": frames / fps,
         "fps": fps,
         "frames": frames,
     }
@@ -114,12 +287,109 @@ async def find_encoder():
     raise FileNotFoundError("FFmpeg with libx264")
 
 
-async def _encode(encoder: str, work: Path, fps: int, target: Path):
+async def _decode_pcm(encoder: str, file: str, start: float, duration: float, sample_rate: int) -> bytes:
+    """Decode a mono s16le PCM window from the audio file (used for analysis)."""
     proc = await asyncio.create_subprocess_exec(
-        encoder, "-nostdin", "-v", "error", "-framerate", str(fps), "-i", "%05d.jpg",
+        encoder, "-nostdin", "-v", "error",
+        "-ss", str(max(0.0, start)), "-t", str(max(0.5, duration)),
+        "-i", file, "-ac", "1", "-ar", str(sample_rate), "-f", "s16le", "pipe:1",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        out, _ = await proc.communicate()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    return out or b""
+
+
+async def _start_encoder(encoder: str, fps: int, target: Path, audio=None):
+    """Start an FFmpeg process that reads JPEG frames from stdin and writes one MP4."""
+    args = [
+        encoder, "-nostdin", "-v", "error",
+        "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", str(fps), "-i", "pipe:0",
+    ]
+    duration = None
+    if audio:
+        file, start, duration = audio
+        fade_out = max(0.0, duration - 0.25)
+        args += [
+            "-ss", f"{max(0.0, start):.3f}", "-t", f"{duration:.3f}", "-i", str(file),
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:a", "aac", "-b:a", "96k",
+            "-af", f"apad,afade=t=in:st=0:d=0.12,afade=t=out:st={fade_out:.2f}:d=0.25",
+        ]
+    args += [
         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-threads", "2",
-        "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart",
-        "-an", str(target), cwd=work, stderr=asyncio.subprocess.PIPE,
+        "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "20",
+    ]
+    if duration:
+        args += ["-t", f"{duration:.3f}"]
+    args += ["-movflags", "+faststart", str(target)]
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    stderr_task = asyncio.create_task(proc.stderr.read())
+    return proc, stderr_task, duration
+
+
+async def _write_stdin(proc, data: bytes):
+    if proc.stdin is None or proc.stdin.is_closing():
+        raise RuntimeError("FFmpeg 输入已关闭")
+    proc.stdin.write(data)
+    await proc.stdin.drain()
+
+
+async def _encode_audio(encoder: str, file, start: float, duration: float,
+                         target: Path) -> Path:
+    """Pre-encode the audio track in parallel with frame rendering."""
+    fade_out = max(0.0, duration - 0.25)
+    args = [
+        encoder, "-y", "-nostdin", "-v", "error",
+        "-ss", f"{max(0.0, start):.3f}", "-t", f"{duration:.3f}", "-i", str(file),
+        "-vn", "-c:a", "aac", "-b:a", "96k",
+        "-af", f"apad,afade=t=in:st=0:d=0.12,afade=t=out:st={fade_out:.2f}:d=0.25",
+        "-t", f"{duration:.3f}", str(target),
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _, err = await proc.communicate()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    if proc.returncode or not target.is_file():
+        raise RuntimeError(err.decode(errors="replace")[:180] or "音频编码失败")
+    return target
+
+
+async def _finish_video(encoder: str, segments: list[Path], work: Path, target: Path,
+                        duration: float, audio_path=None) -> None:
+    """Concatenate per-worker segments (stream copy) and mux the audio track."""
+    list_file = work / "segments.txt"
+    list_file.write_text(
+        "\n".join(f"file '{seg.name}'" for seg in segments) + "\n", encoding="utf-8"
+    )
+    args = [
+        encoder, "-y", "-nostdin", "-v", "error",
+        "-f", "concat", "-safe", "0", "-i", list_file.name,
+    ]
+    if audio_path and Path(audio_path).is_file():
+        args += [
+            "-i", Path(audio_path).name,
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "copy",
+        ]
+    else:
+        args += ["-map", "0:v:0", "-c:v", "copy"]
+    args += ["-t", f"{duration:.3f}", "-movflags", "+faststart", str(target)]
+    proc = await asyncio.create_subprocess_exec(
+        *args, cwd=str(work), stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
     )
     try:
         _, err = await proc.communicate()
@@ -199,21 +469,847 @@ async def _clip(page, work: Path) -> Path | None:
             pass
 
 
-async def _record_lyric(page, target: Path, data: dict):
-    """Render a lyric player card with synced progress, clock, motion and word-fill highlight."""
-    timeline = build_lyric_timeline(data)
+async def _analyze(page, encoder: str, file: str, start: float, duration: float,
+                   total: float, text: str) -> dict:
+    """Audio-backed refinement: acoustic mood cues, intensity curve and full-song chorus spans."""
+    full_seconds = min(max(float(total or 0.0), 1.0), 900.0)
+    window_pcm, full_pcm = await asyncio.gather(
+        _decode_pcm(encoder, file, start, duration, 16000),
+        _decode_pcm(encoder, file, 0.0, full_seconds, 8000),
+    )
+    result: dict = {}
+    if window_pcm:
+        detected = await page.evaluate(
+            "b64 => window.qqmLyricAlign.detectOnsets(b64, 16000)",
+            base64.b64encode(window_pcm).decode("ascii"),
+        )
+        if isinstance(detected, dict):
+            mood = await page.evaluate(
+                "o => window.qqmLyricAlign.classifyMood(o)",
+                {
+                    "text": text,
+                    "features": detected.get("features"),
+                    "intensity": detected.get("intensity"),
+                    "highPoints": detected.get("highPoints"),
+                },
+            )
+            if isinstance(mood, dict):
+                result["mood"] = mood
+            result["intensity"] = detected.get("intensity")
+            result["highPoints"] = detected.get("highPoints")
+    if full_pcm:
+        chorus = await page.evaluate(
+            "b64 => window.qqmLyricAlign.detectChorus(b64, 8000)",
+            base64.b64encode(full_pcm).decode("ascii"),
+        )
+        result["chorus"] = chorus if isinstance(chorus, list) else []
+    return result
+
+
+async def _install_baked_flow(wpage, data_url):
+    """把烘焙好的流场背景图装进页面：替换 .flow 内的 3 张模糊封面，去掉重复的模糊合成。"""
+    try:
+        await wpage.evaluate("""async (url) => {
+            const flow = document.querySelector('.flow');
+            if (!flow || !url) return;
+            const img = new Image();
+            img.id = 'flow-baked';
+            img.style.cssText = 'position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important;object-fit:fill!important;transform:none!important;mask-image:none!important;filter:none!important;display:block!important';
+            img.src = url;
+            flow.innerHTML = '';
+            flow.append(img);
+            flow.style.background = 'transparent';
+            const pg = document.querySelector('.page');
+            if (pg) pg.style.background = 'transparent';
+            const deck = document.querySelector('.deck');
+            if (deck) deck.style.backdropFilter = 'none';
+            try { await img.decode() } catch (e) {}
+        }""", data_url)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _bake_flow(wpage, wsession, clip=None):
+    """把流场背景的 3 层 blur(68px) 封面烘焙成一张静态图并安装回主页面。
+
+    逐帧截图不再重复计算大半径模糊与 mask（60 秒片段渲染快约 5%，多 worker 争用 CPU 时更明显）；
+    .flow 外层的漂移 transform 仍由 lyric-video.js 逐帧驱动，观感与原版一致（PSNR≈54dB）。
+    烘焙结果返回 data URL，可直接注入其他 worker，避免每个 worker 重复烘焙。
+    """
+    try:
+        ready = await wpage.evaluate("""() => {
+            const flow = document.querySelector('.flow');
+            if (!flow) return false;
+            const imgs = Array.from(flow.querySelectorAll('img'));
+            if (!imgs.length || imgs.some(im => !im.complete || !im.naturalWidth)) return false;
+            const st = document.createElement('style');
+            st.id = 'qqm-bake-style';
+            st.textContent = 'html.qqm-baking .page > *:not(.flow), html.qqm-baking .page > *:not(.flow) * { visibility: hidden !important } html.qqm-baking .page:before { display: none !important } html.qqm-baking .flow { transform: none !important }';
+            document.head.append(st);
+            document.documentElement.classList.add('qqm-baking');
+            return true;
+        }""")
+        if not ready:
+            return None
+        await wpage.evaluate(
+            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+        )
+        opts = {"format": "png", "fromSurface": True, "captureBeyondViewport": False}
+        if clip:
+            opts["clip"] = clip
+        shot = await wsession.send("Page.captureScreenshot", opts)
+        await wpage.evaluate("""() => {
+            document.documentElement.classList.remove('qqm-baking');
+            const st = document.getElementById('qqm-bake-style');
+            if (st) st.remove();
+        }""")
+        data_url = "data:image/png;base64," + shot["data"]
+        await _install_baked_flow(wpage, data_url)
+        return data_url
+    except Exception:  # noqa: BLE001
+        try:
+            await wpage.evaluate("""() => {
+                document.documentElement.classList.remove('qqm-baking');
+                const st = document.getElementById('qqm-bake-style');
+                if (st) st.remove();
+            }""")
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
+def _num(v) -> str:
+    """Format numbers like JS String(v) (avoid 100.0 for integers)."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return "0"
+    if f.is_integer():
+        return str(int(f))
+    return repr(f)
+
+
+def _round6(v) -> str:
+    f = float(v)
+    if abs(f) < 1e-9:
+        f = 0.0
+    return f"{f:.6f}"
+
+
+def _line_geq_fac_expr(plan: dict, seg_start: float) -> str:
+    runs = plan["runs"]
+    ox0 = plan["OX0"]
+    fps = float(plan["fps"])
+    tg = f"(T+{_round6(seg_start)})"
+    dur_g = float(plan.get("duration") or 1)
+    sg_g = f"(({_round6(plan['start'])})+{_round6(plan['end'] - plan['start'])}*min(1,max(0,{tg}/{_round6(dur_g)})))"
+    px_expr = f"({ox0}+X+0.5)"
+    end_song = float(plan["end"])
+    lyrics = plan.get("lyrics") or []
+    times_for = plan.get("timesFor") or []
+    acc = "0"
+    for ri in range(len(runs) - 1, -1, -1):
+        a, b, act = runs[ri]
+        if b / fps <= seg_start + 1e-9:
+            continue
+        cond = f"lt({tg},{_round6(b / fps)})"
+        sub = "0"
+        if act >= 0 and act < len(lyrics) and lyrics[act]:
+            it = lyrics[act]
+            spans = it.get("spans") or []
+            times = it.get("times") or []
+            if not it.get("worded") or not spans:
+                ln_w = max(1.0, float(it.get("w") or 100))
+                cx = float(it["x"]) + ln_w / 2
+                from_t = float(times_for[act]) if act < len(times_for) else 0.0
+                next_t = float(times_for[act + 1]) if act + 1 < len(times_for) else end_song
+                span = max(0.15, next_t - from_t)
+                fx = f"min({_round6(ln_w)},max(0,({sg_g}-{_round6(from_t)})/{_round6(span)}*{_round6(ln_w)}))"
+                lx = f"(({px_expr}-{_round6(cx)})/1.032+{_round6(ln_w / 2)})"
+                sub = f"(1-0.7*max(0,min(1,({lx}-{fx})/{_round6(0.01 * ln_w)})))"
+            else:
+                scale = 1.032
+                cx = float(it["x"]) + float(it["w"]) / 2
+                ranges = []
+                for k in range(min(len(spans), len(times))):
+                    sp = spans[k]
+                    at = float(times[k])
+                    until = max(at + 0.02, float((it.get("ends") or [])[k]))
+                    lx0 = float(it["x"]) + float(sp["x"])
+                    lx1 = lx0 + float(sp["w"])
+                    ranges.append((cx + scale * (lx0 - cx), cx + scale * (lx1 - cx), at, until))
+                wexpr = "0.3"
+                for x0, x1, at, until in reversed(ranges):
+                    wf = f"(0.3+0.62*min(1,max(0,({sg_g}-{_round6(at)})/{_round6(max(0.02, until - at))})))"
+                    wexpr = f"if(lt({px_expr},{x1:.3f}),if(lt({px_expr},{x0:.3f}),0.3,{wf}),{wexpr})"
+                sub = wexpr
+        acc = f"if({cond},{sub},{acc})"
+    return acc
+
+
+def _build_fast_segment_filter(plan: dict, seg: dict, work: Path, ft: int, x264_threads: int) -> list[str]:
+    """Build ffmpeg filter_complex for one segment from prebaked sprite assets (no Pillow)."""
+    f0, f1 = seg["f0"], seg["f1"]
+    w_idx = seg["w"]
+    fps = int(plan["fps"])
+    width, height = int(plan["width"]), int(plan["height"])
+    seg_start = f0 / fps
+    seg_dur = (f1 - f0) / fps
+    n_frames = f1 - f0
+    intro_d = plan["introDuration"]
+    dur = float(plan.get("duration") or (seg_dur + seg_start))
+    total = float(plan.get("total") or dur)
+    tempo = float(plan.get("tempo") or 1)
+    runs = plan["runs"]
+
+    def write_concat(name, items):
+        lines = ["ffconcat version 1.0"]
+        last_file = ""
+        for aa, bb, fname in items:
+            if bb <= aa:
+                continue
+            lines.append(f"file 'assets/{fname}'")
+            lines.append(f"option framerate {fps}")
+            lines.append(f"duration {_round6((bb - aa) / fps)}")
+            last_file = fname
+        if not last_file:
+            raise RuntimeError("分段没有可用素材: " + name)
+        lines.append(f"file 'assets/{last_file}'")
+        (work / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    st_items, act_items = [], []
+    for i, (a, b, act) in enumerate(runs):
+        if b <= f0 or a >= f1:
+            continue
+        st_items.append((max(a, f0), min(b, f1), f"st_{i:03d}.png"))
+        act_items.append((max(a, f0), min(b, f1), f"la_{act}.png" if act >= 0 else "la_blank.png"))
+    write_concat(f"states-{w_idx}.txt", st_items)
+    write_concat(f"active-{w_idx}.txt", act_items)
+
+    intro_items = []
+    for f in range(int(plan["introFrames"])):
+        aa, bb = max(f, f0), min(f + 1, f1)
+        if bb > aa:
+            intro_items.append((aa, bb, f"e_intro_{f:03d}.png"))
+    if not intro_items:
+        intro_items.append((f0, f0 + 1, "e_intro_000.png"))
+    write_concat(f"intro-{w_idx}.txt", intro_items)
+
+    input_args = [
+        "-filter_threads", str(ft), "-filter_complex_threads", str(ft),
+        "-framerate", str(fps), "-i", "assets/flow_big.png",
+        "-f", "concat", "-safe", "0", "-i", f"states-{w_idx}.txt",
+        "-f", "concat", "-safe", "0", "-i", f"active-{w_idx}.txt",
+        "-f", "concat", "-safe", "0", "-i", f"intro-{w_idx}.txt",
+    ]
+    next_input = [4]
+
+    def loop_in(file):
+        input_args.extend(["-framerate", str(fps), "-i", f"assets/{file}"])
+        idx = next_input[0]
+        next_input[0] += 1
+        return f"[{idx}:v]"
+
+    parts: list[str] = []
+    nf = f"(n+{f0})"
+    ta = f"((t)+{_round6(seg_start)})"
+    tg = f"(T+{_round6(seg_start)})"
+    sg = f"(({_round6(plan['start'])})+{_round6(plan['end'] - plan['start'])}*min(1,max(0,{ta}/{_round6(dur)})))"
+    sg_t = f"(({_round6(plan['start'])})+{_round6(plan['end'] - plan['start'])}*min(1,max(0,{tg}/{_round6(dur)})))"
+
+    def min_ease(ex):
+        v = f"min(1,max(0,{ex}))"
+        return f"({v}*{v}*(3-2*{v}))"
+
+    def clamp01(ex):
+        return f"min(1,max(0,{ex}))"
+
+    fb = plan["flowBig"]
+    parts.append(
+        f"[0:v]loop=loop=-1:size=1,fps={fps},crop={width}:{height}:"
+        f"x='{_num(fb['mx'])}+{_round6(fb['ax'])}*sin({ta}*{_round6(0.9 * tempo)})':"
+        f"y='{_num(fb['my'])}+{_round6(fb['ay'])}*cos({ta}*{_round6(0.7 * tempo)})'[bg]"
+    )
+    parts.append(f"[1:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},format=rgba,setpts=PTS-STARTPTS[ui]")
+    parts.append("[bg][ui]overlay=0:0:format=yuv420[v0]")
+    state = {"last": "v0", "seq": 0}
+
+    def tag(prefix):
+        val = f"{prefix}{state['seq']}"
+        state["seq"] += 1
+        return val
+
+    def ov_static(file, pos, enable=""):
+        lin = loop_in(file)
+        lbl, out = tag("l"), tag("v")
+        parts.append(f"{lin}loop=loop=-1:size=1,fps={fps}[{lbl}]")
+        en = f":enable='{enable}'" if enable else ""
+        parts.append(f"[{state['last']}][{lbl}]overlay={_num(pos[0])}:{_num(pos[1])}:format=yuv420{en}[{out}]")
+        state["last"] = out
+
+    def ov_sheet(file, sheet, idx_expr, crop_w, crop_h, enable=""):
+        lin = loop_in(file)
+        ev = sheet["ev"]
+        c, out = tag("sc"), tag("v")
+        parts.append(
+            f"{lin}loop=loop=-1:size=1,fps={fps},crop={crop_w}:{crop_h}:"
+            f"x='mod(({idx_expr}),{sheet['cols']})*{sheet['cw']}+{2 - ev[2]}':"
+            f"y='floor(({idx_expr})/{sheet['cols']})*{sheet['ch']}+{2 - ev[3]}'[{c}]"
+        )
+        en = f":enable='{enable}'" if enable else ""
+        parts.append(f"[{state['last']}][{c}]overlay={_num(ev[0])}:{_num(ev[1])}:format=yuv420{en}[{out}]")
+        state["last"] = out
+
+    if plan.get("eq"):
+        eq = plan["eq"]
+        ov_sheet("p_eq.png", eq, f"mod({nf},{eq['n']})", eq["cw"] + 2, eq["ch"] + 2)
+    if plan.get("chips"):
+        ch = plan["chips"]
+        ov_sheet("p_chips.png", ch, f"mod({nf},{ch['n']})", ch["cw"] + 2, ch["ch"] + 2)
+
+    ev_map = plan["ev"]
+    ov_static("e_tb.png", ev_map["tb"])
+    ratio_t = clamp01(f"({sg})/{_round6(total)}")
+    ratio_tg = clamp01(f"({sg_t})/{_round6(total)}")
+    tf_in = loop_in("e_tf.png")
+    tf_l, tf_out = tag("tf"), tag("v")
+    parts.append(
+        f"{tf_in}loop=loop=-1:size=1,fps={fps},format=rgba,"
+        f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
+        f"a='if(lt(X-{_num(ev_map.get('tfDx') or 0)},({ratio_tg})*{_num(ev_map['tfW'])}),alpha(X,Y),0)'[{tf_l}]"
+    )
+    parts.append(f"[{state['last']}][{tf_l}]overlay={_num(ev_map['tf'][0])}:{_num(ev_map['tf'][1])}:format=yuv420[{tf_out}]")
+    state["last"] = tf_out
+    th_in = loop_in("track_thumb.png")
+    th_l, th_out = tag("th"), tag("v")
+    parts.append(f"{th_in}loop=loop=-1:size=1,fps={fps}[{th_l}]")
+    trk = plan["track"]
+    parts.append(
+        f"[{state['last']}][{th_l}]overlay=x='{_round6(trk['thumbA'])}+({ratio_t})*{_round6(trk['w'])}':"
+        f"y={_num(trk['thumbY'])}:format=yuv420[{th_out}]"
+    )
+    state["last"] = th_out
+    ov_static("e_hp.png", ev_map["hp"])
+
+    ci = plan["clock"]
+    sec_expr = f"min({ci['maxSec']},floor(({sg})+0.000001))"
+    clk_in = loop_in("p_clock.png")
+    clk_c, clk_out = tag("clk"), tag("v")
+    parts.append(
+        f"{clk_in}loop=loop=-1:size=1,fps={fps},crop={ci['cellW'] + 2}:{ci['cellH'] + 2}:"
+        f"x='mod({sec_expr},{ci['cols']})*{ci['cellW']}+{2 - ci['ev'][2]}':"
+        f"y='floor(({sec_expr})/{ci['cols']})*{ci['cellH']}+{2 - ci['ev'][3]}'[{clk_c}]"
+    )
+    parts.append(
+        f"[{state['last']}][{clk_c}]overlay={_num(ci['ev'][0])}:{_num(ci['ev'][1])}:format=yuv420[{clk_out}]"
+    )
+    state["last"] = clk_out
+
+    if plan.get("play"):
+        pl = plan["play"]
+        settle_p = min_ease(f"({ta}-{_round6(intro_d)})/0.35")
+        pulse = f"(1+0.028*{settle_p}*sin({ta}*{_round6(4.6 * tempo)}))"
+        psi = f"min({pl['count'] - 1},max(0,floor(({pulse}-0.97)/0.001+0.5)))"
+        ov_sheet("p_play.png", pl, psi, pl["cw"] + 2, pl["ch"] + 2)
+
+    alpha_expr = _line_geq_fac_expr(plan, seg_start)
+    or_in, wf_in = loop_in("one_row.png"), loop_in("white_fill.png")
+    parts.append(f"[2:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},setpts=N/({fps}*TB),format=rgba,alphaextract[act_a]")
+    parts.append(f"{or_in}loop=loop=-1:size=1,fps={fps},format=gray,geq=lum='255*({alpha_expr})'[fac1]")
+    parts.append(f"[fac1]scale={plan['MW']}:{plan['MH']}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[facm]")
+    parts.append("[act_a][facm]blend=all_mode=multiply[amix]")
+    parts.append(f"{wf_in}loop=loop=-1:size=1,fps={fps},format=rgb24,setpts=N/({fps}*TB)[wsrc]")
+    parts.append("[wsrc][amix]alphamerge,format=rgba[actl]")
+    oy_expr = "0"
+    seg_runs = [r for r in runs if r[1] > f0 and r[0] < f1]
+    lyrics = plan.get("lyrics") or []
+    for a, b, act in reversed(seg_runs):
+        val = (int(lyrics[act].get("oyS") or 0) & ~1) if (act >= 0 and act < len(lyrics) and lyrics[act]) else 0
+        oy_expr = f"if(lt({ta},{_round6(b / fps)}),{val},{oy_expr})"
+    parts.append(f"[{state['last']}][actl]overlay=x={_num(plan['OX0'])}:y='{oy_expr}':format=yuv420[vact]")
+    state["last"] = "vact"
+
+    parts.append(f"[3:v]tpad=stop_mode=clone:stop_duration={seg_dur + 2:.2f},fps={fps}[introl]")
+    parts.append(
+        f"[{state['last']}][introl]overlay={_num(ev_map['intro'][0])}:{_num(ev_map['intro'][1])}:"
+        f"enable='lt({ta},{_round6(intro_d)})':format=yuv420[d0]"
+    )
+    state["last"] = "d0"
+    gte = f"gte({ta},{_round6(intro_d)})"
+
+    style = plan.get("style")
+    if style == "vinyl" and plan.get("vinyl"):
+        mt = f"(0.999+({ta}-{_round6(intro_d)})*0.26)"
+        el = f"max(0,{mt}-0.47)"
+        turn = f"(if(lt({el},0.12),{el}*{el}/0.24,{el}-0.06)/0.47)"
+        spin = f"(360*{turn})"
+        groove = f"(12+9*sin(2*PI*{turn}))"
+        ov_static("e_dp.png", ev_map["dp"], gte)
+        sc = plan["vinyl"]["conic"]
+        ov_sheet("p_conic.png", sc, f"min({sc['count'] - 1},max(0,floor(({groove}-3)/0.25+0.5)))", sc["cw"] + 2, sc["ch"] + 2, gte)
+        ov_static("e_vo.png", ev_map["vo"], gte)
+        ov_static("e_ar.png", ev_map["ar"], gte)
+        sa = plan["vinyl"]["art"]
+        ov_sheet("p_art.png", sa, f"mod(floor(({spin})/0.5+0.5),{sa['count']})", sa["cw"] + 2, sa["ch"] + 2, gte)
+        ov_static("e_sp.png", ev_map["sp"], gte)
+        ov_static("e_ab.png", ev_map["ab"], gte)
+        sa2 = plan["vinyl"]["arm"]
+        settle_a = min_ease(f"({ta}-{_round6(intro_d)})/0.35")
+        uu = f"({ta}/{_round6(dur)})"
+        tracking = f"({settle_a}*(0.9*{uu}+0.35*sin({ta}*{_round6(4.6 * tempo)})))"
+        ang = f"(13+{tracking})"
+        ov_sheet("p_arm.png", sa2, f"min({sa2['count'] - 1},max(0,floor(({ang}-12.5)/0.05+0.5)))", sa2["cw"] + 2, sa2["ch"] + 2, gte)
+    elif style == "cd" and plan.get("cd"):
+        ov_static("e_cdcase.png", ev_map["cdcase"], gte)
+        d = plan["cd"]["disc"]
+        ov_sheet("p_cd_disc.png", d, f"mod(max(0,{nf}-{plan['introFrames']}),{d['count']})", d["cw"] + 2, d["ch"] + 2, gte)
+        ov_static("e_cdjacket.png", ev_map["cdjacket"], gte)
+    elif style == "cassette" and plan.get("cas"):
+        mt = f"(0.999+({ta}-{_round6(intro_d)})*0.26)"
+        ph = f"mod({mt},1)"
+        bk = plan["cas"]["bank"]
+        ov_sheet("p_cas_bank.png", bk, f"mod(floor(({ph})*{bk['n']}+0.5),{bk['n']})", bk["cw"] + 2, bk["ch"] + 2, gte)
+        hub = plan["cas"]["hub"]
+        bank_expr = f"(-3*sin(2*PI*({mt})))"
+        rad = f"(({bank_expr})*PI/180)"
+        cb, sb = f"(cos({rad}))", f"(sin({rad}))"
+        for key, feed_rate in (("left", 720), ("right", 1080)):
+            h = hub[key]
+            lin = loop_in("p_cas_hub.png")
+            c, out = tag("hubc"), tag("vh")
+            hidx = f"mod(floor(mod({feed_rate}*({mt}),60)/0.5+0.5),{hub['count']})"
+            parts.append(
+                f"{lin}loop=loop=-1:size=1,fps={fps},crop={hub['hcw']}:{hub['hch']}:"
+                f"x='mod(({hidx}),{hub['cols']})*{hub['hcw']}+2':"
+                f"y='floor(({hidx})/{hub['cols']})*{hub['hch']}+2'[{c}]"
+            )
+            hx = f"({_round6(hub['scx'])}+{_round6(h['dx'])}*{cb}-{_round6(h['dy'])}*{sb})"
+            hy = f"({_round6(hub['scy'])}+{_round6(h['dx'])}*{sb}+{_round6(h['dy'])}*{cb})"
+            parts.append(
+                f"[{state['last']}][{c}]overlay=x='{hx}-{_round6(hub['hcw'] / 2)}':y='{hy}-{_round6(hub['hch'] / 2)}':"
+                f"enable='{gte}':format=yuv420[{out}]"
+            )
+            state["last"] = out
+
+    parts.append(f"[{state['last']}]format=yuv420p,setpts=N/({fps}*TB)[vout]")
+    filter_file = f"fc-{w_idx}.txt"
+    (work / filter_file).write_text(";".join(parts), encoding="utf-8")
+    return [
+        "-hide_banner", "-nostdin", "-y",
+        *input_args,
+        # 滤镜链内的像素格式转换用 fast_bilinear：与默认 swscale 输出一致（交错基准 PSNR inf），整段合成快约 6%
+        "-sws_flags", "fast_bilinear",
+        "-filter_complex_script", filter_file,
+        "-map", "[vout]", "-r", str(fps), "-frames:v", str(n_frames),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-threads", str(x264_threads), "-x264-params", "rc-lookahead=10",
+        "-movflags", "+faststart", f"seg-{w_idx:02d}.mp4",
+    ]
+
+
+async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None = None):
+    """纯 ffmpeg 快速歌词视频：预烘焙精灵素材 -> 空白页释放 DOM -> ffmpeg 合成编码 + AAC 混流。"""
+    extra = extra or {}
+    try:
+        env_fps = int(os.environ.get("QQM_VIDEO_FPS") or 0)
+    except ValueError:
+        env_fps = 0
+    timeline = (
+        build_lyric_timeline(data, fps=env_fps) if 10 <= env_fps <= 30
+        else build_lyric_timeline(data)
+    )
     encoder = await find_encoder()
+    audio_info = extra.get("_videoAudio") if isinstance(extra.get("_videoAudio"), dict) else {}
+    audio_task = audio_info.get("task")
+    audio_start = float(audio_info.get("start") or 0.0)
+    analysis_start = float(audio_info.get("analysisStart") or audio_start)
+    words = extra.get("_videoWords") if isinstance(extra.get("_videoWords"), list) else None
+    text = str(extra.get("_videoText") or "")
+    audio_file = None
+    if audio_task is not None:
+        try:
+            audio_file = await asyncio.wait_for(asyncio.shield(audio_task), timeout=2.5)
+        except Exception:  # noqa: BLE001
+            audio_file = None
+
+    shared = Path(__file__).parent / "resources/shared"
+    motion_js = (shared / "media-motion.js").read_text(encoding="utf-8-sig")
+    lyric_js = (shared / "lyric-video.js").read_text(encoding="utf-8-sig")
+    analysis_js = (shared / "lyric-analysis.js").read_text(encoding="utf-8-sig")
+    prebake_js = (shared / "lyric-prebake.js").read_text(encoding="utf-8-sig")
+    reveal_js = (
+        "() => { document.querySelectorAll('.deck, .qm-tape-shadow, "
+        ".qm-sleeve:not([data-media=\"cassette\"])').forEach(el => { el.style.visibility = 'visible' }) }"
+    )
+    rendered_html = await page.content()
+    orig_viewport = dict(page.viewport_size)
+    orig_dpr = await page.evaluate("() => window.devicePixelRatio || 1")
+
+    work = Path(tempfile.mkdtemp(prefix="qqm-ff-", dir=str(target.parent)))
+    asset_dir = work / "assets"
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    session = None
+    seg_procs: set = set()
+    audio_job = None
+    deadline = time.monotonic() + 880.0
+
+    def save_asset(name, b64):
+        safe = os.path.basename(str(name))
+        (asset_dir / safe).write_bytes(base64.b64decode(b64))
+        return True
+
+    try:
+        session = await page.context.new_cdp_session(page)
+        await session.send("Emulation.setDeviceMetricsOverride", {
+            **page.viewport_size, "deviceScaleFactor": 1, "mobile": False,
+        })
+        await page.evaluate(motion_js)
+        await page.evaluate(reveal_js)
+        await page.evaluate(analysis_js)
+        if audio_file and Path(audio_file).is_file():
+            try:
+                analyzed = await _analyze(
+                    page, encoder, str(audio_file), analysis_start,
+                    min(8.0, max(3.0, float(timeline["end"]) - analysis_start)),
+                    float(timeline["total"]), text,
+                )
+                if analyzed.get("mood"):
+                    timeline["mood"] = analyzed["mood"]
+                if analyzed.get("intensity"):
+                    timeline["intensity"] = analyzed["intensity"]
+                if analyzed.get("highPoints"):
+                    timeline["highPoints"] = analyzed["highPoints"]
+                if analyzed.get("chorus") is not None:
+                    timeline["chorus"] = analyzed["chorus"]
+            except Exception:  # noqa: BLE001
+                pass
+        if words:
+            timeline["words"] = words
+        await page.evaluate(lyric_js)
+        meta = await page.evaluate("opts => window.qqmCardVideo(opts)", timeline)
+        frames = int(meta.get("frames") or timeline["frames"])
+        fps = int(meta.get("fps") or timeline["fps"])
+        duration = frames / fps
+        geo = await page.evaluate(
+            "() => { document.documentElement.style.margin='0'; document.body.style.margin='0';"
+            " const el=document.querySelector('.page')||document.querySelector('.card')||document.body;"
+            " const r=el.getBoundingClientRect(); return {x:r.left+scrollX,y:r.top+scrollY,w:r.width,h:r.height}; }"
+        )
+        view = {"width": max(2, math.ceil(geo["w"])), "height": max(2, math.ceil(geo["h"]))}
+        await session.send("Emulation.setDeviceMetricsOverride", {
+            **view, "deviceScaleFactor": 1, "mobile": False,
+        })
+        await page.evaluate("() => new Promise(r => setTimeout(r, 40))")
+        await session.send("Emulation.setDefaultBackgroundColorOverride", {
+            "color": {"r": 0, "g": 0, "b": 0, "a": 0},
+        })
+
+        try:
+            await page.expose_function("qqmSaveAsset", save_asset)
+        except Exception:  # noqa: BLE001
+            pass
+        await page.evaluate(prebake_js)
+        begin_info = await page.evaluate("(opts) => window.qqmPrebakeBegin(opts)", {
+            **timeline, "duration": duration, "frames": frames, "fps": fps,
+        })
+        for job in (begin_info.get("jobs") or []):
+            if time.monotonic() > deadline:
+                raise RuntimeError("预烘焙超时")
+            spec = await page.evaluate("(id) => window.qqmPrebakePrepareJob(id)", job["id"])
+            nv = spec["needViewport"]
+            vw = max(2, int(math.floor(float(nv["width"]) + 0.5)))
+            vh = max(2, int(math.floor(float(nv["height"]) + 0.5)))
+            await session.send("Emulation.setDeviceMetricsOverride", {
+                "width": vw, "height": vh, "deviceScaleFactor": 1, "mobile": False,
+            })
+            await page.evaluate("() => window.qqmPrebakeFlush()")
+            cl = spec["clip"]
+            shot = await session.send("Page.captureScreenshot", {
+                "format": "png", "fromSurface": True, "captureBeyondViewport": False,
+                # 预烘焙截图只是中间素材（后续仍经 canvas 合成 PNG），开启快速编码省约 1.3s，像素无损
+                "optimizeForSpeed": True,
+                "clip": {
+                    "x": math.floor(float(cl["x"])), "y": math.floor(float(cl["y"])),
+                    "width": math.ceil(float(cl["width"])), "height": math.ceil(float(cl["height"])),
+                    "scale": 1,
+                },
+            })
+            (asset_dir / job["file"]).write_bytes(base64.b64decode(shot["data"]))
+
+        canvas_inputs = {}
+        for f in asset_dir.iterdir():
+            if f.name.startswith("raw_") or f.name in ("bg_base.png", "lyric_sheet.png", "overlay.png"):
+                canvas_inputs[f.name] = base64.b64encode(f.read_bytes()).decode("ascii")
+        plan = await page.evaluate("(m) => window.qqmPrebakePhase2(m)", canvas_inputs)
+        if not isinstance(plan, dict) or not plan.get("ok"):
+            raise RuntimeError("预烘焙未生成合成计划")
+        (work / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+
+        # 素材已全部落盘：恢复背景设置并切到空白页释放预烘焙 DOM / canvas，给 ffmpeg 留出内存
+        try:
+            await session.send("Emulation.setDefaultBackgroundColorOverride", {})
+            await session.send("Emulation.clearDeviceMetricsOverride")
+            await session.detach()
+        except Exception:  # noqa: BLE001
+            pass
+        session = None
+        try:
+            await page.goto("about:blank", wait_until="load", timeout=15000)
+        except Exception:  # noqa: BLE001
+            pass
+
+        tier = _plan_fast_workers(frames)
+
+        async def prepare_audio():
+            af = audio_file
+            if (not af or not Path(str(af)).is_file()) and audio_task is not None:
+                try:
+                    late = await asyncio.wait_for(asyncio.shield(audio_task), timeout=20)
+                    if late and Path(str(late)).is_file():
+                        af = late
+                except Exception:  # noqa: BLE001
+                    pass
+            if not af or not Path(str(af)).is_file():
+                return None
+            try:
+                return await _encode_audio(encoder, str(af), audio_start, duration, work / "audio.m4a")
+            except Exception:  # noqa: BLE001
+                return None
+
+        audio_job = asyncio.create_task(prepare_audio())
+        active = min(int(tier["workers"]), frames)
+        seg_paths: list[Path] = []
+        seg_tasks: list[asyncio.Task] = []
+
+        async def render_segment(seg_args, seg_path: Path):
+            proc = await asyncio.create_subprocess_exec(
+                encoder, *seg_args, cwd=str(work),
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            seg_procs.add(proc)
+            stderr_task = asyncio.create_task(proc.stderr.read())
+            try:
+                code = await asyncio.wait_for(
+                    proc.wait(), timeout=max(5.0, deadline - time.monotonic())
+                )
+            except BaseException:
+                if proc.returncode is None:
+                    proc.kill()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=10)
+                except Exception:  # noqa: BLE001
+                    pass
+                stderr_task.cancel()
+                raise
+            finally:
+                seg_procs.discard(proc)
+            stderr = (await stderr_task).decode(errors="replace")
+            if code != 0 or not seg_path.is_file():
+                raise RuntimeError(f"分段编码失败 ({code}): {stderr[-400:]}")
+
+        for w in range(active):
+            f0, f1 = frames * w // active, frames * (w + 1) // active
+            if f1 <= f0:
+                continue
+            args = _build_fast_segment_filter(
+                plan, {"w": w, "f0": f0, "f1": f1}, work, int(tier["ft"]), int(tier["x264Threads"])
+            )
+            seg_paths.append(work / f"seg-{w:02d}.mp4")
+            seg_tasks.append(asyncio.create_task(render_segment(args, seg_paths[-1])))
+        try:
+            await asyncio.gather(*seg_tasks)
+        except BaseException:
+            for task in seg_tasks:
+                task.cancel()
+            for proc in list(seg_procs):
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            await asyncio.gather(*seg_tasks, return_exceptions=True)
+            raise
+
+        audio_path = None
+        if audio_job is not None:
+            try:
+                audio_path = await audio_job
+            except Exception:  # noqa: BLE001
+                audio_path = None
+        await _finish_video(encoder, seg_paths, work, target, duration, audio_path)
+        if not target.is_file() or target.stat().st_size == 0:
+            raise RuntimeError("FFmpeg 未产出视频")
+        return target
+    except BaseException:
+        for proc in list(seg_procs):
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            target.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            pass
+        # 预烘焙 / about:blank 已改动页面：重新加载开始时保存的干净 HTML，保证回退管线可用
+        try:
+            if session is not None:
+                try:
+                    await session.send("Emulation.setDefaultBackgroundColorOverride", {})
+                    await session.detach()
+                except Exception:  # noqa: BLE001
+                    pass
+                session = None
+            clean_path = work / "clean-page.html"
+            clean_path.write_text(rendered_html, encoding="utf-8")
+            await page.goto(clean_path.as_uri(), wait_until="load", timeout=60000)
+            await page.set_viewport_size(orig_viewport)
+            session = await page.context.new_cdp_session(page)
+            await session.send("Emulation.setDeviceMetricsOverride", {
+                **orig_viewport, "deviceScaleFactor": orig_dpr, "mobile": False,
+            })
+            await page.evaluate(
+                "() => { document.documentElement.style.margin='0'; document.body.style.margin='0';"
+                " return document.fonts ? document.fonts.ready : Promise.resolve(); }"
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    finally:
+        if session is not None:
+            try:
+                await session.detach()
+            except Exception:  # noqa: BLE001
+                pass
+        if audio_job is not None and not audio_job.done():
+            audio_job.cancel()
+        for proc in list(seg_procs):
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        if os.environ.get("QQM_VIDEO_KEEP_WORK"):
+            logger.info("[qqmusic] keep fast work dir: %s", work)
+        else:
+            _cleanup_dir_soon(work)
+
+
+async def _record_lyric(page, target: Path, data: dict, extra: dict | None = None):
+    """Default to the prebaked pure-ffmpeg compositor; fall back to browser frame capture on failure."""
+    engine = str(os.environ.get("QQM_VIDEO_ENGINE") or "auto").strip().lower()
+    if engine != "browser":
+        try:
+            return await _record_lyric_fast(page, target, data, extra)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[qqmusic] 纯 ffmpeg 歌词视频失败，回退浏览器逐帧管线: %s", exc)
+            try:
+                target.unlink(missing_ok=True)
+            except Exception:  # noqa: BLE001
+                pass
+    return await _record_lyric_browser(page, target, data, extra)
+
+
+async def _record_lyric_browser(page, target: Path, data: dict, extra: dict | None = None):
+    """Render a lyric player card with synced progress, clock, deck motion, word fill and audio."""
+    extra = extra or {}
+    try:
+        env_fps = int(os.environ.get("QQM_VIDEO_FPS") or 0)
+    except ValueError:
+        env_fps = 0
+    timeline = (
+        build_lyric_timeline(data, fps=env_fps) if 10 <= env_fps <= 30
+        else build_lyric_timeline(data)
+    )
+    encoder = await find_encoder()
+    audio_info = extra.get("_videoAudio") if isinstance(extra.get("_videoAudio"), dict) else {}
+    audio_task = audio_info.get("task")
+    audio_start = float(audio_info.get("start") or 0.0)
+    analysis_start = float(audio_info.get("analysisStart") or audio_start)
+    words = extra.get("_videoWords") if isinstance(extra.get("_videoWords"), list) else None
+    text = str(extra.get("_videoText") or "")
+    audio_file = None
+    # 音频后台下载与页面渲染并行；有界等待后先做声学分析，超时按纯歌词情绪继续
+    if audio_task is not None:
+        try:
+            audio_file = await asyncio.wait_for(asyncio.shield(audio_task), timeout=2.5)
+        except Exception:  # noqa: BLE001
+            audio_file = None
+
+    shared = Path(__file__).parent / "resources/shared"
+    motion_js = (shared / "media-motion.js").read_text(encoding="utf-8-sig")
+    lyric_js = (shared / "lyric-video.js").read_text(encoding="utf-8-sig")
+    analysis_js = (shared / "lyric-analysis.js").read_text(encoding="utf-8-sig")
+    reveal_js = (
+        "() => { document.querySelectorAll('.deck, .qm-tape-shadow, "
+        ".qm-sleeve:not([data-media=\"cassette\"])').forEach(el => { el.style.visibility = 'visible' }) }"
+    )
     session = await page.context.new_cdp_session(page)
+    workers: list[tuple] = []
+    created: list[tuple] = []
+    browsers: list = []
+    work: Path | None = None
+    audio_job = None
+    rendered_html = await page.content()
+    # 额外 worker 必须以 file:// 页面作为文档源：about:blank 下 Chrome 会拦截本地样式表
+    # （pick-deck.css 等），导致 CD/磁带部件样式丢失、画面错乱。
+    work = Path(tempfile.mkdtemp(prefix="qqm-video-", dir=str(target.parent)))
+    render_file = work / "page.html"
+    render_file.write_text(rendered_html, encoding="utf-8")
+    render_url = render_file.as_uri()
+    # 提前启动 worker 浏览器：与声学分析、主页面准备并行，省去 3~5 秒等待
+    cores = os.cpu_count() or 4
+    try:
+        requested = int(os.environ.get("QQM_VIDEO_WORKERS") or 8)
+    except ValueError:
+        requested = 8
+    frames_guess = int(timeline.get("frames") or 1)
+    # 截图以延迟为主、CPU 占用不高，实测 8 worker 比 4 worker 快 16%~25%；
+    # 每个 worker 至少分到约 75 帧（3.75 秒）才划算，并按可用内存（每浏览器约 0.7GB）限流。
+    caps = [requested, max(1, (cores + 1) // 2), max(1, frames_guess // 75)]
+    available_mb = _available_memory_mb()
+    if available_mb:
+        caps.append(max(1, available_mb // 700))
+    count = max(1, min(caps))
+    if frames_guess < 40:
+        count = 1
+    launch_worker = extra.get("_launchWorker")
+    prelaunched: list[asyncio.Task] = []
+    if count > 1 and callable(launch_worker):
+        prelaunched = [asyncio.create_task(launch_worker()) for _ in range(count - 1)]
     try:
         await session.send("Emulation.setDeviceMetricsOverride", {
             **page.viewport_size, "deviceScaleFactor": 1, "mobile": False,
         })
-        script = Path(__file__).parent / "resources/shared/lyric-video.js"
-        await page.evaluate(script.read_text(encoding="utf-8-sig"))
+        await page.evaluate(motion_js)
+        # media-motion.js 为图集隐藏了原始媒体部件；实时视频页需要它们保持可见
+        await page.evaluate(reveal_js)
+        await page.evaluate(analysis_js)
+        if audio_file and Path(audio_file).is_file():
+            try:
+                analyzed = await _analyze(
+                    page, encoder, str(audio_file), analysis_start,
+                    min(8.0, max(3.0, float(timeline["end"]) - analysis_start)),
+                    float(timeline["total"]), text,
+                )
+                if analyzed.get("mood"):
+                    timeline["mood"] = analyzed["mood"]
+                if analyzed.get("intensity"):
+                    timeline["intensity"] = analyzed["intensity"]
+                if analyzed.get("highPoints"):
+                    timeline["highPoints"] = analyzed["highPoints"]
+                if analyzed.get("chorus") is not None:
+                    timeline["chorus"] = analyzed["chorus"]
+            except Exception:  # noqa: BLE001
+                pass  # 声学分析失败时仍用纯歌词情绪与无声兜底
+        if words:
+            timeline["words"] = words
+        await page.evaluate(lyric_js)
         meta = await page.evaluate("opts => window.qqmCardVideo(opts)", timeline)
         frames = int(meta.get("frames") or timeline["frames"])
+        fps = int(meta.get("fps") or timeline["fps"])
+        duration = frames / fps
         geo = await page.evaluate(
-            "() => { const el=document.querySelector('.page')||document.querySelector('.card')||document.body;"
+            "() => { document.documentElement.style.margin='0'; document.body.style.margin='0';"
+            " const el=document.querySelector('.page')||document.querySelector('.card')||document.body;"
             " const r=el.getBoundingClientRect(); return {x:r.left+scrollX,y:r.top+scrollY,w:r.width,h:r.height}; }"
         )
         clip = {
@@ -223,29 +1319,224 @@ async def _record_lyric(page, target: Path, data: dict):
             "height": max(2, math.ceil(geo["h"])),
             "scale": 1,
         }
-        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-            work = Path(tmp)
-            for index in range(frames):
-                await page.evaluate("i => window.qqmCardVideoFrame(i)", index)
-                shot = await session.send("Page.captureScreenshot", {
-                    "clip": clip, "format": "jpeg", "quality": 92,
-                    "captureBeyondViewport": True, "optimizeForSpeed": True,
+        audio = None
+        if audio_file and Path(audio_file).is_file():
+            audio = (audio_file, audio_start, duration)
+
+        # 整首歌有数千帧：多 worker 各自连续渲染一段并直接编码成独立分段，
+        # 渲染完成后流拷贝拼接并混流音频，避免分块等待和单管道写入瓶颈。
+        viewport = dict(page.viewport_size)
+        color_scheme = str(extra.get("_colorScheme") or "dark")
+        # 卡片贴左上角时把视口缩到卡片尺寸，逐帧截图不再需要 clip/beyondViewport
+        use_clip = clip["x"] > 0 or clip["y"] > 0
+        view = viewport if use_clip else {"width": clip["width"], "height": clip["height"]}
+        if audio:
+            audio_job = asyncio.create_task(
+                _encode_audio(encoder, audio[0], audio[1], audio[2], work / "audio.m4a")
+            )
+
+        bake_task = asyncio.create_task(_bake_flow(page, session, clip))
+
+        async def prepare_extra(worker_page, worker_session):
+            # 加载预先写好的渲染结果（file:// 文档源，样式/字体按同源加载）
+            await worker_page.goto(render_url, wait_until="load", timeout=60000)
+            await worker_page.evaluate("""async () => {
+                try { if (document.fonts && document.fonts.ready) await document.fonts.ready } catch (e) {}
+                const imgs = Array.from(document.images || []);
+                await Promise.race([
+                    Promise.all(imgs.map(img => img.complete ? Promise.resolve() : new Promise(r => {
+                        img.addEventListener('load', r, {once: true});
+                        img.addEventListener('error', r, {once: true});
+                    }))),
+                    new Promise(r => setTimeout(r, 3000)),
+                ]);
+            }""")
+            await worker_session.send("Emulation.setDeviceMetricsOverride", {
+                **viewport, "deviceScaleFactor": 1, "mobile": False,
+            })
+            await worker_page.evaluate(motion_js)
+            await worker_page.evaluate(reveal_js)
+            await worker_page.evaluate(lyric_js)
+            await worker_page.evaluate("opts => window.qqmCardVideo(opts)", timeline)
+            await worker_page.evaluate(
+                "() => { document.documentElement.style.margin='0'; document.body.style.margin='0'; }"
+            )
+            if view != viewport:
+                await worker_page.set_viewport_size(view)
+                await worker_session.send("Emulation.setDeviceMetricsOverride", {
+                    **view, "deviceScaleFactor": 1, "mobile": False,
                 })
-                (work / f"{index:05d}.jpg").write_bytes(base64.b64decode(shot["data"]))
-            await _encode(encoder, work, int(meta.get("fps") or timeline["fps"]), target)
+                await worker_page.evaluate("() => new Promise(r => setTimeout(r, 40))")
+            baked = await bake_task
+            if baked:
+                await _install_baked_flow(worker_page, baked)
+
+        async def spawn_worker():
+            # 每个 worker 用独立 Chromium：同一浏览器的后台标签页会被 Chrome 节流/冻结
+            browser = None
+            if prelaunched:
+                try:
+                    browser = await prelaunched.pop(0)
+                except Exception:  # noqa: BLE001
+                    browser = None
+            elif callable(launch_worker):
+                try:
+                    browser = await launch_worker()
+                except Exception:  # noqa: BLE001
+                    browser = None
+            if browser is not None:
+                browsers.append(browser)
+                context = await browser.new_context(
+                    viewport=viewport, device_scale_factor=1, color_scheme=color_scheme,
+                )
+                worker_page = await context.new_page()
+                worker_session = await context.new_cdp_session(worker_page)
+                item = (worker_page, worker_session, browser)
+                created.append(item)
+                await prepare_extra(worker_page, worker_session)
+                return item
+            worker_page = await page.context.new_page()
+            await worker_page.set_viewport_size(viewport)
+            worker_session = await worker_page.context.new_cdp_session(worker_page)
+            item = (worker_page, worker_session, None)
+            created.append(item)
+            try:
+                await worker_session.send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+                await worker_session.send("Page.setWebLifecycleState", {"state": "active"})
+            except Exception:  # noqa: BLE001
+                pass
+            await prepare_extra(worker_page, worker_session)
+            return item
+
+        if count > 1:
+            spawned = await asyncio.gather(
+                *(spawn_worker() for _ in range(count - 1)), return_exceptions=True
+            )
+            workers.extend(item for item in spawned if not isinstance(item, BaseException))
+        # 主页面同样切到卡片视口，并保证 1x 像素比
+        if view != viewport:
+            await page.set_viewport_size(view)
+            await session.send("Emulation.setDeviceMetricsOverride", {
+                **view, "deviceScaleFactor": 1, "mobile": False,
+            })
+            await page.evaluate("() => new Promise(r => setTimeout(r, 40))")
+        await bake_task
+        workers.insert(0, (page, session, None))
+        active = min(len(workers), frames)
+
+        capture_opts = {
+            "format": "jpeg", "quality": 82, "fromSurface": True,
+            "captureBeyondViewport": False,
+            # 快速 JPEG 编码：输出体积与 PSNR 与默认编码一致，仅编码更快
+            "optimizeForSpeed": True,
+        }
+        if use_clip:
+            capture_opts["clip"] = clip
+
+        segments: list[Path] = []
+
+        async def render_segment(worker, start_frame: int, end_frame: int, seg_path: Path):
+            wpage, wsession, _browser = worker
+            proc, stderr_task, _ = await _start_encoder(encoder, fps, seg_path, None)
+            try:
+                for frame_index in range(start_frame, end_frame):
+                    await wpage.evaluate("i => window.qqmCardVideoFrame(i)", frame_index)
+                    shot = await wsession.send("Page.captureScreenshot", capture_opts)
+                    await _write_stdin(proc, base64.b64decode(shot["data"]))
+                if proc.stdin is not None:
+                    proc.stdin.close()
+                code = await proc.wait()
+                stderr = (await stderr_task).decode(errors="replace")
+                if code:
+                    raise RuntimeError(stderr[:180])
+            except BaseException:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
+                stderr_task.cancel()
+                raise
+
+        tasks = []
+        for w in range(active):
+            start_frame = frames * w // active
+            end_frame = frames * (w + 1) // active
+            if end_frame <= start_frame:
+                continue
+            seg_path = work / f"segment-{w:02d}.mp4"
+            segments.append(seg_path)
+            tasks.append(asyncio.create_task(
+                render_segment(workers[w], start_frame, end_frame, seg_path)
+            ))
+        try:
+            await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+        # 音频若在渲染期间才下载完成，此时再混流，不阻塞画面渲染
+        if audio is None and audio_task is not None:
+            try:
+                late = await asyncio.wait_for(asyncio.shield(audio_task), timeout=20)
+            except Exception:  # noqa: BLE001
+                late = None
+            if late and Path(late).is_file():
+                audio = (late, audio_start, duration)
+                audio_job = asyncio.create_task(
+                    _encode_audio(encoder, audio[0], audio[1], audio[2], work / "audio.m4a")
+                )
+
+        audio_path = None
+        if audio_job is not None:
+            try:
+                audio_path = await audio_job
+            except Exception:  # noqa: BLE001
+                audio_path = None
+        await _finish_video(encoder, segments, work, target, duration, audio_path)
         return target
     finally:
-        try:
-            await session.detach()
-        except Exception:  # noqa: BLE001
-            pass
+        if audio_job is not None and not audio_job.done():
+            audio_job.cancel()
+        for task in prelaunched:
+            if not task.done():
+                task.cancel()
+                continue
+            try:
+                pending_browser = task.result()
+            except Exception:  # noqa: BLE001
+                pending_browser = None
+            if pending_browser is not None and not any(
+                item[2] is pending_browser for item in created
+            ):
+                browsers.append(pending_browser)
+
+        async def close_worker(item):
+            wpage, wsession, browser = item
+            if wpage is page:
+                return
+            if browser is not None:
+                # Chrome 优雅退出约需 1.5 秒，后台关闭，不阻塞视频交付
+                _close_browser_soon(browser)
+            else:
+                try:
+                    await wpage.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+        await asyncio.gather(*(close_worker(item) for item in created), return_exceptions=True)
+        for browser in browsers:
+            if not any(item[2] is browser for item in created):
+                _close_browser_soon(browser)
+        if work is not None:
+            _cleanup_dir_soon(work)
 
 
-async def record(page, target: Path, data: dict | None = None):
-    """Render a card as a silent MP4. Player pages get the synced lyric timeline."""
+async def record(page, target: Path, data: dict | None = None, extra: dict | None = None):
+    """Render a card as an MP4. Player pages get the synced lyric timeline and audio."""
     target = Path(target).resolve()
     if data is not None:
-        return await _record_lyric(page, target, data)
+        return await _record_lyric(page, target, data, extra)
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         work = Path(tmp)
         clip = await _clip(page, work)

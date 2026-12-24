@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "nonebot-plugin-qqmusic"
-version = "2.2.5"
+version = "2.2.6"
 description = "QQ Music multi-source song requests for NoneBot2 and OneBot V11"
 readme = "README.md"
 license = { file = "LICENSE" }

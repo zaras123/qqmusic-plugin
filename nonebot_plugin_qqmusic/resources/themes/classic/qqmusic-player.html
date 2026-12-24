@@ -48,6 +48,17 @@ header .brand{gap:13px;letter-spacing:2.8px;font-size:16px}
 header em{display:flex;align-items:center;gap:10px;font:600 12px Arial;letter-spacing:2.5px}
 header em svg{width:34px}
 .row{padding-top:26px;margin-bottom:26px;position:relative;justify-content:center}.row .count{position:absolute;right:0}
+.mood-chips{position:absolute;left:0;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:8px;max-width:42%;overflow:hidden}
+.mood-chip{display:inline-flex;align-items:center;gap:7px;padding:6px 11px 6px 9px;border-radius:999px;white-space:nowrap;
+  background:color-mix(in srgb,var(--mood) 16%,transparent);border:1px solid color-mix(in srgb,var(--mood) 40%,transparent);
+  font:600 12px "Microsoft YaHei","QQM CJK",sans-serif;letter-spacing:.4px;color:#fff;
+  box-shadow:0 0 18px color-mix(in srgb,var(--mood) 16%,transparent)}
+.mood-chip svg{width:15px;height:12px;overflow:visible;flex:none}
+.mood-chip svg line{stroke:var(--mood);stroke-width:2.1;stroke-linecap:round}
+.mood-chip b{font-weight:600;color:#fff}
+.mood-chip small{font-weight:500;font-size:11px;opacity:.72;color:#fff;font-variant-numeric:tabular-nums}
+.mood-chip:nth-child(2){opacity:.86}
+.mood-chip:nth-child(3){opacity:.72}
 h2{font:800 30px "QQM CJK","Noto Sans CJK JP",sans-serif;letter-spacing:3px}
 h2 small{font:italic 20px Georgia,serif;letter-spacing:1px;opacity:.8;color:var(--accent);margin-left:12px}
 .count{font-size:15px;opacity:.74;letter-spacing:1px}
@@ -106,10 +117,10 @@ footer b{font:italic 18px Georgia,serif;letter-spacing:1px}
 <svg viewBox="0 0 24 24"><path d="M17 4h3v16h-3zM4 4v16l13-8z"/></svg>
 <svg viewBox="0 0 24 24"><path d="M3 4h18v2H3zm0 6h12v2H3zm0 6h9v2H3zm13-3 7 4-7 4z"/></svg>
 </div></div></section>
-<div class="row"><h2>歌词<small>Lyrics</small></h2><span class="count">{{data.countLabel}}</span></div>
+<div class="row">{{if data.videoMood && data.videoMood.chips && data.videoMood.chips.length}}<div class="mood-chips" aria-label="情绪识别">{{each data.videoMood.chips mood}}<span class="mood-chip" data-mood="{{mood.key}}" style="--mood:{{mood.accent}}"><svg viewBox="0 0 15 12" aria-hidden="true">{{each mood.glyph g}}<line x1="{{g.x}}" y1="{{g.y1}}" x2="{{g.x}}" y2="{{g.y2}}"/>{{/each}}</svg><b>{{mood.label}}</b><small>{{mood.percent}}%</small></span>{{/each}}</div>{{/if}}<h2>歌词<small>Lyrics</small></h2><span class="count">{{data.countLabel}}</span></div>
 <section class="words">
-{{if data.columns}}{{each data.columns column}}<div class="lyric-column">{{each column line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}</p>{{/each}}</div>{{/each}}
-{{else}}<div class="lyric-column">{{each data.left line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}</p>{{/each}}</div>{{if data.right.length}}<div class="lyric-column">{{each data.right line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}</p>{{/each}}</div>{{/if}}{{/if}}
+{{if data.columns}}{{each data.columns column}}<div class="lyric-column">{{each column line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}{{if line.trans}}<span class="tr">{{line.trans}}</span>{{/if}}</p>{{/each}}</div>{{/each}}
+{{else}}<div class="lyric-column">{{each data.left line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}{{if line.trans}}<span class="tr">{{line.trans}}</span>{{/if}}</p>{{/each}}</div>{{if data.right.length}}<div class="lyric-column">{{each data.right line}}<p class="{{if line.credit}}credit{{else if line.lead}}lead{{/if}}">{{line.text}}{{if line.trans}}<span class="tr">{{line.trans}}</span>{{/if}}</p>{{/each}}</div>{{/if}}{{/if}}
 </section>
 <footer>QQM &nbsp; / &nbsp; MUSIC COLLECTION<b>{{data.footer}}</b></footer>
 </main></body></html>

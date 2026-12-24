@@ -123,3 +123,121 @@ def player_pages(song, raw):
             "countLabel": f"共 {len(records)} 行" if records else "",
             "footer": f"{number:02d} / {len(pages):02d}" if len(pages) > 1 else "",
         }
+
+
+_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_FOREIGN_LETTER = re.compile(r"[A-Za-z\u3040-\u30ff\uac00-\ud7af]")
+_CREDIT_LINE = re.compile(
+    r"^(?:作词|作曲|编曲|制作人|混音|录音|词|曲|lyrics?|music|producer|arranger)\s*[:：]", re.I
+)
+
+
+def _page_rows(page):
+    groups = page.get("columns") or [page.get("left") or []]
+    for column in groups:
+        for row in column or []:
+            if isinstance(row, dict):
+                yield row
+
+
+def is_foreign_lyrics(rows) -> bool:
+    """判断是否为外语歌：歌词中拉丁/假名/韩文字母占字母总数比例足够高。"""
+    han = 0
+    foreign = 0
+    for row in rows:
+        if row.get("credit") or row.get("time") is None:
+            continue
+        for ch in str(row.get("text") or ""):
+            if _HAN.match(ch):
+                han += 1
+            elif _FOREIGN_LETTER.match(ch):
+                foreign += 1
+    return foreign > 0 and foreign / max(1, han + foreign) >= 0.45
+
+
+def attach_translations(pages, trans_rows) -> None:
+    """把翻译行按时间对齐到歌词行（仅外语歌显示小字译文），原地写入 row["trans"]。"""
+    if not trans_rows or not pages:
+        return
+    all_rows = [row for page in pages for row in _page_rows(page)]
+    if not is_foreign_lyrics(all_rows):
+        return
+    timed = []
+    for row in trans_rows:
+        try:
+            time = float(row.get("time"))
+        except (TypeError, ValueError):
+            continue
+        text = str(row.get("text") or "").strip()
+        if text and time == time:  # 过滤 NaN
+            timed.append({"time": time, "text": text})
+    if not timed:
+        return
+    used = set()
+    for row in all_rows:
+        if row.get("credit") or row.get("time") is None:
+            continue
+        best, best_gap = -1, 0.6
+        try:
+            row_time = float(row.get("time"))
+        except (TypeError, ValueError):
+            continue
+        for index, item in enumerate(timed):
+            if index in used:
+                continue
+            gap = abs(item["time"] - row_time)
+            if gap < best_gap:
+                best_gap, best = gap, index
+        if best >= 0:
+            used.add(best)
+            row["trans"] = timed[best]["text"]
+
+
+def video_window_start(page, song=None) -> float:
+    """视频窗口起点：跳过开头「歌名 - 歌手」标题行与作词/作曲等制作信息，从第一句真正唱的歌词开始。"""
+    if not page:
+        return 0.0
+    page_start = float(page.get("pageStart") or 0)
+    title = str((song or {}).get("songName") or "").strip().lower()
+
+    def is_meta(row):
+        if not row or row.get("time") is None or row.get("credit"):
+            return True
+        text = str(row.get("text") or "").strip().lower()
+        if not text or _CREDIT_LINE.match(text):
+            return True
+        if title and (text == title or (title in text and re.search(r"\s[-–—]\s", text))):
+            return True
+        try:
+            time = float(row.get("time"))
+        except (TypeError, ValueError):
+            return False
+        if time <= 0.5 and re.search(r"\s[-–—]\s", text) and len(text) <= 80:
+            return True
+        return False
+
+    for row in _page_rows(page):
+        if is_meta(row):
+            continue
+        try:
+            time = float(row.get("time"))
+        except (TypeError, ValueError):
+            continue
+        if time >= page_start:
+            return time
+    return page_start
+
+
+def video_window_seconds(page, start) -> float:
+    """视频窗口时长：与 main 一致取 3~8 秒，按页面跨度实时播放。"""
+    if not page:
+        return 8.0
+    try:
+        from_ = float(start)
+    except (TypeError, ValueError):
+        from_ = float(page.get("pageStart") or 0)
+    try:
+        end = float(page.get("pageEnd") or 0)
+    except (TypeError, ValueError):
+        end = 0.0
+    return min(8.0, max(3.0, end - from_))
