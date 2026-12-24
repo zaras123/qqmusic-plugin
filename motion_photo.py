@@ -2,7 +2,6 @@
 import asyncio
 import base64
 import json
-import logging
 import math
 import os
 import shutil
@@ -10,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-logger = logging.getLogger("qqmusic.motion")
+from astrbot.api import logger
 
 MAX_LYRIC_SECONDS = 600.0
 MIN_LYRIC_SECONDS = 3.0
