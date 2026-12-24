@@ -6,6 +6,7 @@
  * - 热更新：模板文件 mtime 变了就让 art-template 重新编译（见 renderHtmlFile）
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import { animatePhoto } from './motion-photo.js'
 import { recordCardVideo } from './motion-video.js'
 import path from 'node:path'
@@ -395,6 +396,65 @@ function scheduleIdleClose() {
   sharedIdleTimer.unref?.()
 }
 
+/** 浏览器启动参数：共享实例与视频并行 worker 共用，避免两处参数漂移 */
+function browserLaunchOptions() {
+  return {
+    headless: 'new',
+    executablePath: resolveExecutablePath(),
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--font-render-hinting=none',
+      '--enable-font-antialiasing',
+      '--hide-scrollbars',
+    ],
+  }
+}
+
+/** 视频 worker 浏览器：主页面加载的同时并行预热，歌词视频开始时直接可用 */
+function createWorkerPool(puppeteer, url, count) {
+  const jobs = []
+  let created = 0
+  const launch = () => {
+    const job = (async () => {
+      const workerBrowser = await puppeteer.launch(browserLaunchOptions())
+      try {
+        const workerPage = await workerBrowser.newPage()
+        await workerPage.goto(url, { waitUntil: 'load', timeout: 60000 })
+        await workerPage.evaluate(async () => {
+          try {
+            await document.fonts?.ready
+          } catch {
+            /* ignore */
+          }
+          await Promise.allSettled([...document.images].map((img) => img.decode?.() || Promise.resolve()))
+        })
+        return {
+          page: workerPage,
+          ready: true,
+          close: () => {
+            // 直接结束子进程，别让 browser.close() 的优雅退出拖慢整张卡的返回
+            try { workerBrowser.process()?.kill() } catch { /* ignore */ }
+            return Promise.resolve(workerBrowser.close()).catch(() => {})
+          },
+        }
+      } catch (err) {
+        await Promise.resolve(workerBrowser.close()).catch(() => {})
+        throw err
+      }
+    })()
+    jobs.push(job)
+    return job
+  }
+  return {
+    next: () => (created < count ? (created++, launch()) : null),
+    closeAll: () => {
+      for (const job of jobs) Promise.resolve(job).then((worker) => worker?.close?.()).catch(() => {})
+    },
+  }
+}
+
 /** 拿一个可用浏览器：有活的就复用；没有（或上次 launch 就失败）就新起一个 */
 async function acquireBrowser(puppeteer) {
   if (sharedBrowser) {
@@ -409,18 +469,7 @@ async function acquireBrowser(puppeteer) {
     sharedBrowserRef = null
   }
 
-  const launching = puppeteer.launch({
-    headless: 'new',
-    executablePath: resolveExecutablePath(),
-    args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--font-render-hinting=none',
-      '--enable-font-antialiasing',
-      '--hide-scrollbars',
-    ],
-  })
+  const launching = puppeteer.launch(browserLaunchOptions())
   sharedBrowser = launching
 
   let browser
@@ -541,6 +590,13 @@ export async function screenshotDirect(
   // 注意：不要再叠 --force-device-scale-factor，交给 viewport.deviceScaleFactor
   // 过高 dpr 在部分 Chrome 上会二次缩放导致糊字
   const dpr = 3
+  // 歌词播放器视频不需要先截一张 3x 静态大图：成功时 buf 根本不会被用到，失败再补截
+  const lyricVideo = Boolean(video?.target && video.card === 'qqmusic-player')
+  let workerPool = null
+  if (lyricVideo) {
+    const extra = Math.max(0, Math.min(11, (os.cpus()?.length || 4) - 2))
+    if (extra > 0) workerPool = createWorkerPool(puppeteer, pathToFileURL(htmlFile).href, extra)
+  }
   const browser = await acquireBrowser(puppeteer)
   let page = null
   try {
@@ -548,7 +604,7 @@ export async function screenshotDirect(
     await page.setViewport({
       width: viewportWidth,
       height: 2200,
-      deviceScaleFactor: dpr,
+      deviceScaleFactor: lyricVideo ? 1 : dpr,
     })
     await page.emulateMediaFeatures?.([
       { name: 'prefers-color-scheme', value: pageBg && isDarkBg(pageBg) ? 'dark' : 'light' },
@@ -616,7 +672,7 @@ export async function screenshotDirect(
     // 截 .page（含浅绿底 + 卡片），整图不透明，避免协议把透明填白
     const el = (await page.$('.page')) || (await page.$('.card')) || (await page.$('body'))
     const box = await el.boundingBox()
-    if (box) {
+    if (box && !lyricVideo) {
       const needW = Math.ceil(box.x + box.width + 4)
       const needH = Math.ceil(box.y + box.height + 4)
       const cur = page.viewport()
@@ -636,14 +692,18 @@ export async function screenshotDirect(
 
     // 元素截图：格式跟着配置走（jpeg 默认，见 screenshotDirect 头部的实测数据）
     const type = format === 'png' ? 'png' : 'jpeg'
-    const buff = await el.screenshot({
-      type,
-      ...(type === 'jpeg' ? { quality: Math.min(100, Math.max(60, Number(quality) || IMAGE_QUALITY)) } : {}),
-      // 不透明导出，兼容 QQ / ICQQ / NapCat 对透明 PNG 的白底处理
-      omitBackground: false,
-      captureBeyondViewport: false,
-    })
-    const still = Buffer.isBuffer(buff) ? buff : Buffer.from(buff)
+    const captureStill = async () => {
+      const buff = await el.screenshot({
+        type,
+        ...(type === 'jpeg' ? { quality: Math.min(100, Math.max(60, Number(quality) || IMAGE_QUALITY)) } : {}),
+        // 不透明导出，兼容 QQ / ICQQ / NapCat 对透明 PNG 的白底处理
+        omitBackground: false,
+        captureBeyondViewport: false,
+      })
+      return Buffer.isBuffer(buff) ? buff : Buffer.from(buff)
+    }
+    let still = lyricVideo ? null : await captureStill()
+    let videoOk = false
     if (motion && type === 'jpeg') {
       try {
         return await animatePhoto(page, el, still)
@@ -656,9 +716,34 @@ export async function screenshotDirect(
         let timer
         try {
           await Promise.race([
-            recordCardVideo(page, video.target, { card: video.card, data: video.data }),
+            recordCardVideo(page, video.target, {
+              card: video.card,
+              data: video.data,
+              // 并行渲染歌词视频时每个 worker 用独立浏览器，避免后台标签页被 Chrome 冻结；
+              // 优先取主页面加载期间已经预热好的 worker
+              launchWorker: () => {
+                const queued = workerPool?.next()
+                if (queued) return queued
+                return (async () => {
+                  const workerBrowser = await puppeteer.launch(browserLaunchOptions())
+                  try {
+                    const workerPage = await workerBrowser.newPage()
+                    return {
+                      page: workerPage,
+                      close: () => {
+                        try { workerBrowser.process()?.kill() } catch { /* ignore */ }
+                        return Promise.resolve(workerBrowser.close()).catch(() => {})
+                      },
+                    }
+                  } catch (err) {
+                    await Promise.resolve(workerBrowser.close()).catch(() => {})
+                    throw err
+                  }
+                })()
+              },
+            }),
             new Promise((_, reject) => {
-              timer = setTimeout(() => reject(new Error('视频生成超时')), 180000)
+              timer = setTimeout(() => reject(new Error('视频生成超时')), 900000)
               timer.unref?.()
             }),
           ])
@@ -668,6 +753,7 @@ export async function screenshotDirect(
         if (!fs.existsSync(video.target) || !fs.statSync(video.target).size) {
           throw new Error('未产出视频文件')
         }
+        videoOk = true
       } catch (err) {
         try {
           fs.unlinkSync(video.target)
@@ -676,6 +762,14 @@ export async function screenshotDirect(
         }
         logWarn('[qqmusic-plugin] 视频卡片生成失败，回退静态图: ' + err.message)
       }
+    }
+    if (!still && !videoOk) {
+      // 视频失败（或没有产出）时才补截静态图，作为回退发给用户
+      if (lyricVideo) {
+        await page.setViewport({ width: viewportWidth, height: 2200, deviceScaleFactor: dpr })
+        await waitFrames(page)
+      }
+      still = await captureStill()
     }
     return still
   } catch (err) {
@@ -690,6 +784,7 @@ export async function screenshotDirect(
     } catch {
       /* ignore */
     }
+    workerPool?.closeAll()
     scheduleIdleClose()
   }
 }

@@ -84,6 +84,48 @@ export function playerPages(song,raw){
   })
 }
 
+const HAN = /[\p{Script=Han}]/u
+const FOREIGN_LETTER = /[\p{Script=Latin}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+/** 判断是否为外语歌：歌词中拉丁/假名/韩文字母占字母总数比例足够高 */
+function isForeignLyrics(rows) {
+  let han = 0
+  let foreign = 0
+  for (const row of rows) {
+    if (row.credit || !row.time && row.time !== 0) continue
+    for (const ch of Array.from(row.text || '')) {
+      if (HAN.test(ch)) han++
+      else if (FOREIGN_LETTER.test(ch)) foreign++
+    }
+  }
+  return foreign > 0 && foreign / Math.max(1, han + foreign) >= 0.45
+}
+
+/** 把翻译行按时间对齐到歌词行，仅外语歌显示小字译文 */
+export function attachTranslations(pages, transRows) {
+  if (!Array.isArray(transRows) || !transRows.length || !pages.length) return
+  const allRows = pages.flatMap((p) => p.columns || [p.left || []]).flat()
+  if (!isForeignLyrics(allRows)) return
+  const timed = transRows.filter((r) => Number.isFinite(Number(r.time)) && String(r.text || '').trim())
+  if (!timed.length) return
+  // 每行歌词找时间最接近且误差 < 0.6s 的译文；重复副歌按出现次序消耗，避免重复贴同一句
+  const used = new Set()
+  for (const row of allRows) {
+    if (row.credit || row.time == null) continue
+    let best = -1
+    let bestGap = 0.6
+    for (let i = 0; i < timed.length; i++) {
+      if (used.has(i)) continue
+      const gap = Math.abs(Number(timed[i].time) - Number(row.time))
+      if (gap < bestGap) { bestGap = gap; best = i }
+    }
+    if (best >= 0) {
+      used.add(best)
+      row.trans = String(timed[best].text).trim()
+    }
+  }
+}
+
 function firstTimedRow(page) {
   for (const column of page.columns || [page.left || []]) {
     for (const row of column || []) {
@@ -126,9 +168,38 @@ export function addTimelineBounds(pages, total) {
   }))
 }
 
-function windowOf(page) {
+const CREDIT_LINE = /^(?:作词|作曲|编曲|制作人|混音|录音|词|曲|lyrics?|music|producer|arranger)\s*[:：]/i
+
+/** 视频窗口起点：跳过开头的「歌名 - 歌手」标题行与作词/作曲/编曲等制作信息，从该页第一句真正唱的歌词开始 */
+export function videoWindowStart(page, song = {}) {
+  if (!page) return 0
+  const pageStart = Number(page.pageStart) || 0
+  const title = String(song.songName || '').trim().toLowerCase()
+  const isMeta = row => {
+    if (!row || row.time == null || row.credit) return true
+    const text = String(row.text || '').trim().toLowerCase()
+    if (!text || CREDIT_LINE.test(text)) return true
+    // QQ 音乐 LRC 开头常见的「歌名 - 歌手 (Artist)」标题行
+    if (title && (text === title || (text.includes(title) && /\s[-–—]\s/.test(text)))) return true
+    // 无歌名元数据时，开头 0 秒附近「X - Y」样式的标题行同样跳过
+    const time = Number(row.time)
+    if (Number.isFinite(time) && time <= 0.5 && /\s[-–—]\s/.test(text) && text.length <= 80) return true
+    return false
+  }
+  for (const column of page.columns || [page.left || []]) {
+    for (const row of column || []) {
+      if (isMeta(row)) continue
+      const time = Number(row.time)
+      if (Number.isFinite(time) && time >= pageStart) return time
+    }
+  }
+  return pageStart
+}
+
+function windowOf(page, start = page?.pageStart || 0) {
   if (!page) return 8
-  return Math.min(8, Math.max(3, Number(page.pageEnd || 0) - Number(page.pageStart || 0)))
+  const from = Number.isFinite(Number(start)) ? Number(start) : Number(page.pageStart || 0)
+  return Math.min(8, Math.max(3, Number(page.pageEnd || 0) - from))
 }
 
 export async function sendLyricPlayer(e, song, cfg) {
@@ -151,36 +222,47 @@ export async function sendLyricPlayer(e, song, cfg) {
       Math.max(0, Math.floor(Number(song.interval) || 0)) ||
       (duration ? +duration[1] * 60 + +duration[2] : 0)
     const pages = addTimelineBounds(playerPages(song, raw), total)
+    // 完整歌曲视频从 0:00 开始（进度条 0%、歌词从第一行起）；声学分析仍从第一句真正唱的歌词开始
+    for (let index = 0; index < pages.length; index++) {
+      pages[index].videoStart = index === 0 ? 0 : Number(pages[index].pageStart) || 0
+    }
     let audio = null
     if (cardOutputModeOf(cfg) === 'video' && (song.songmid || song.media_mid)) {
       try {
-        const { prepareVideoAudio } = await import('./card-audio.js')
-        audio = await prepareVideoAudio({
+        const { prepareLyricVideo } = await import('./card-audio.js')
+        const analysisStart = videoWindowStart(pages[0], song)
+        audio = await prepareLyricVideo({
           songmid: song.songmid || song.media_mid,
           mediaId: song.media_mid,
           userKey: String(e.user_id || ''),
-          start: pages[0]?.pageStart || 0,
-          duration: windowOf(pages[0]),
+          start: analysisStart,
+          duration: windowOf(pages[0], analysisStart),
           rawLyric: raw,
           cfg,
         })
       } catch {
         /* 无声视频兜底 */
       }
+      if (audio?.transRows) attachTranslations(pages, audio.transRows)
     }
     try {
       for (const page of pages) {
         if (audio) {
-          page.videoAudio = { file: audio.file, start: page.pageStart || 0 }
+          // 音频在后台下载，渲染帧时并行进行；编码前由 motion-video 等待这个 promise
+          page.videoAudio = {
+            start: page.videoStart ?? page.pageStart ?? 0,
+            promise: audio.audio?.ready || Promise.resolve(null),
+            analysis: audio.analysis || Promise.resolve(null),
+          }
           if (audio.mood) page.videoMood = audio.mood
-          // 逐字时间戳按首页窗口计算；后续页仍按行级时间轴，避免错误对齐
-          if (audio.words && page === pages[0]) page.videoWords = audio.words
+          // QRC 逐字时间是整首歌的绝对时间，每页都能用；声学兜底只对首页窗口算过
+          if (audio.words && (audio.wordScope === 'song' || page === pages[0])) page.videoWords = audio.words
         }
         const image = await renderCard(e, page, 'qqmusic-player')
         if (image) await e.reply(image)
       }
     } finally {
-      audio?.release?.()
+      await audio?.release?.()
     }
   } catch {
     logWarn('歌词播放器卡片发送失败，继续音频投递')

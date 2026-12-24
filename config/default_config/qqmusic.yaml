@@ -47,7 +47,7 @@ renderPlayerCard: true
 uiTheme: classic
 # 点歌列表与详情封面：vinyl 黑胶 / cd 光盘 / cassette 磁带
 pickMediaStyle: vinyl
-# 点歌卡片输出：static 静态图片 / motion 实况照片（JPG 内嵌约 3 秒动效）/ video MP4 视频（歌词卡进度条、时间与歌词动画同步；失败回退静态）
+# 点歌卡片输出：static 静态图片 / motion 实况照片（JPG 内嵌约 3 秒动效）/ video 整首歌词视频（上限 600 秒，进度条、时间与逐字歌词及原曲音频同步；失败回退静态）
 #   旧值实况照片布尔开关 true 会自动按 motion 处理
 cardOutputMode: static
 # 深色：只对声明支持深色的主题生效（apple 支持，classic 不支持）
