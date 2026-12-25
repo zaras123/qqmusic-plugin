@@ -96,6 +96,24 @@ pnpm build
 - **实况照片**：输出 JPG 内嵌约 3 秒媒体动效（Motion Photo），需要 Chromium 与支持 libx264 的 FFmpeg，失败回退静态图片；部分聊天平台压缩后可能不保留动效。
 - **MP4 视频**：歌词播放器卡输出带声音的完整歌词视频（H.264 / AAC，整首上限 600 秒）：整首原曲混流，进度条、播放时间与逐字高亮和歌曲 1:1 同步；逐字时间戳优先取 QRC 官方字级时间，其次增强 LRC 的显式 `<mm:ss.xx>`，否则从音频起音对齐每个字（低置信度退化为整行高亮）；情绪识别（歌词词义 + 声学线索，参考 NeriPlayer）驱动强调色、情绪标签（五柱图标 + 百分比）、情绪色进度条与全曲副歌高亮带；外语歌在歌词行下显示中文翻译；开场保留唱片/磁带开合动画，播放中按钮为暂停态。默认使用「浏览器预烘焙精灵图 + FFmpeg 合成」快速引擎（失败自动回退浏览器逐帧管线）。列表与详情卡输出约 3 秒媒体动效（单曲详情卡可配音频）。需要 Chromium 与支持 libx264 的 FFmpeg；拿不到音频时自动按无声视频生成，生成失败回退静态图片。旧配置中的实况开关 `true` 会自动按实况照片处理。
 
+## 视频渲染环境变量
+
+歌词视频快速引擎支持以下可选环境变量（不设置则使用默认值）：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `QQM_VIDEO_FPS` | `20` | 输出帧率（10–30）。设为 `15` 可减少 25% 帧数与渲染耗时，但画面帧率降低。 |
+| `QQM_VIDEO_WORKERS` | 自动 | FFmpeg 并行分段数；显式设置时不再被可用内存自动上限压回（仍受帧数分段上限约束，内存不足时谨慎调大）。 |
+| `QQM_VIDEO_FILTER_THREADS` | 自动（1–4） | 每个 FFmpeg 的滤镜线程数。 |
+| `QQM_VIDEO_X264_THREADS` | `2` | 每个 FFmpeg 的 libx264 编码线程数（1–16）。 |
+| `QQM_VIDEO_PRESET` | `veryfast` | libx264 preset（`ultrafast` … `placebo`），越慢通常压缩率越高。 |
+| `QQM_VIDEO_CRF` | `20` | libx264 CRF（0–51），数值越小画质越高、体积/耗时越大。 |
+| `QQM_VIDEO_MEM_RESERVE_MB` | `450` | 自动计算 worker 时给宿主预留的内存 MB。 |
+| `QQM_VIDEO_WORKER_MEM_MB` | `800` | 自动计算 worker 时按每个 worker 估算的内存 MB。 |
+| `QQM_VIDEO_CPUS` | 空 | 仅 Linux 真实大小核机器可选：如 `4-7`，通过 util-linux `taskset` 把 FFmpeg 绑定到指定 CPU；仅在 `cpu_capacity` 确认异构且 `taskset` 可用时生效，否则自动回退为普通启动。 |
+| `QQM_VIDEO_ENCODER` | `auto` | `auto` / `libx264` / 硬件编码器（`h264_nvenc`、`h264_qsv`、`h264_amf`、`h264_videotoolbox`、`h264_vaapi`），探测失败回退 libx264。 |
+| `QQM_CHROME_DISABLE_GPU` | 自动 | `1`/`0` 强制关闭/开启 Chromium GPU 合成（可用内存低于 3GB 时默认关闭）。 |
+
 ## 帮助卡片
 
 支持点歌、歌词、MV、音乐链接解析、演出票务、订阅、定时和听歌统计等。发送 `#qqm帮助` 查看入口，`#qqm帮助 全部` 查看完整清单；也可以直接发送 `#qqm点歌帮助`、`#qqm平台帮助` 等分类命令。
