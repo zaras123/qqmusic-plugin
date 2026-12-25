@@ -13,9 +13,14 @@ export declare function parseQrc(input: any): {
 export declare function parseTransLrc(input: any): any[];
 /**
  * 从 QQ 音乐公开接口获取 QRC 逐字歌词（无需登录 Cookie）。
- * 失败/超时/无版权时返回 null，由调用方回退到普通 LRC + 声学对齐。
+ * 优先内存 → 落盘缓存（默认 7 天）→ 网络（失败重试一次）→ 过期缓存兜底。
+ * 全部失败返回 null，由调用方回退到其它字级歌词源或行级时间轴。
  */
-export declare function fetchQrc(songmid: any, { timeout }?: {
+export declare function fetchQrc(songmid: any, { timeout, retries, diskCache }?: {
+    diskCache?: boolean;
+    retries?: number;
     timeout?: number;
 }): Promise<any>;
-export declare function clearQrcCache(): void;
+export declare function clearQrcCache({ disk }?: {
+    disk?: boolean;
+}): void;

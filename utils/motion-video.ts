@@ -884,15 +884,16 @@ function buildFastSegmentFilter(plan, seg, opts) {
     fs.writeFileSync(path.join(workDir, name), lines.join('\n') + '\n', 'utf8')
   }
 
+  const v2 = !!plan.fastV2
   {
     const stItems = [], actItems = []
     for (let i = 0; i < runs.length; i++) {
       const [a, b, act] = runs[i]
       if (b <= f0 || a >= f1) continue
-      stItems.push([Math.max(a, f0), Math.min(b, f1), `st_${pad3(i)}.png`])
+      stItems.push([Math.max(a, f0), Math.min(b, f1), v2 ? `stband_${pad3(i)}.png` : `st_${pad3(i)}.png`])
       actItems.push([Math.max(a, f0), Math.min(b, f1), act >= 0 ? `la_${act}.png` : 'la_blank.png'])
     }
-    writeConcat(`states-${seg.w}.txt`, stItems)
+    if (!v2 || plan.stBand) writeConcat(`states-${seg.w}.txt`, stItems)
     writeConcat(`active-${seg.w}.txt`, actItems)
   }
 
@@ -910,13 +911,33 @@ function buildFastSegmentFilter(plan, seg, opts) {
   const inputArgs = [
     '-filter_threads', String(ft), '-filter_complex_threads', String(ft),
     '-framerate', String(FPS), '-i', 'assets/flow_big.png',
-    '-f', 'concat', '-safe', '0', '-i', `states-${seg.w}.txt`,
-    '-f', 'concat', '-safe', '0', '-i', `active-${seg.w}.txt`,
   ]
-  let nextInput = 3
+  let nextInput = 1
+  if (v2) {
+    // concat + tpad=clone 复用同一帧引用；loop 滤镜会每帧 memcpy 8MB RGBA，实测慢 ~70%
+    const staticList = `static-${seg.w}.txt`
+    fs.writeFileSync(path.join(workDir, staticList), [
+      'ffconcat version 1.0',
+      `file 'assets/static_base.png'`,
+      `option framerate ${FPS}`,
+      `duration ${round6(segDur)}`,
+      `file 'assets/static_base.png'`,
+    ].join('\n') + '\n', 'utf8')
+    inputArgs.push('-f', 'concat', '-safe', '0', '-i', staticList)
+  } else {
+    inputArgs.push('-f', 'concat', '-safe', '0', '-i', `states-${seg.w}.txt`)
+  }
+  nextInput++
+  inputArgs.push('-f', 'concat', '-safe', '0', '-i', `active-${seg.w}.txt`)
+  nextInput++
+  if (v2 && plan.stBand) {
+    inputArgs.push('-f', 'concat', '-safe', '0', '-i', `states-${seg.w}.txt`)
+    nextInput++
+  }
+  let introIdx = -1
   if (hasIntro) {
+    introIdx = nextInput++
     inputArgs.push('-f', 'concat', '-safe', '0', '-i', `intro-${seg.w}.txt`)
-    nextInput = 4
   }
   const loopIn = (file) => {
     inputArgs.push('-framerate', String(FPS), '-i', `assets/${file}`)
@@ -939,9 +960,19 @@ function buildFastSegmentFilter(plan, seg, opts) {
   const fb = plan.flowBig
   // 先把单帧背景转成 yuv420p 再 loop/crop：整段只做一次色彩转换，避免每帧 swscale
   P.push(`[0:v]format=yuv420p,loop=loop=-1:size=1,fps=${FPS},crop=${W}:${H}:x='${fb.mx}+${round6(fb.ax)}*sin(${TA}*${round6(0.9 * tempo)})':y='${fb.my}+${round6(fb.ay)}*cos(${TA}*${round6(0.7 * tempo)})'[bg]`)
-  P.push(`[1:v]tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},format=rgba,setpts=PTS-STARTPTS[ui]`)
-  P.push(`[bg][ui]overlay=0:0:format=yuv420[v0]`)
   let last = 'v0'
+  if (v2) {
+    P.push(`[1:v]tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},format=rgba,setpts=PTS-STARTPTS[sb]`)
+    P.push(`[bg][sb]overlay=0:0:format=yuv420[v0]`)
+    if (plan.stBand) {
+      P.push(`[3:v]tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},fps=${FPS},setpts=N/(${FPS}*TB),format=rgba[sband]`)
+      P.push(`[${last}][sband]overlay=${plan.stBand.x}:${plan.stBand.y}:format=yuv420[v0b]`)
+      last = 'v0b'
+    }
+  } else {
+    P.push(`[1:v]tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},format=rgba,setpts=PTS-STARTPTS[ui]`)
+    P.push(`[bg][ui]overlay=0:0:format=yuv420[v0]`)
+  }
   let seq = 0
 
   const tag = (p) => `${p}${seq++}`
@@ -1019,14 +1050,23 @@ function buildFastSegmentFilter(plan, seg, opts) {
 
   // 当前活动歌词行（字级时间 / 行内渐变）
   {
-    const alphaExpr = buildLineGeqFacExpr(plan, segStart, f0, f1)
     const actIdx = 2
-    const orIn = loopIn('one_row.png')
     const wfIn = loopIn('white_fill.png')
     P.push(`[${actIdx}:v]tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},fps=${FPS},setpts=N/(${FPS}*TB),format=rgba,alphaextract[act_a]`)
-    P.push(`${orIn}loop=loop=-1:size=1,fps=${FPS},format=gray,geq=lum='255*(${alphaExpr})'[fac1]`)
-    P.push(`[fac1]scale=${plan.MW}:${plan.MH}:flags=neighbor,format=gray,setpts=N/(${FPS}*TB)[facm]`)
-    P.push(`[act_a][facm]blend=all_mode=multiply[amix]`)
+    if (v2) {
+      // 查表亮度 × 活动行字形 alpha：crop 取当前全局帧对应的 LUT 行，maskedmerge 整数混合替代 geq + float blend
+      const lutIn = loopIn('mask_lut.png')
+      P.push(`${lutIn}loop=loop=-1:size=1,fps=${FPS},crop=${plan.MW}:1:y='(${NF})',scale=${plan.MW}:${plan.MH}:flags=neighbor,format=gray,setpts=N/(${FPS}*TB)[facm]`)
+      // color=c=black 经 limited-range 转换后 Y=16，会整行透出 16/255 的浅灰白框；lut=y=0 强制全范围纯黑
+      P.push(`color=c=black:s=${plan.MW}x${plan.MH}:r=${FPS},format=gray,lut=y=0[fz]`)
+      P.push(`[fz][facm][act_a]maskedmerge[amix]`)
+    } else {
+      const alphaExpr = buildLineGeqFacExpr(plan, segStart, f0, f1)
+      const orIn = loopIn('one_row.png')
+      P.push(`${orIn}loop=loop=-1:size=1,fps=${FPS},format=gray,geq=lum='255*(${alphaExpr})'[fac1]`)
+      P.push(`[fac1]scale=${plan.MW}:${plan.MH}:flags=neighbor,format=gray,setpts=N/(${FPS}*TB)[facm]`)
+      P.push(`[act_a][facm]blend=all_mode=multiply[amix]`)
+    }
     P.push(`${wfIn}loop=loop=-1:size=1,fps=${FPS},format=rgb24,setpts=N/(${FPS}*TB)[wsrc]`)
     P.push(`[wsrc][amix]alphamerge,format=rgba[actl]`)
     let oyExpr = '0'
@@ -1041,7 +1081,7 @@ function buildFastSegmentFilter(plan, seg, opts) {
 
   // 左上角媒体：仅包含开场帧的分段才叠展开场段，后续分段直接跳过
   if (hasIntro) {
-    P.push(`[3:v]tpad=stop_mode=clone:stop_duration=${(segDur + 2).toFixed(2)},fps=${FPS}[introl]`)
+    P.push(`[${introIdx}:v]tpad=stop_mode=clone:stop_duration=${(segDur + 2).toFixed(2)},fps=${FPS}[introl]`)
     P.push(`[${last}][introl]overlay=${plan.ev.intro[0]}:${plan.ev.intro[1]}:enable='lt(${TA},${round6(INTRO_D)})':format=yuv420[d0]`)
     last = 'd0'
   }
@@ -1056,7 +1096,7 @@ function buildFastSegmentFilter(plan, seg, opts) {
     const sc = plan.vinyl.conic
     ovSheet('p_conic.png', sc, `min(${sc.count - 1},max(0,floor((${groove}-3)/0.25+0.5)))`, sc.cw + 2, sc.ch + 2, gte)
     const sa = plan.vinyl.art
-    ovSheet('p_art.png', sa, `mod(floor((${spin})/0.5+0.5),${sa.count})`, sa.cw + 2, sa.ch + 2, gte)
+    ovSheet('p_art.png', sa, `mod(floor((${spin})/${sa.step || 0.5}+0.5),${sa.count})`, sa.cw + 2, sa.ch + 2, gte)
     const sa2 = plan.vinyl.arm
     const settleA = minEase(`(${TA}-${round6(INTRO_D)})/0.35`)
     const uu = `(${TA}/${round6(DUR)})`
@@ -1116,6 +1156,11 @@ function buildFastSegmentFilter(plan, seg, opts) {
  * 2C/2G 默认单 ffmpeg 进程（峰值 RSS 约 0.7GB）；高配机器按核数与可用内存自动并行最多 12 段。
  */
 export async function recordLyricVideoFast(page, target, data = {}, { onStage = null } = {}) {
+  // 默认 fast 走 v2 精简预烘焙（静态底图 + 中值固定透明度 + mask_lut + 1° 封面）
+  // QQM_FAST_LEGACY=1 回退旧 st_/geq 路径；QQM_FAST_EXACT_STATE=1 恢复逐 run 精确已唱/未唱透明度（较慢）
+  const fastV2 = String(process.env.QQM_FAST_LEGACY || '') !== '1'
+  const fastV2Fixed = fastV2 && String(process.env.QQM_FAST_EXACT_STATE || '') !== '1'
+  const artStep = Number(process.env.QQM_FAST_ART_STEP || 1) || 1
   let enriched = data
   const analysis = data?.videoAudio?.analysis
   if (analysis && typeof analysis.then === 'function') {
@@ -1135,10 +1180,8 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     }
   }
   const envFps = Number(process.env.QQM_VIDEO_FPS)
-  const timeline = buildLyricTimeline(
-    enriched,
-    Number.isFinite(envFps) && envFps >= 10 && envFps <= 30 ? { fps: Math.round(envFps) } : undefined
-  )
+  const timelineOpts = Number.isFinite(envFps) && envFps >= 10 && envFps <= 30 ? { fps: Math.round(envFps) } : undefined
+  let timeline = buildLyricTimeline(enriched, timelineOpts)
   const encoder = await findEncoder()
   const deadline = Date.now() + 900000
   const origViewport = page.viewport ? { ...page.viewport() } : null
@@ -1147,6 +1190,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
   const assetDir = path.join(workDir, 'assets')
   fs.mkdirSync(assetDir, { recursive: true })
   const tStart = Date.now()
+
   let client = null
   let plan = null
   let audioJob = null
@@ -1179,6 +1223,9 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         : (availableMemoryMb() ?? 0) >= 6144
     const beginInfo = await page.evaluate((opts) => window.qqmPrebakeBegin(opts), {
       ...timeline,
+      fastV2,
+      fastV2Fixed,
+      artStep,
       highMemory: prebakeHighMemory,
       duration: (Number(prepared.meta?.frames) || timeline.frames) / (Number(prepared.meta?.fps) || timeline.fps),
       frames: Number(prepared.meta?.frames) || timeline.frames,
@@ -1224,7 +1271,10 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         canvasInputs[file] = fs.readFileSync(path.join(assetDir, file)).toString('base64')
       }
     }
-    plan = await page.evaluate((m) => window.qqmPrebakePhase2(m), canvasInputs)
+    plan = await page.evaluate(
+      ([m, opts]) => window.qqmPrebakePhase2(m, opts),
+      [canvasInputs, { fastV2, fastV2Fixed }]
+    )
     if (!plan?.ok) throw new Error('预烘焙未生成合成计划')
     fs.writeFileSync(path.join(workDir, 'plan.json'), JSON.stringify(plan), 'utf8')
     onStage?.('prebake-done', { ms: Date.now() - tStart, style: plan.style })
@@ -1633,8 +1683,20 @@ export async function recordLyricVideo(page, target, data = {}, { launchWorker =
         },
       })
     } catch (err) {
-      if (debug) console.warn('[qqmusic] 纯 ffmpeg 歌词视频失败，回退浏览器逐帧管线:', err?.message || err)
+      if (debug) console.warn('[qqmusic] 快速歌词视频失败，回退浏览器逐帧管线:', err?.message || err)
       try { fs.unlinkSync(target) } catch { /* ignore */ }
+      if (engine === 'skia') {
+        try {
+          return await recordLyricVideoFast(page, target, data, {
+            onStage: (stage, info) => {
+              if (debug) console.info('[qqmusic] fallback ffmpeg lyric video stage', stage, JSON.stringify(info || {}))
+            },
+          })
+        } catch (err2) {
+          if (debug) console.warn('[qqmusic] 回退 ffmpeg 管线仍失败:', err2?.message || err2)
+          try { fs.unlinkSync(target) } catch { /* ignore */ }
+        }
+      }
     }
   }
   return recordLyricVideoBrowser(page, target, data, { launchWorker })

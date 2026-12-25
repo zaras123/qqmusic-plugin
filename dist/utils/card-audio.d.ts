@@ -1,3 +1,8 @@
+/** 纯起音逐字的可信度上限：默认低于前端 0.55 门槛，低可信行回退整行高亮 */
+export declare function acousticConfidenceCap(): number;
+export declare function applyAcousticConfidence(words: any, { enhanced }?: {
+    enhanced?: boolean;
+}): any;
 /** 只依赖歌词的快速部分：QRC 逐字时间 + 纯歌词情绪（不碰网络音频） */
 export declare function prepareLyricMeta({ songmid, rawLyric }: {
     rawLyric?: string;

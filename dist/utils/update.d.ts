@@ -54,12 +54,12 @@ export declare function displayVersion(cfg?: any): string;
 export declare function updatePlugin({ force }?: {
     force?: boolean;
 }): Promise<{
+    changed?: undefined;
     ok: boolean;
     mode: string;
     oldVersion: string;
     message: string;
     already?: undefined;
-    changed?: undefined;
     newVersion?: undefined;
     remoteVersion?: undefined;
 } | {
@@ -72,8 +72,8 @@ export declare function updatePlugin({ force }?: {
     remoteVersion: string;
     message: string;
 } | {
-    already?: undefined;
     changed?: undefined;
+    already?: undefined;
     newVersion?: undefined;
     ok: boolean;
     mode: string;
@@ -81,8 +81,8 @@ export declare function updatePlugin({ force }?: {
     remoteVersion: string;
     message: string;
 } | {
-    already?: undefined;
     changed?: undefined;
+    already?: undefined;
     newVersion?: undefined;
     ok: boolean;
     updating: boolean;
@@ -95,8 +95,8 @@ export declare function updatePlugin({ force }?: {
     remoteUrl?: undefined;
     dep?: undefined;
 } | {
-    already?: undefined;
     changed?: undefined;
+    already?: undefined;
     newVersion?: undefined;
     updating?: undefined;
     ok: boolean;
@@ -109,8 +109,8 @@ export declare function updatePlugin({ force }?: {
     remoteUrl?: undefined;
     dep?: undefined;
 } | {
-    already?: undefined;
     changed?: undefined;
+    already?: undefined;
     newVersion?: undefined;
     updating?: undefined;
     ok: boolean;
@@ -123,8 +123,8 @@ export declare function updatePlugin({ force }?: {
     time?: undefined;
     dep?: undefined;
 } | {
-    already?: undefined;
     changed?: undefined;
+    already?: undefined;
     updating?: undefined;
     ok: boolean;
     message: string;

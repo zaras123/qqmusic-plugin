@@ -440,8 +440,10 @@
     const ar = relRect(art.getBoundingClientRect())
     const sx0 = Math.floor(ar.x) - 2, sy0 = Math.floor(ar.y) - 2
     const cw = Math.ceil(ar.x + ar.w) + 2 - sx0, ch = Math.ceil(ar.y + ar.h) + 2 - sy0
+    // fast v2：0.5°->1° 步进（720->360 格，截图批次 9->5）；20fps 下每帧约转 10°，量化误差 ≤0.5° 肉眼不可见
+    const step = P.opts?.fastV2 ? Number(P.opts.artStep || 1) : 0.5
     const cols = 20, angles = []
-    for (let a = 0; a < 360; a += 0.5) angles.push(a)
+    for (let a = 0; a < 360; a += step) angles.push(a)
     const rows = Math.ceil(angles.length / cols)
     const batch = sheetBatch(rows, 4)
     const root = makeSheetRoot('qqm-pb-art', cols * cw + 4, (batch.r1 - batch.r0) * ch + 4)
@@ -458,7 +460,7 @@
       root.append(holder)
     })
     P.vinylInfo = P.vinylInfo || {}
-    P.vinylInfo.art = { cw, ch, cols, rows, count: angles.length, ev: evenPos(sx0, sy0) }
+    P.vinylInfo.art = { cw, ch, cols, rows, count: angles.length, step, ev: evenPos(sx0, sy0) }
     registerChunkMeta(P.currentFile, P.vinylInfo.art, rows, batch.rowsPerBatch)
     const sheetH = (batch.r1 - batch.r0) * ch + 4
     return {
@@ -1113,7 +1115,9 @@
     targetCtx.drawImage(sc, cell.ox, cell.oy)
   }
 
-  window.qqmPrebakePhase2 = async (shotB64) => {
+  window.qqmPrebakePhase2 = async (shotB64, opts = {}) => {
+    const fastV2 = !!opts?.fastV2
+    const fastV2Fixed = fastV2 && !!opts?.fastV2Fixed
     try {
       const getImg = async (name) => {
         if (!shotB64[name]) throw new Error('缺少第一阶段截图: ' + name)
@@ -1281,7 +1285,159 @@
       }
 
       // 5. 歌词 sheet -> la_i 与 state 图
-      {
+      //    fastV2：静态底图 + 轻量歌词带状态图（或固定透明度）+ 预烘焙时间×列亮度表
+      let stBand = null
+      if (fastV2) {
+        const sheetImg = await getImg('lyric_sheet.png')
+        const overlayImg = await getImg('overlay.png')
+        const lineMetas = P.lyricPlan.cellsByLine
+
+        // 5a. 静态底图：overlay/进度条底/黑胶面板全片只画一次，替代逐 run 的全屏 st_NNN.png
+        const baseC = makeCanvas(P.W, P.H)
+        const bctx = baseC.getContext('2d')
+        bctx.drawImage(overlayImg, 0, 0)
+        if (tbForStates) bctx.drawImage(tbForStates, ev.tb[0], ev.tb[1])
+        if (dpForStates) bctx.drawImage(dpForStates, ev.dp[0], ev.dp[1])
+
+        // 歌词带边界：只覆盖歌词区域，状态图从 1120x1792 全屏降到约 1028x600 透明带
+        let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity
+        for (const lm of lineMetas) {
+          for (const c of [lm.c1, lm.tr]) {
+            if (!c) continue
+            bx0 = Math.min(bx0, c.ox); by0 = Math.min(by0, c.oy)
+            bx1 = Math.max(bx1, c.ox + c.cw); by1 = Math.max(by1, c.oy + c.ch)
+          }
+        }
+        if (!Number.isFinite(bx0)) { bx0 = 0; by0 = 0; bx1 = 1; by1 = 1 }
+        const bandX = evenFloor(Math.max(0, bx0 - 2)), bandY = evenFloor(Math.max(0, by0 - 2))
+        const bandW = Math.min(P.W - bandX, Math.ceil(bx1 + 2) - bandX)
+        const bandH = Math.min(P.H - bandY, Math.ceil(by1 + 2) - bandY)
+        const drawStateLine = (ctx, i, act, oxOff, oyOff) => {
+          const lm = lineMetas[i]
+          if (!lm || !lm.c1) return
+          if (i === act) {
+            if (lm.tr) drawTintedAlpha(ctx, sheetImg, { ...lm.tr, ox: lm.tr.ox - oxOff, oy: lm.tr.oy - oyOff }, 0.56)
+            return
+          }
+          const past = i < act
+          const it = P.lineGeom[i]
+          // 固定透明度档取「已唱/未唱」两档的中值，最小化全曲相对旧逐状态图的平均色差
+          const alpha = fastV2Fixed
+            ? (it.worded ? 0.48 : 0.43)
+            : past ? (it.worded ? 0.62 : 0.55) : (it.credit ? 0.34 : 0.30)
+          drawTintedAlpha(ctx, sheetImg, { ...lm.c1, ox: lm.c1.ox - oxOff, oy: lm.c1.oy - oyOff }, alpha)
+          if (lm.tr) drawTintedAlpha(ctx, sheetImg, { ...lm.tr, ox: lm.tr.ox - oxOff, oy: lm.tr.oy - oyOff }, fastV2Fixed ? 0.49 : past ? 0.56 : 0.42)
+        }
+        if (fastV2Fixed) {
+          for (let i = 0; i < lineMetas.length; i++) drawStateLine(bctx, i, -1, 0, 0)
+          stBand = null
+        } else {
+          const bandC = makeCanvas(bandW, bandH)
+          const bandCtx = bandC.getContext('2d')
+          for (let ri = 0; ri < P.runs.length; ri++) {
+            const act = P.runs[ri][2]
+            bandCtx.clearRect(0, 0, bandW, bandH)
+            for (let i = 0; i < lineMetas.length; i++) drawStateLine(bandCtx, i, act, bandX, bandY)
+            await saveCanvas(bandC, `stband_${String(ri).padStart(3, '0')}.png`)
+          }
+          stBand = { x: bandX, y: bandY, w: bandW, h: bandH }
+        }
+        await saveCanvas(baseC, 'static_base.png')
+
+        // 5b. 活动行字形 alpha 蒙版 la_i 与 white_fill（与旧路径逐像素一致）
+        const laC = makeCanvas(MW, MH)
+        const laCtx = laC.getContext('2d')
+        for (let i = 0; i < lineMetas.length; i++) {
+          const { cS } = lineMetas[i]
+          if (!cS) continue
+          laCtx.clearRect(0, 0, MW, MH)
+          drawTintedAlpha(laCtx, sheetImg, { ...cS, ox: cS.ox - OX0, oy: cS.oy - (cS.oy & ~1) }, 1.0)
+          await saveCanvas(laC, `la_${i}.png`)
+        }
+        laCtx.clearRect(0, 0, MW, MH)
+        await saveCanvas(laC, 'la_blank.png')
+        {
+          const black = makeCanvas(MW, 1)
+          const bctx = black.getContext('2d')
+          bctx.fillStyle = '#000'
+          bctx.fillRect(0, 0, MW, 1)
+          await saveCanvas(black, 'one_row.png')
+          const white = makeCanvas(MW, MH)
+          const wctx = white.getContext('2d')
+          wctx.fillStyle = '#fff'
+          wctx.fillRect(0, 0, MW, MH)
+          await saveCanvas(white, 'white_fill.png')
+        }
+
+        // 5c. 预烘焙「全局帧 × 列」亮度表 mask_lut.png，替代 ffmpeg 巨型 geq 嵌套 if
+        const lutC = makeCanvas(MW, P.frames)
+        const lctx = lutC.getContext('2d')
+        const lutImg = lctx.createImageData(MW, P.frames)
+        const data = lutImg.data
+        const runs = P.runs
+        const endSong = Number(P.end)
+        const DUR_G = Number(P.duration) || 1
+        const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v)
+        for (let f = 0; f < P.frames; f++) {
+          const TG = f / P.fps
+          const SG = Number(P.start) + (Number(P.end) - Number(P.start)) * clamp01(TG / DUR_G)
+          let ri = 0
+          while (ri < runs.length - 1 && runs[ri][1] <= f) ri++
+          const act = runs[ri][2]
+          const it = act >= 0 ? P.lineGeom[act] : null
+          const rowOff = f * MW * 4
+          const setPx = (x, v) => {
+            const c = Math.round(255 * v)
+            const o = rowOff + x * 4
+            data[o] = c; data[o + 1] = c; data[o + 2] = c; data[o + 3] = 255
+          }
+          if (!it) {
+            for (let x = 0; x < MW; x++) setPx(x, 0)
+            continue
+          }
+          if (!it.worded || !it.spans?.length) {
+            const lnW = Math.max(1, Number(it.w) || 100)
+            const cx = Number(it.x) + lnW / 2
+            const fromT = Number(P.timesFor[act]) || 0
+            const nextT = act + 1 < P.timesFor.length ? Number(P.timesFor[act + 1]) : endSong
+            const span = Math.max(0.15, nextT - fromT)
+            const fx = Math.min(lnW, Math.max(0, (SG - fromT) / span * lnW))
+            const half = 0.01 * lnW
+            for (let x = 0; x < MW; x++) {
+              const px = OX0 + x + 0.5
+              const lx = (px - cx) / 1.032 + lnW / 2
+              setPx(x, 1 - 0.7 * clamp01((lx - fx) / half))
+            }
+          } else {
+            const scale = 1.032
+            const cx = Number(it.x) + Number(it.w) / 2
+            const ranges = []
+            for (let k = 0; k < it.spans.length && k < it.times.length; k++) {
+              const sp = it.spans[k]
+              const at = Number(it.times[k])
+              const until = Math.max(at + 0.02, Number(it.ends[k]))
+              const lx0 = Number(it.x) + Number(sp.x)
+              const lx1 = lx0 + Number(sp.w)
+              ranges.push([cx + scale * (lx0 - cx), cx + scale * (lx1 - cx), at, until])
+            }
+            for (let x = 0; x < MW; x++) {
+              const px = OX0 + x + 0.5
+              // 与旧 geq 的 if(lt(X,x1[k]),if(lt(X,x0[k]),0.3,wf[k]),...) 等价：按字序升序找第一个 x1 覆盖当前列的字
+              let v = 0.3
+              for (let k = 0; k < ranges.length; k++) {
+                const [x0, x1, at, until] = ranges[k]
+                if (px < x1) {
+                  if (px >= x0) v = 0.3 + 0.62 * clamp01((SG - at) / Math.max(0.02, until - at))
+                  break
+                }
+              }
+              setPx(x, v)
+            }
+          }
+        }
+        lctx.putImageData(lutImg, 0, 0)
+        await saveCanvas(lutC, 'mask_lut.png')
+      } else {
         const sheetImg = await getImg('lyric_sheet.png')
         const overlayImg = await getImg('overlay.png')
         const laC = makeCanvas(MW, MH)
@@ -1364,7 +1520,10 @@
         eq: P.eqInfo,
         chips: P.chInfo,
         play: P.playInfo,
-        vinyl: P.vinylInfo ? { art: P.vinylInfo.art, conic: P.vinylInfo.conic, arm: P.vinylInfo.arm } : null,
+        fastV2,
+        stBand,
+        maskLut: fastV2,
+        vinyl: P.vinylInfo ? { art: P.vinylInfo.art || null, conic: P.vinylInfo.conic, arm: P.vinylInfo.arm } : null,
         cd: P.cdInfo ? { disc: P.cdInfo.disc } : null,
         cas: P.casInfo,
       }
