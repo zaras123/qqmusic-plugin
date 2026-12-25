@@ -1,3 +1,4 @@
+export declare function availableMemoryMb(): any;
 export declare function findEncoder(): Promise<any>;
 export declare function videoEncoderOutputArgs(spec: any, crf: any, { threads, lookahead }?: {
     lookahead?: boolean;

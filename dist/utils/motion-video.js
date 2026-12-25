@@ -14,7 +14,7 @@ const run = promisify(execFile);
 const MAX_LYRIC_SECONDS = 600;
 const MIN_LYRIC_SECONDS = 3;
 const LYRIC_FPS = 20;
-function availableMemoryMb() {
+export function availableMemoryMb() {
     try {
         let avail = null;
         if (process.platform === 'linux') {
@@ -745,7 +745,7 @@ function runFfmpegProcess(encoder, args, { cwd, deadline = 0 } = {}) {
     });
 }
 const round6 = (v) => Number(v).toFixed(6);
-function buildLineGeqFacExpr(plan, segStart) {
+function buildLineGeqFacExpr(plan, segStart, f0 = 0, f1 = Infinity) {
     const runs = plan.runs;
     const OX0 = plan.OX0;
     const FPS = plan.fps;
@@ -757,7 +757,7 @@ function buildLineGeqFacExpr(plan, segStart) {
     let acc = '0';
     for (let ri = runs.length - 1; ri >= 0; ri--) {
         const [a, b, act] = runs[ri];
-        if (b / FPS <= segStart + 1e-9)
+        if (b <= f0 || a >= f1)
             continue;
         const endT = round6(b / FPS);
         const cond = `lt(${TG},${endT})`;
@@ -846,23 +846,29 @@ function buildFastSegmentFilter(plan, seg, opts) {
         writeConcat(`states-${seg.w}.txt`, stItems);
         writeConcat(`active-${seg.w}.txt`, actItems);
     }
-    const introItems = [];
-    for (let f = 0; f < plan.introFrames; f++) {
-        const aa = Math.max(f, f0), bb = Math.min(f + 1, f1);
-        if (bb > aa)
-            introItems.push([aa, bb, `e_intro_${pad3(f)}.png`]);
+    const hasIntro = f0 < plan.introFrames;
+    if (hasIntro) {
+        const introItems = [];
+        for (let f = 0; f < plan.introFrames; f++) {
+            const aa = Math.max(f, f0), bb = Math.min(f + 1, f1);
+            if (bb > aa)
+                introItems.push([aa, bb, `e_intro_${pad3(f)}.png`]);
+        }
+        if (!introItems.length)
+            introItems.push([f0, f0 + 1, 'e_intro_000.png']);
+        writeConcat(`intro-${seg.w}.txt`, introItems);
     }
-    if (!introItems.length)
-        introItems.push([f0, f0 + 1, 'e_intro_000.png']);
-    writeConcat(`intro-${seg.w}.txt`, introItems);
     const inputArgs = [
         '-filter_threads', String(ft), '-filter_complex_threads', String(ft),
         '-framerate', String(FPS), '-i', 'assets/flow_big.png',
         '-f', 'concat', '-safe', '0', '-i', `states-${seg.w}.txt`,
         '-f', 'concat', '-safe', '0', '-i', `active-${seg.w}.txt`,
-        '-f', 'concat', '-safe', '0', '-i', `intro-${seg.w}.txt`,
     ];
-    let nextInput = 4;
+    let nextInput = 3;
+    if (hasIntro) {
+        inputArgs.push('-f', 'concat', '-safe', '0', '-i', `intro-${seg.w}.txt`);
+        nextInput = 4;
+    }
     const loopIn = (file) => {
         inputArgs.push('-framerate', String(FPS), '-i', `assets/${file}`);
         const i = nextInput++;
@@ -880,7 +886,8 @@ function buildFastSegmentFilter(plan, seg, opts) {
     };
     const clamp01 = (ex) => `min(1,max(0,${ex}))`;
     const fb = plan.flowBig;
-    P.push(`[0:v]loop=loop=-1:size=1,fps=${FPS},crop=${W}:${H}:x='${fb.mx}+${round6(fb.ax)}*sin(${TA}*${round6(0.9 * tempo)})':y='${fb.my}+${round6(fb.ay)}*cos(${TA}*${round6(0.7 * tempo)})'[bg]`);
+    // 先把单帧背景转成 yuv420p 再 loop/crop：整段只做一次色彩转换，避免每帧 swscale
+    P.push(`[0:v]format=yuv420p,loop=loop=-1:size=1,fps=${FPS},crop=${W}:${H}:x='${fb.mx}+${round6(fb.ax)}*sin(${TA}*${round6(0.9 * tempo)})':y='${fb.my}+${round6(fb.ay)}*cos(${TA}*${round6(0.7 * tempo)})'[bg]`);
     P.push(`[1:v]tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},format=rgba,setpts=PTS-STARTPTS[ui]`);
     P.push(`[bg][ui]overlay=0:0:format=yuv420[v0]`);
     let last = 'v0';
@@ -913,14 +920,15 @@ function buildFastSegmentFilter(plan, seg, opts) {
         ovSheet('p_chips.png', plan.chips, `mod(${NF},${plan.chips.n})`, plan.chips.cw + 2, plan.chips.ch + 2);
     }
     // 进度条（底条 -> 情绪色填充 -> 圆点 -> 高潮高亮带 -> 时钟）
-    ovStatic('e_tb.png', plan.ev.tb);
     const ratioT = clamp01(`(${SG})/${round6(TOTAL)}`);
     const ratioTg = clamp01(`(${SG_T})/${round6(TOTAL)}`);
     {
         const tfIn = loopIn('e_tf.png');
-        const tfL = tag('tf');
+        const tfL = tag('tf'), tfSrc = tag('tfs'), tfMask = tag('tfm'), tfA = tag('tfa');
         const out = tag('v');
-        P.push(`${tfIn}loop=loop=-1:size=1,fps=${FPS},format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(X-${plan.ev.tfDx || 0},(${ratioTg})*${plan.ev.tfW}),alpha(X,Y),0)'[${tfL}]`);
+        P.push(`${tfIn}loop=loop=-1:size=1,fps=${FPS},format=rgba,split[${tfSrc}][${tfA}]`);
+        P.push(`[${tfA}]alphaextract,geq=lum='if(lt(X-${plan.ev.tfDx || 0},(${ratioTg})*${plan.ev.tfW}),lum(X,Y),0)'[${tfMask}]`);
+        P.push(`[${tfSrc}][${tfMask}]alphamerge[${tfL}]`);
         P.push(`[${last}][${tfL}]overlay=${plan.ev.tf[0]}:${plan.ev.tf[1]}:format=yuv420[${out}]`);
         last = out;
     }
@@ -932,7 +940,8 @@ function buildFastSegmentFilter(plan, seg, opts) {
         P.push(`[${last}][${thL}]overlay=x='${round6(plan.track.thumbA)}+(${ratioT})*${round6(plan.track.w)}':y=${plan.track.thumbY}:format=yuv420[${out}]`);
         last = out;
     }
-    ovStatic('e_hp.png', plan.ev.hp);
+    if (plan.ev.hp)
+        ovStatic('e_hp.png', plan.ev.hp);
     // 时钟
     {
         const ci = plan.clock;
@@ -954,7 +963,7 @@ function buildFastSegmentFilter(plan, seg, opts) {
     }
     // 当前活动歌词行（字级时间 / 行内渐变）
     {
-        const alphaExpr = buildLineGeqFacExpr(plan, segStart);
+        const alphaExpr = buildLineGeqFacExpr(plan, segStart, f0, f1);
         const actIdx = 2;
         const orIn = loopIn('one_row.png');
         const wfIn = loopIn('white_fill.png');
@@ -973,10 +982,12 @@ function buildFastSegmentFilter(plan, seg, opts) {
         P.push(`[${last}][actl]overlay=x=${plan.OX0}:y='${oyExpr}':format=yuv420[vact]`);
         last = 'vact';
     }
-    // 左上角媒体：先叠开场段（精确逐帧截图），再叠播放后查表层
-    P.push(`[3:v]tpad=stop_mode=clone:stop_duration=${(segDur + 2).toFixed(2)},fps=${FPS}[introl]`);
-    P.push(`[${last}][introl]overlay=${plan.ev.intro[0]}:${plan.ev.intro[1]}:enable='lt(${TA},${round6(INTRO_D)})':format=yuv420[d0]`);
-    last = 'd0';
+    // 左上角媒体：仅包含开场帧的分段才叠展开场段，后续分段直接跳过
+    if (hasIntro) {
+        P.push(`[3:v]tpad=stop_mode=clone:stop_duration=${(segDur + 2).toFixed(2)},fps=${FPS}[introl]`);
+        P.push(`[${last}][introl]overlay=${plan.ev.intro[0]}:${plan.ev.intro[1]}:enable='lt(${TA},${round6(INTRO_D)})':format=yuv420[d0]`);
+        last = 'd0';
+    }
     const gte = `gte(${TA},${round6(INTRO_D)})`;
     if (plan.style === 'vinyl' && plan.vinyl) {
         const mt = `(0.999+(${TA}-${round6(INTRO_D)})*0.26)`;
@@ -984,15 +995,10 @@ function buildFastSegmentFilter(plan, seg, opts) {
         const turn = `(if(lt(${el},0.12),${el}*${el}/0.24,${el}-0.06)/0.47)`;
         const spin = `(360*${turn})`;
         const groove = `(12+9*sin(2*PI*${turn}))`;
-        ovStatic('e_dp.png', plan.ev.dp, gte);
         const sc = plan.vinyl.conic;
         ovSheet('p_conic.png', sc, `min(${sc.count - 1},max(0,floor((${groove}-3)/0.25+0.5)))`, sc.cw + 2, sc.ch + 2, gte);
-        ovStatic('e_vo.png', plan.ev.vo, gte);
-        ovStatic('e_ar.png', plan.ev.ar, gte);
         const sa = plan.vinyl.art;
         ovSheet('p_art.png', sa, `mod(floor((${spin})/0.5+0.5),${sa.count})`, sa.cw + 2, sa.ch + 2, gte);
-        ovStatic('e_sp.png', plan.ev.sp, gte);
-        ovStatic('e_ab.png', plan.ev.ab, gte);
         const sa2 = plan.vinyl.arm;
         const settleA = minEase(`(${TA}-${round6(INTRO_D)})/0.35`);
         const uu = `(${TA}/${round6(DUR)})`;
@@ -1099,37 +1105,48 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
             return true;
         });
         await page.evaluate(prebakeScript);
+        // 内存充足时一次性整表预烘焙（无分批开销）；低内存才走分批以压低 Chromium 峰值内存。
+        const prebakeHighMemory = (availableMemoryMb() ?? 0) >= 6144 && effectiveCpuCount() >= 6;
         const beginInfo = await page.evaluate((opts) => window.qqmPrebakeBegin(opts), {
             ...timeline,
+            highMemory: prebakeHighMemory,
             duration: (Number(prepared.meta?.frames) || timeline.frames) / (Number(prepared.meta?.fps) || timeline.fps),
             frames: Number(prepared.meta?.frames) || timeline.frames,
             fps: Number(prepared.meta?.fps) || timeline.fps,
         });
         for (const job of beginInfo.jobs) {
-            if (Date.now() > deadline)
-                throw new Error('预烘焙超时');
-            const spec = await page.evaluate((id) => window.qqmPrebakePrepareJob(id), job.id);
-            const vw = Math.max(2, Math.round(spec.needViewport.width));
-            const vh = Math.max(2, Math.round(spec.needViewport.height));
-            await client.send('Emulation.setDeviceMetricsOverride', {
-                width: vw, height: vh, deviceScaleFactor: 1, mobile: false,
-            });
-            await page.evaluate(() => window.qqmPrebakeFlush());
-            const shot = await client.send('Page.captureScreenshot', {
-                format: 'png', fromSurface: true, captureBeyondViewport: false,
-                // 预烘焙截图只是中间素材（后续仍经 canvas 合成 PNG），开启快速编码省约 1.3s，像素无损
-                optimizeForSpeed: true,
-                clip: {
-                    x: Math.floor(spec.clip.x), y: Math.floor(spec.clip.y),
-                    width: Math.ceil(spec.clip.width), height: Math.ceil(spec.clip.height), scale: 1,
-                },
-            });
-            fs.writeFileSync(path.join(assetDir, job.file), Buffer.from(shot.data, 'base64'));
+            let chunk = 0, chunks = 1;
+            do {
+                if (Date.now() > deadline)
+                    throw new Error('预烘焙超时');
+                const spec = await page.evaluate(([id, index]) => window.qqmPrebakePrepareJob(id, index), [job.id, chunk]);
+                chunks = Math.max(1, Number(spec.chunks) || 1);
+                const vw = Math.max(2, Math.round(spec.needViewport.width));
+                const vh = Math.max(2, Math.round(spec.needViewport.height));
+                await client.send('Emulation.setDeviceMetricsOverride', {
+                    width: vw, height: vh, deviceScaleFactor: 1, mobile: false,
+                });
+                const shot = await client.send('Page.captureScreenshot', {
+                    format: 'png', fromSurface: true, captureBeyondViewport: false,
+                    // 预烘焙截图只是中间素材（后续仍经 canvas 合成 PNG），开启快速编码省约 1.3s，像素无损
+                    optimizeForSpeed: true,
+                    clip: {
+                        x: Math.floor(spec.clip.x), y: Math.floor(spec.clip.y),
+                        width: Math.ceil(spec.clip.width), height: Math.ceil(spec.clip.height), scale: 1,
+                    },
+                });
+                const fileName = chunks > 1
+                    ? `chunk_${String(chunk).padStart(2, '0')}__${job.file}`
+                    : job.file;
+                fs.writeFileSync(path.join(assetDir, fileName), Buffer.from(shot.data, 'base64'));
+                chunk++;
+            } while (chunk < chunks);
         }
         // 把需要 canvas 合成的原图以 base64 交给页面 canvas 处理（一次性批量传入）
         const canvasInputs = {};
         for (const file of fs.readdirSync(assetDir)) {
-            if (file.startsWith('raw_') || file === 'bg_base.png' || file === 'lyric_sheet.png' || file === 'overlay.png') {
+            if (file.startsWith('raw_') || file === 'bg_base.png' || file === 'lyric_sheet.png' || file === 'overlay.png' ||
+                file === 'p_conic.png' || file === 'p_arm.png' || file.startsWith('chunk_')) {
                 canvasInputs[file] = fs.readFileSync(path.join(assetDir, file)).toString('base64');
             }
         }
@@ -1191,37 +1208,56 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         const active = Math.min(tier.workers, hardwareCap, frames);
         onStage?.('tier', { ...tier, workers: active, videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware });
         const tasks = [];
-        const segments = [];
+        const ranges = [];
         for (let w = 0; w < active; w++) {
             const f0 = Math.floor((frames * w) / active);
             const f1 = Math.floor((frames * (w + 1)) / active);
             if (f1 <= f0)
                 continue;
+            const introEnd = Math.min(f1, Number(plan.introFrames) || 0);
+            if (f0 === 0 && introEnd > 0 && introEnd < f1) {
+                ranges.push({ f0: 0, f1: introEnd });
+                ranges.push({ f0: introEnd, f1 });
+            }
+            else {
+                ranges.push({ f0, f1 });
+            }
+        }
+        const segments = ranges.map((_, i) => path.join(workDir, `seg-${String(i).padStart(2, '0')}.mp4`));
+        const runSeg = async (w, f0, f1) => {
             const args = buildFastSegmentFilter(plan, { w, f0, f1, workDir }, { ...tier, filterScriptOption, videoEncoder });
-            segments.push(path.join(workDir, `seg-${String(w).padStart(2, '0')}.mp4`));
-            tasks.push((async () => {
-                const proc = spawn(encoder, args, { cwd: workDir, windowsHide: true });
-                segProcs.add(proc);
-                let stderr = '';
-                proc.stderr.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
-                const timer = setTimeout(() => {
-                    try {
-                        proc.kill('SIGKILL');
-                    }
-                    catch { /* ignore */ }
-                }, Math.max(1000, deadline - Date.now()));
-                timer.unref?.();
+            const proc = spawn(encoder, args, { cwd: workDir, windowsHide: true });
+            segProcs.add(proc);
+            let stderr = '';
+            proc.stderr.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
+            const timer = setTimeout(() => {
                 try {
-                    await new Promise((resolve, reject) => {
-                        proc.on('error', (e) => reject(e));
-                        proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`分段编码失败 (${code}): ${stderr.slice(-400)}`))));
-                    });
+                    proc.kill('SIGKILL');
                 }
-                finally {
-                    clearTimeout(timer);
-                    segProcs.delete(proc);
-                }
+                catch { /* ignore */ }
+            }, Math.max(1000, deadline - Date.now()));
+            timer.unref?.();
+            try {
+                await new Promise((resolve, reject) => {
+                    proc.on('error', (e) => reject(e));
+                    proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`分段编码失败 (${code}): ${stderr.slice(-400)}`))));
+                });
+            }
+            finally {
+                clearTimeout(timer);
+                segProcs.delete(proc);
+            }
+        };
+        if (active === 1 && ranges.length > 1) {
+            // 2C/2G 低配：单进程顺序编码，开场小段与主体分段隔离，主体段不再携带 intro overlay
+            tasks.push((async () => {
+                for (let i = 0; i < ranges.length; i++)
+                    await runSeg(i, ranges[i].f0, ranges[i].f1);
             })());
+        }
+        else {
+            for (let i = 0; i < ranges.length; i++)
+                tasks.push(runSeg(i, ranges[i].f0, ranges[i].f1));
         }
         try {
             await Promise.all(tasks);

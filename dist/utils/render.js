@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import { animatePhoto } from './motion-photo.js';
-import { recordCardVideo } from './motion-video.js';
+import { availableMemoryMb, recordCardVideo } from './motion-video.js';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -376,19 +376,50 @@ function scheduleIdleClose() {
     sharedIdleTimer.unref?.();
 }
 /** 浏览器启动参数：共享实例与视频并行 worker 共用，避免两处参数漂移 */
+function lowResourceMode() {
+    // 画质优先：只有可用内存确实紧张时才关闭 Chromium GPU 合成；
+    // 内存未知时才退回按核数判断。这样 4 核但内存充足的机器仍保持原 GPU 渲染路径。
+    try {
+        const memMb = availableMemoryMb();
+        if (memMb != null && memMb > 0)
+            return memMb < 3072;
+    }
+    catch { /* ignore */ }
+    const cores = typeof os.availableParallelism === 'function'
+        ? os.availableParallelism()
+        : (os.cpus()?.length || 4);
+    return cores <= 4;
+}
 function browserLaunchOptions() {
+    const args = [
+        '--no-sandbox',
+        '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
+        '--font-render-hinting=none',
+        '--enable-font-antialiasing',
+        '--hide-scrollbars',
+    ];
+    // 低配机器无硬件加速收益，关闭 GPU/SwiftShader 合成路径可把预烘焙峰值内存降一半左右。
+    const forced = String(process.env.QQM_CHROME_DISABLE_GPU ?? '').trim().toLowerCase();
+    const disableGpu = forced === '1' || forced === 'true'
+        ? true
+        : forced === '0' || forced === 'false'
+            ? false
+            : lowResourceMode();
+    if (disableGpu && !args.includes('--disable-gpu'))
+        args.push('--disable-gpu');
     return {
         headless: 'new',
         executablePath: resolveExecutablePath(),
-        args: [
-            '--no-sandbox',
-            '--disable-setuid-sandbox',
-            '--disable-dev-shm-usage',
-            '--font-render-hinting=none',
-            '--enable-font-antialiasing',
-            '--hide-scrollbars',
-        ],
+        args,
     };
+}
+// 同一进程内的视频任务串行执行，避免低内存机器上多个卡片同时启动浏览器/FFmpeg 叠加爆内存。
+let videoQueue = Promise.resolve();
+function withVideoSlot(task) {
+    const next = videoQueue.then(task, task);
+    videoQueue = next.then(() => { }, () => { });
+    return next;
 }
 /** 视频 worker 浏览器：主页面加载的同时并行预热，歌词视频开始时直接可用 */
 function createWorkerPool(puppeteer, url, count) {
@@ -707,7 +738,7 @@ export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg =
                 let timer;
                 try {
                     await Promise.race([
-                        recordCardVideo(page, video.target, {
+                        withVideoSlot(() => recordCardVideo(page, video.target, {
                             card: video.card,
                             data: video.data,
                             // 并行渲染歌词视频时每个 worker 用独立浏览器，避免后台标签页被 Chrome 冻结；
@@ -737,7 +768,7 @@ export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg =
                                     }
                                 })();
                             },
-                        }),
+                        })),
                         new Promise((_, reject) => {
                             timer = setTimeout(() => reject(new Error('视频生成超时')), 900000);
                             timer.unref?.();
