@@ -58,6 +58,7 @@
     introSeconds: 1.15, introFrames: 23, introDuration: 1.15,
     mediaStyle: 'vinyl', jobs: [], jobMap: new Map(),
     sheetEl: null, sheetStyleId: 'qqm-pb-job-style',
+    currentChunk: 0, currentFile: '', chunkMeta: {},
     lineGeom: [], runs: [], timesFor: [],
     lyricPlan: null, clockInfo: null, eqInfo: null, chInfo: null, playInfo: null,
     ev: {}, trackInfo: null, vinylInfo: null, cdInfo: null, casInfo: null,
@@ -133,6 +134,32 @@
     return `html,body{background:transparent!important;visibility:hidden!important}` +
       `.page,.page *{visibility:hidden!important}` +
       `[data-sheet-root],[data-sheet-root] *{visibility:visible!important}` + innerCss
+  }
+
+  // 大精灵表分批构建：每次只把一小段行放进 DOM，截图后立即释放，避免数百个克隆同时占内存。
+  // 内存/核数充足的机器由调用方传 highMemory=true，恢复一次性整表构建，避免分批预烘焙的额外耗时。
+  function sheetBatch(totalRows, rowsPerBatch) {
+    const per = P.highMemory
+      ? Math.max(1, totalRows)
+      : Math.max(1, Math.min(totalRows, Math.round(rowsPerBatch) || 1))
+    const count = Math.max(1, Math.ceil(totalRows / per))
+    const index = Math.min(count - 1, Math.max(0, Math.round(Number(P.currentChunk) || 0)))
+    const r0 = index * per
+    const r1 = Math.min(totalRows, r0 + per)
+    return { index, count, totalRows, rowsPerBatch: per, r0, r1 }
+  }
+
+  function registerChunkMeta(file, meta, totalRows, rowsPerBatch) {
+    if (!file) return
+    const per = Math.max(1, Math.min(totalRows, Math.round(rowsPerBatch) || 1))
+    P.chunkMeta[file] = {
+      cw: meta.cw, ch: meta.ch, cols: meta.cols, rows: totalRows,
+      rowsPerBatch: per, chunks: Math.max(1, Math.ceil(totalRows / per)),
+    }
+  }
+
+  function chunkFileName(file, index) {
+    return `chunk_${String(index).padStart(2, '0')}__${file}`
   }
 
   function buildLyricSheet() {
@@ -416,10 +443,13 @@
     const cols = 20, angles = []
     for (let a = 0; a < 360; a += 0.5) angles.push(a)
     const rows = Math.ceil(angles.length / cols)
-    const root = makeSheetRoot('qqm-pb-art', cols * cw + 4, rows * ch + 4)
+    const batch = sheetBatch(rows, 4)
+    const root = makeSheetRoot('qqm-pb-art', cols * cw + 4, (batch.r1 - batch.r0) * ch + 4)
     angles.forEach((a, i) => {
+      const row = Math.floor(i / cols)
+      if (row < batch.r0 || row >= batch.r1) return
       const holder = document.createElement('div')
-      holder.style.cssText = `position:absolute;left:${2 + (i % cols) * cw}px;top:${2 + Math.floor(i / cols) * ch}px;width:${cw}px;height:${ch}px;overflow:hidden`
+      holder.style.cssText = `position:absolute;left:${2 + (i % cols) * cw}px;top:${2 + (row - batch.r0) * ch}px;width:${cw}px;height:${ch}px;overflow:hidden`
       const inner = document.createElement('div')
       inner.className = 'art'
       for (const img of art.querySelectorAll('img')) inner.append(img.cloneNode())
@@ -429,10 +459,13 @@
     })
     P.vinylInfo = P.vinylInfo || {}
     P.vinylInfo.art = { cw, ch, cols, rows, count: angles.length, ev: evenPos(sx0, sy0) }
+    registerChunkMeta(P.currentFile, P.vinylInfo.art, rows, batch.rowsPerBatch)
+    const sheetH = (batch.r1 - batch.r0) * ch + 4
     return {
       css: sheetJobCss('#qqm-pb-art .art{background:#f8fbff!important;box-shadow:none!important}#qqm-pb-art .art:after{display:none!important}'),
-      clip: { x: 0, y: 0, width: cols * cw + 4, height: rows * ch + 4, scale: 1 },
-      needViewport: { width: Math.max(cols * cw + 4, P.W), height: Math.max(rows * ch + 4, P.H) },
+      clip: { x: 0, y: 0, width: cols * cw + 4, height: sheetH, scale: 1 },
+      needViewport: { width: Math.max(cols * cw + 4, P.W), height: Math.max(sheetH, P.H) },
+      chunks: batch.count,
     }
   }
 
@@ -516,12 +549,15 @@
     const home = relRect(sleeve.getBoundingClientRect())
     P.pageEl.style.removeProperty('--tray')
     P.pageEl.style.removeProperty('--fit')
-    const root = makeSheetRoot('qqm-pb-cd-disc', cols * cw + 4, rows * ch + 4)
+    const batch = sheetBatch(rows, 4)
+    const root = makeSheetRoot('qqm-pb-cd-disc', cols * cw + 4, (batch.r1 - batch.r0) * ch + 4)
     for (let j = 0; j < M; j++) {
+      const row = Math.floor(j / cols)
+      if (row < batch.r0 || row >= batch.r1) continue
       const tj = (P.introFrames + j) / P.fps
       const mt = 0.999 + (tj - P.introDuration) * 0.26
       const cellWrap = document.createElement('div')
-      cellWrap.style.cssText = `position:absolute;left:${2 + (j % cols) * cw}px;top:${2 + Math.floor(j / cols) * ch}px;width:${cw}px;height:${ch}px;overflow:hidden`
+      cellWrap.style.cssText = `position:absolute;left:${2 + (j % cols) * cw}px;top:${2 + (row - batch.r0) * ch}px;width:${cw}px;height:${ch}px;overflow:hidden`
       const clone = sleeve.cloneNode(true)
       clone.style.cssText += `;position:absolute;left:${home.x - sx0}px;top:${home.y - sy0}px;right:auto;bottom:auto;width:${home.w}px;height:${home.h}px;margin:0`
       cellWrap.append(clone)
@@ -530,14 +566,17 @@
     }
     P.cdInfo = P.cdInfo || {}
     P.cdInfo.disc = { cw, ch, cols, rows, count: M, ev: evenPos(sx0, sy0) }
+    registerChunkMeta(P.currentFile, P.cdInfo.disc, rows, batch.rowsPerBatch)
+    const sheetH = (batch.r1 - batch.r0) * ch + 4
     return {
       css: sheetJobCss(`
         #qqm-pb-cd-disc .qm-sleeve{filter:none!important;background:transparent!important;box-shadow:none!important}
         #qqm-pb-cd-disc .qm-jacket, #qqm-pb-cd-disc .qm-sleeve:after{visibility:hidden!important}
         #qqm-pb-cd-disc .qm-record{visibility:visible!important}
       `),
-      clip: { x: 0, y: 0, width: cols * cw + 4, height: rows * ch + 4, scale: 1 },
-      needViewport: { width: Math.max(cols * cw + 4, P.W), height: Math.max(rows * ch + 4, P.H) },
+      clip: { x: 0, y: 0, width: cols * cw + 4, height: sheetH, scale: 1 },
+      needViewport: { width: Math.max(cols * cw + 4, P.W), height: Math.max(sheetH, P.H) },
+      chunks: batch.count,
     }
   }
 
@@ -545,41 +584,53 @@
     const shell = document.querySelector('.qm-tape-shadow')
     if (!shell || !P.casGeom) return null
     const { shellBox, cx0, cy0, cw, ch, N, cols, rows } = P.casGeom
-    const root = makeSheetRoot('qqm-pb-cas-bank', cols * cw + 4, rows * ch + 4)
+    const batch = sheetBatch(rows, 2)
+    const root = makeSheetRoot('qqm-pb-cas-bank', cols * cw + 4, (batch.r1 - batch.r0) * ch + 4)
     for (let k = 0; k < N; k++) {
+      const row = Math.floor(k / cols)
+      if (row < batch.r0 || row >= batch.r1) continue
       const mt = 1 + k / N
       const cellWrap = document.createElement('div')
-      cellWrap.style.cssText = `position:absolute;left:${2 + (k % cols) * cw}px;top:${2 + Math.floor(k / cols) * ch}px;width:${cw}px;height:${ch}px;overflow:hidden`
+      cellWrap.style.cssText = `position:absolute;left:${2 + (k % cols) * cw}px;top:${2 + (row - batch.r0) * ch}px;width:${cw}px;height:${ch}px;overflow:hidden`
       const clone = shell.cloneNode(true)
       clone.style.cssText += `;position:absolute;left:${shellBox.x - cx0}px;top:${shellBox.y - cy0}px;right:auto;bottom:auto;width:${shellBox.w}px;height:${shellBox.h}px;margin:0`
       cellWrap.append(clone)
       window.qqmPaintIntro(cellWrap, mt)
       root.append(cellWrap)
     }
+    registerChunkMeta(P.currentFile, P.casInfo?.bank || { cw, ch, cols }, rows, batch.rowsPerBatch)
+    const sheetH = (batch.r1 - batch.r0) * ch + 4
     return {
       css: sheetJobCss('#qqm-pb-cas-bank .qm-record:before, #qqm-pb-cas-bank .qm-record:after{visibility:hidden!important}'),
-      clip: { x: 0, y: 0, width: cols * cw + 4, height: rows * ch + 4, scale: 1 },
-      needViewport: { width: Math.max(cols * cw + 4, P.W), height: Math.max(rows * ch + 4, P.H) },
+      clip: { x: 0, y: 0, width: cols * cw + 4, height: sheetH, scale: 1 },
+      needViewport: { width: Math.max(cols * cw + 4, P.W), height: Math.max(sheetH, P.H) },
+      chunks: batch.count,
     }
   }
 
   function buildCasHubSheet() {
     if (!P.casHubGeom) return null
     const { hcw, hch, HN, hcols, hrows, pseudoCss, hdW, hdH } = P.casHubGeom
-    const hroot = makeSheetRoot('qqm-pb-cas-hub', hcols * hcw + 4, hrows * hch + 4)
+    const batch = sheetBatch(hrows, 4)
+    const hroot = makeSheetRoot('qqm-pb-cas-hub', hcols * hcw + 4, (batch.r1 - batch.r0) * hch + 4)
     for (let i = 0; i < HN; i++) {
+      const row = Math.floor(i / hcols)
+      if (row < batch.r0 || row >= batch.r1) continue
       const a = (i * 60) / HN // 齿轮 60° 一周期，0~59.5° 半度步进共 120 格
       const cell = document.createElement('div')
-      cell.style.cssText = `position:absolute;left:${2 + (i % hcols) * hcw}px;top:${2 + Math.floor(i / hcols) * hch}px;width:${hcw}px;height:${hch}px;overflow:hidden`
+      cell.style.cssText = `position:absolute;left:${2 + (i % hcols) * hcw}px;top:${2 + (row - batch.r0) * hch}px;width:${hcw}px;height:${hch}px;overflow:hidden`
       const hub = document.createElement('div')
       hub.style.cssText = `position:absolute;left:${(hcw - hdW) / 2}px;top:${(hch - hdH) / 2}px;width:${hdW}px;height:${hdH}px;${pseudoCss}rotate:${a}deg`
       cell.append(hub)
       hroot.append(cell)
     }
+    registerChunkMeta(P.currentFile, { cw: hcw, ch: hch, cols: hcols }, hrows, batch.rowsPerBatch)
+    const sheetH = (batch.r1 - batch.r0) * hch + 4
     return {
       css: sheetJobCss(''),
-      clip: { x: 0, y: 0, width: hcols * hcw + 4, height: hrows * hch + 4, scale: 1 },
-      needViewport: { width: Math.max(hcols * hcw + 4, P.W), height: Math.max(hrows * hch + 4, P.H) },
+      clip: { x: 0, y: 0, width: hcols * hcw + 4, height: sheetH, scale: 1 },
+      needViewport: { width: Math.max(hcols * hcw + 4, P.W), height: Math.max(sheetH, P.H) },
+      chunks: batch.count,
     }
   }
 
@@ -640,6 +691,7 @@
 
   window.qqmPrebakeBegin = async (opts) => {
     P.opts = opts || {}
+    P.highMemory = !!(opts && opts.highMemory)
     P.fps = Number(opts.fps) || 20
     P.frames = Math.max(1, Number(opts.frames) || Math.round(opts.duration * P.fps))
     P.duration = Number(opts.duration) || P.frames / P.fps
@@ -942,9 +994,11 @@
     }
   }
 
-  window.qqmPrebakePrepareJob = async (id) => {
+  window.qqmPrebakePrepareJob = async (id, chunk = 0) => {
     const job = P.jobMap.get(id)
     if (!job) throw new Error('未知预烘焙任务: ' + id)
+    P.currentChunk = Math.max(0, Math.round(Number(chunk) || 0))
+    P.currentFile = job.file
     document.getElementById(P.sheetStyleId)?.remove()
     if (P.sheetEl) { P.sheetEl.remove(); P.sheetEl = null }
 
@@ -966,11 +1020,12 @@
     }
     await raf2()
     if (job.builder) {
-      return { clip: spec.clip, needViewport: spec.needViewport }
+      return { clip: spec.clip, needViewport: spec.needViewport, chunks: Math.max(1, Number(spec.chunks) || 1) }
     }
     return {
       clip: absClip(job.clip),
       needViewport: { width: P.W, height: P.H },
+      chunks: 1,
     }
   }
 
@@ -993,8 +1048,10 @@
   }
 
   async function saveCanvas(canvas, name) {
+    // 必须同步编码：headless 页面在部分环境下会被按 1Hz 节流异步 toBlob，导致每个素材多等 ~1s
     const url = canvas.toDataURL('image/png')
-    await window.qqmSaveAsset(name, url.slice(url.indexOf(',') + 1))
+    const b64 = url.slice(url.indexOf(',') + 1)
+    await window.qqmSaveAsset(name, b64)
   }
 
   // 2px 扩边 + 偶数坐标对齐：源图裁剪框 (bx,by,bw,bh) -> 输出 eName，屏幕位置 (absX, absY)
@@ -1008,16 +1065,51 @@
     return { canvas: c, ev: [ex, ey] }
   }
 
+  function trimCanvasAlpha(canvas) {
+    const w = canvas.width, h = canvas.height
+    const data = canvas.getContext('2d').getImageData(0, 0, w, h).data
+    let x0 = w, y0 = h, x1 = -1, y1 = -1
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (data[(y * w + x) * 4 + 3]) {
+          if (x < x0) x0 = x
+          if (x > x1) x1 = x
+          if (y < y0) y0 = y
+          if (y > y1) y1 = y
+        }
+      }
+    }
+    if (x1 < x0) return { canvas, dx: 0, dy: 0 }
+    const tw = x1 - x0 + 1, th = y1 - y0 + 1
+    if (tw === w && th === h) return { canvas, dx: 0, dy: 0 }
+    const out = makeCanvas(tw, th)
+    out.getContext('2d').drawImage(canvas, x0, y0, tw, th, 0, 0, tw, th)
+    return { canvas: out, dx: x0, dy: y0 }
+  }
+
+  function canvasHasAlpha(canvas) {
+    const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data
+    for (let i = 3; i < data.length; i += 4) if (data[i]) return true
+    return false
+  }
+
   // 把 sheet 中一块 alpha 蒙版染成半透明白色并画到目标 ctx 的 (ox, oy)
+  const tintCache = new WeakMap()
   function drawTintedAlpha(targetCtx, sheetImg, cell, alpha) {
     if (!cell) return
-    const sc = makeCanvas(cell.cw, cell.ch)
-    const sctx = sc.getContext('2d')
-    sctx.drawImage(sheetImg, cell.cellX, cell.cellY, cell.cw, cell.ch, 0, 0, cell.cw, cell.ch)
-    sctx.globalCompositeOperation = 'source-in'
-    sctx.fillStyle = `rgba(255,255,255,${alpha})`
-    sctx.fillRect(0, 0, cell.cw, cell.ch)
-    sctx.globalCompositeOperation = 'source-over'
+    let byAlpha = tintCache.get(cell)
+    if (!byAlpha) { byAlpha = new Map(); tintCache.set(cell, byAlpha) }
+    let sc = byAlpha.get(alpha)
+    if (!sc) {
+      sc = makeCanvas(cell.cw, cell.ch)
+      const sctx = sc.getContext('2d')
+      sctx.drawImage(sheetImg, cell.cellX, cell.cellY, cell.cw, cell.ch, 0, 0, cell.cw, cell.ch)
+      sctx.globalCompositeOperation = 'source-in'
+      sctx.fillStyle = `rgba(255,255,255,${alpha})`
+      sctx.fillRect(0, 0, cell.cw, cell.ch)
+      sctx.globalCompositeOperation = 'source-over'
+      byAlpha.set(alpha, sc)
+    }
     targetCtx.drawImage(sc, cell.ox, cell.oy)
   }
 
@@ -1027,8 +1119,25 @@
         if (!shotB64[name]) throw new Error('缺少第一阶段截图: ' + name)
         return loadImgFromB64(shotB64[name])
       }
+      // 拼接分批截图的大精灵表：整数坐标、关闭插值，逐像素还原为单张完整 sheet。
+      for (const [file, meta] of Object.entries(P.chunkMeta || {})) {
+        if (!meta || (meta.chunks || 1) <= 1) continue
+        if (!shotB64[chunkFileName(file, 0)]) continue
+        const full = makeCanvas(meta.cols * meta.cw + 4, meta.rows * meta.ch + 4)
+        const fctx = full.getContext('2d')
+        fctx.imageSmoothingEnabled = false
+        for (let k = 0; k < meta.chunks; k++) {
+          const name = chunkFileName(file, k)
+          const tile = await getImg(name)
+          const row = Math.min(meta.rows - 1, k * meta.rowsPerBatch)
+          fctx.drawImage(tile, 0, row * meta.ch)
+          delete shotB64[name]
+        }
+        await saveCanvas(full, file)
+      }
       const { OX0, MW, MH } = P.lyricPlan
       const ev = P.ev
+      let tbForStates = null, dpForStates = null
 
       // 1. flow_big 背景（已含 .flow 与 .page:before 合成）
       {
@@ -1055,15 +1164,20 @@
         const hpImg = await getImg('raw_track_hp.png')
         const tfImg = await getImg('raw_track_fill.png')
         const tb = padCropCanvas(tbImg, 0, 0, tbImg.width, tbImg.height, ti.trackClip.x, ti.trackClip.y)
-        await saveCanvas(tb.canvas, 'e_tb.png')
         ev.tb = tb.ev
+        tbForStates = tb.canvas
         const hp = padCropCanvas(hpImg, 0, 0, hpImg.width, hpImg.height, ti.trackClip.x, ti.trackClip.y)
-        await saveCanvas(hp.canvas, 'e_hp.png')
-        ev.hp = hp.ev
+        if (canvasHasAlpha(hp.canvas)) {
+          await saveCanvas(hp.canvas, 'e_hp.png')
+          ev.hp = hp.ev
+        } else {
+          ev.hp = null
+        }
         const tf = padCropCanvas(tfImg, 0, 0, tfImg.width, tfImg.height, ti.fillClip.x, ti.fillClip.y)
-        await saveCanvas(tf.canvas, 'e_tf.png')
-        ev.tf = tf.ev
-        ev.tfDx = ti.fillClip.x - tf.ev[0]
+        const tfTrim = trimCanvasAlpha(tf.canvas)
+        await saveCanvas(tfTrim.canvas, 'e_tf.png')
+        ev.tf = [tf.ev[0] + tfTrim.dx, tf.ev[1] + tfTrim.dy]
+        ev.tfDx = ti.fillClip.x - ev.tf[0]
         ev.tfW = ti.fillClip.w
       }
 
@@ -1079,23 +1193,83 @@
         const vi = P.vinylInfo
         const dpImg = await getImg('raw_deck_panel.png')
         const dp = padCropCanvas(dpImg, 0, 0, dpImg.width, dpImg.height, vi.deckRegion.x, vi.deckRegion.y)
-        await saveCanvas(dp.canvas, 'e_dp.png'); ev.dp = dp.ev
+        ev.dp = dp.ev
+        dpForStates = dp.canvas
 
         const voImg = await getImg('raw_deck_vo.png')
         const vo = padCropCanvas(voImg, vi.voCrop.bx, vi.voCrop.by, vi.voCrop.bw, vi.voCrop.bh, vi.voAbs[0], vi.voAbs[1])
-        await saveCanvas(vo.canvas, 'e_vo.png'); ev.vo = vo.ev
+        ev.vo = vo.ev
 
         const arImg = await getImg('raw_deck_ar.png')
         const arr = padCropCanvas(arImg, vi.arCrop.bx, vi.arCrop.by, vi.arCrop.bw, vi.arCrop.bh, vi.arAbs[0], vi.arAbs[1])
-        await saveCanvas(arr.canvas, 'e_ar.png'); ev.ar = arr.ev
+        ev.ar = arr.ev
 
         const spImg = await getImg('raw_deck_sp.png')
         const sp = padCropCanvas(spImg, vi.spCrop.bx, vi.spCrop.by, vi.spCrop.bw, vi.spCrop.bh, vi.spAbs[0], vi.spAbs[1])
-        await saveCanvas(sp.canvas, 'e_sp.png'); ev.sp = sp.ev
+        ev.sp = sp.ev
 
         const abImg = await getImg('raw_deck_ab.png')
         const ab = padCropCanvas(abImg, vi.abCrop.bx, vi.abCrop.by, vi.abCrop.bw, vi.abCrop.bh, vi.abAbs[0], vi.abAbs[1])
-        await saveCanvas(ab.canvas, 'e_ab.png'); ev.ab = ab.ev
+        ev.ab = ab.ev
+
+        // 把静态层与动态转盘/唱臂合成为单张精灵表，减少 ffmpeg 逐帧 overlay 次数（像素顺序与逐层叠加一致）
+        const regionOf = (boxes) => {
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+          for (const b of boxes) {
+            x0 = Math.min(x0, b[0]); y0 = Math.min(y0, b[1])
+            x1 = Math.max(x1, b[0] + b[2]); y1 = Math.max(y1, b[1] + b[3])
+          }
+          x0 = evenFloor(x0); y0 = evenFloor(y0)
+          const w = Math.ceil(x1) - x0 + ((Math.ceil(x1) - x0) & 1)
+          const h = Math.ceil(y1) - y0 + ((Math.ceil(y1) - y0) & 1)
+          return { x: x0, y: y0, w, h }
+        }
+        const buildCombined = async (srcName, meta, staticBefore, staticAfter, outName, boxes) => {
+          const srcImg = await getImg(srcName)
+          const region = regionOf(boxes)
+          const cols = meta.cols, rows = meta.rows
+          const out = makeCanvas(cols * region.w + 4, rows * region.h + 4)
+          const octx = out.getContext('2d')
+          for (let i = 0; i < meta.count; i++) {
+            const cellX = 2 + (i % cols) * region.w
+            const cellY = 2 + Math.floor(i / cols) * region.h
+            const dx = cellX + 2 - region.x, dy = cellY + 2 - region.y
+            for (const layer of staticBefore) {
+              octx.drawImage(layer.canvas, dx + layer.ev[0], dy + layer.ev[1])
+            }
+            // 动态 cell（沿用原精灵表的裁剪与叠加位置）
+            octx.drawImage(
+              srcImg,
+              (i % meta.cols) * meta.cw + (2 - meta.ev[2]),
+              Math.floor(i / meta.cols) * meta.ch + (2 - meta.ev[3]),
+              meta.cw + 2, meta.ch + 2,
+              dx + meta.ev[0], dy + meta.ev[1], meta.cw + 2, meta.ch + 2
+            )
+            for (const layer of staticAfter) {
+              octx.drawImage(layer.canvas, dx + layer.ev[0], dy + layer.ev[1])
+            }
+          }
+          await saveCanvas(out, outName)
+          return {
+            cw: region.w, ch: region.h, cols, rows, count: meta.count,
+            ev: evenPos(region.x - 2, region.y - 2),
+          }
+        }
+        // 顺序：conic -> e_vo -> e_ar；arm 顺序：e_sp -> e_ab -> p_arm
+        const scOld = vi.conic
+        const armOld = vi.arm
+        const scRegionBoxes = [
+          [scOld.ev[0], scOld.ev[1], scOld.cw + 2, scOld.ch + 2],
+          [vo.ev[0], vo.ev[1], vo.canvas.width, vo.canvas.height],
+          [arr.ev[0], arr.ev[1], arr.canvas.width, arr.canvas.height],
+        ]
+        vi.conic = await buildCombined('p_conic.png', scOld, [], [vo, arr], 'p_conic.png', scRegionBoxes)
+        const armRegionBoxes = [
+          [armOld.ev[0], armOld.ev[1], armOld.cw + 2, armOld.ch + 2],
+          [sp.ev[0], sp.ev[1], sp.canvas.width, sp.canvas.height],
+          [ab.ev[0], ab.ev[1], ab.canvas.width, ab.canvas.height],
+        ]
+        vi.arm = await buildCombined('p_arm.png', armOld, [sp, ab], [], 'p_arm.png', armRegionBoxes)
       } else if (P.mediaStyle === 'cd') {
         const post = P.cdInfo.postRegion
         const c1 = await getImg('raw_cd_case.png')
@@ -1142,6 +1316,8 @@
           sctx.globalAlpha = 1
           sctx.clearRect(0, 0, P.W, P.H)
           sctx.drawImage(overlayImg, 0, 0)
+          if (tbForStates) sctx.drawImage(tbForStates, ev.tb[0], ev.tb[1])
+          if (dpForStates) sctx.drawImage(dpForStates, ev.dp[0], ev.dp[1])
           for (let i = 0; i < P.lineGeom.length; i++) {
             const lm = lineMetas[i]
             if (!lm || !lm.c1) continue
