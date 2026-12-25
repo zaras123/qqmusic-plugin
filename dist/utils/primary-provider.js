@@ -1,5 +1,5 @@
 import { getPref } from './pref.js';
-import { isV2Unlocked, platformEnabled, qqSourceEnabled } from './v2.js';
+import { platformEnabled, qqSourceEnabled } from './v2.js';
 import { platformOf, platformIdOf, VISIBLE_PLATFORMS } from './platforms.js';
 export const PROVIDER_LABELS = Object.freeze(Object.fromEntries(VISIBLE_PLATFORMS.map(p => [p.id, ({ netease: '网易云音乐', kugou: '酷狗音乐', subsonic: '自建音乐（Navidrome/OpenSubsonic）' })[p.id] || p.label])));
 const choices = 'QQ / 网易云(wyy) / 酷狗(kg) / B站(b) / 汽水(qs) / 酷我(kw) / 咪咕(mg) / yt / am / 自建(ss)';
@@ -14,8 +14,8 @@ export function validateProvider(cfg, source) {
         throw new Error('不支持该主音源');
     if (source === 'qq' && !qqSourceEnabled(cfg))
         throw new Error('QQ音乐主音源未启用');
-    if (source !== 'qq' && (!isV2Unlocked(cfg) || !platformEnabled(cfg, source)))
-        throw new Error(`${PROVIDER_LABELS[source]}未启用，请先配置多平台音源`);
+    if (source !== 'qq' && !platformEnabled(cfg, source))
+        throw new Error(`${PROVIDER_LABELS[source]}已停用，请检查平台音源开关`);
     return source;
 }
 export function configuredProvider(cfg) {
@@ -30,8 +30,6 @@ export async function currentSourceOf(e, cfg) {
     const global = configuredProvider(cfg);
     if (global)
         return global === 'qq' ? null : { p: platformOf(global), scope: 'global', own: false, global: true };
-    if (!isV2Unlocked(cfg))
-        return null;
     const group = String(e?.group_id || e?.groupId || ''), user = String(e?.user_id || e?.userId || '');
     const scopes = group ? [user ? `${group}:u:${user}` : '', group].filter(Boolean) : [user].filter(Boolean);
     for (const scope of scopes) {

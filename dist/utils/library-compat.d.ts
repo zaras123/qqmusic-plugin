@@ -6,7 +6,7 @@ export declare function channelMeta(raw?: {}, nested?: {}): {
 };
 export declare function channelTagOf(song?: {}, { short }?: {
     short?: boolean;
-}): string;
+}): any;
 export declare function searchLibraryFields(raw?: {}): {
     channelKind: string;
     channelLabel: string;

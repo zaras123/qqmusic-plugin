@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { request, normalizeSearchItem, searchPlatformSongs } from './api.js';
 import { platformAliasPattern, platformOf } from './platforms.js';
 import { effectiveProvider } from './primary-provider.js';
-import { isV2Unlocked, platformEnabled } from './v2.js';
+import { platformEnabled } from './v2.js';
 import { setSession, pickSession } from './session.js';
 import { downloadAudio, getTempDir } from './send.js';
 export const ACTIONS = { '热搜': 'hot', '新歌': 'new', '日推': 'daily', '每日推荐': 'daily', '电台': 'radio',
@@ -54,7 +54,7 @@ export async function platformFeatures(e, cfg, presentList, accountAction) {
     if (!['netease', 'kugou', 'bilibili'].includes(source))
         return false;
     const label = platformOf(source)?.label || source;
-    if (!isV2Unlocked(cfg) || !platformEnabled(cfg, source)) {
+    if (!platformEnabled(cfg, source)) {
         await e.reply('该音源未启用');
         return true;
     }

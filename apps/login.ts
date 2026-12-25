@@ -26,7 +26,7 @@ import {
 } from '../utils/platforms.js'
 // 命令解析放 utils（见 utils/command.js 顶部注释：apps 里多导出函数会让加载器认错插件类）
 import { RE_PLATFORM_CK, RE_PLATFORM_CK_CLEAR, parsePlatformCkCmd, parsePlatformCkClearCmd } from '../utils/command.js'
-import { isV2Unlocked, platformEnabled } from '../utils/v2.js'
+import { platformEnabled } from '../utils/v2.js'
 import { setSafeTimeout, replySafe } from '../utils/async.js'
 import { logInfo, logWarn, logError } from '../utils/log.js'
 
@@ -406,10 +406,6 @@ export class qqmusicLogin extends (await loadPluginBase()) {
       await e.reply('QQ音乐插件当前未启用，请先在 Karin WebUI 打开「启用插件」')
       return true
     }
-    if (!isV2Unlocked(cfg)) {
-      await e.reply('外部平台扫码登录尚未启用：请先在 Karin WebUI 打开「？？？」并在「音源平台」启用对应平台')
-      return true
-    }
 
     const msg = String(e.msg || '').trim()
     const m = msg.match(RE_PLATFORM_QR_LOGIN)
@@ -686,7 +682,6 @@ export class qqmusicLogin extends (await loadPluginBase()) {
   async platformSetCookie(e) {
     const cfg = Config.getConfig('qqmusic') || {}
     if (!cfg.enable) return false
-    if (!isV2Unlocked(cfg)) return false
 
     // 解析与规则共用 utils/command.js 的同一条正则（两处各写一份必分手）
     const { plat, cookie } = parsePlatformCkCmd(e.msg)
@@ -761,7 +756,6 @@ export class qqmusicLogin extends (await loadPluginBase()) {
   async platformClearCookie(e) {
     const cfg = Config.getConfig('qqmusic') || {}
     if (!cfg.enable) return false
-    if (!isV2Unlocked(cfg)) return false
 
     const { plat } = parsePlatformCkClearCmd(e.msg)
     const p = platformOf(plat)

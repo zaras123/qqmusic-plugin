@@ -35,6 +35,16 @@ export function normalizeApiBase(raw) {
     }
     return s.replace(/\/+$/, '');
 }
+export function isDirectApiAddress(rawUrl = '') {
+    try {
+        const h = new URL(String(rawUrl)).hostname.toLowerCase();
+        return h === 'localhost' || h === '::1' || h.startsWith('127.') || h.startsWith('192.168.') ||
+            h.startsWith('10.') || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+    }
+    catch {
+        return false;
+    }
+}
 function getBase() {
     const cfg = Config.getConfig('qqmusic') || {};
     return normalizeApiBase(cfg.apiBase) || 'http://127.0.0.1:3300';
@@ -205,6 +215,8 @@ export async function request(pathname, params = {}, method = 'get', userKey = '
             data: method === 'post' ? params : undefined,
             timeout,
             maxRedirects,
+            // 本机/局域网 API 直连，避免系统 HTTP_PROXY（Clash/沙箱代理）串线或拒绝私网目标
+            ...(isDirectApiAddress(url) ? { proxy: false } : {}),
             headers: Object.keys(headers).length ? headers : undefined,
             validateStatus: () => true,
         });
@@ -365,31 +377,145 @@ export async function searchSongs(keyword, { pageNo = 1, pageSize = 10, userKey 
  *
  * @returns {Promise<{list:Array, source:string, label:string, unavailable:string, tried:string[], error:string}>}
  */
+/**
+ * 主动查询本地曲库并归一化为点歌条目。
+ *
+ * 为什么不能只依赖 `/search?source=xxx&local=1`：
+ * 部分已部署 API 版本的单平台/多平台分支只返回在线结果（源码混排修复未进当时的热更包），
+ * 切到网易云/酷狗后卡片就会丢本地曲库。插件侧显式拉 `/library/list` 合并，老 API 也能稳定出本地曲；
+ * 若 `/library/list` 不可用，再退回 `/search` 混排结果里的本地项。
+ */
+function normalizeLocalLibraryItem(item, idx = 0) {
+    if (!item || typeof item !== 'object')
+        return null;
+    const libraryId = String(item.id || item.libraryId || '');
+    if (!libraryId || item.filePresent === false || ['missing', 'quarantined'].includes(String(item.status || '')))
+        return null;
+    if (!libraryId.startsWith('lib_') && item.filePresent === undefined && !item.file)
+        return null;
+    const source = String(item.source || 'library');
+    if (['apple', 'subsonic'].includes(source.toLowerCase()))
+        return null;
+    const rawDur = Number(item.interval || item.duration) || 0;
+    const interval = rawDur > 3600 ? Math.round(rawDur / 1000) : Math.round(rawDur);
+    return {
+        index: idx + 1,
+        songmid: item.songmid || item.mid || libraryId,
+        songid: item.songid || 0,
+        source,
+        sourceLabel: '本地曲库',
+        quality: item.quality || '',
+        external: false,
+        local: true,
+        libraryId,
+        version: String(item.version || ''),
+        versionLabel: String(item.versionLabel || ''),
+        channelKind: 'local',
+        channelLabel: '本地音乐库',
+        media_mid: item.songmid || item.media_mid || libraryId,
+        songName: item.title || item.songName || item.songname || '未知歌曲',
+        singerName: item.artist || item.singerName || item.singername || '',
+        albumName: item.album || item.albumName || item.albumname || '',
+        albummid: item.albummid || '',
+        cover: item.cover || '',
+        duration: interval > 0 ? `${String(Math.floor(interval / 60)).padStart(2, '0')}:${String(interval % 60).padStart(2, '0')}` : '',
+        interval,
+        payplay: 0,
+        msgid: undefined,
+        raw: item,
+    };
+}
+export async function searchLocalLibrary(keyword, { pageSize = 5, userKey = '' } = {}) {
+    const limit = Math.min(Math.max(1, Number(pageSize) || 5), 20);
+    try {
+        const body = await request('/library/list', { q: keyword, limit, offset: 0 }, 'get', userKey);
+        return (body?.data?.items || []).map((item, idx) => normalizeLocalLibraryItem(item, idx)).filter(Boolean);
+    }
+    catch {
+        // 旧 API 或凭据无 /library/list 权限时退回 /search 的本地混排项
+    }
+    try {
+        const body = await request('/search', { key: keyword, t: 0, pageNo: 1, pageSize: Math.max(limit, 10), local: 1 }, 'get', userKey);
+        return (body?.data?.list || []).map((item, idx) => normalizeSearchItem(item, idx)).filter((s) => s?.local);
+    }
+    catch {
+        return [];
+    }
+}
+/**
+ * 本地曲置顶 + 在线结果补位；同 songmid 的在线重复项去重（本地优先），总数不超过 pageSize。
+ * mode='platform' 时在线条目是当前主音源的正式结果，标 channelKind='platform'，不冒充“第三方填充”。
+ */
+function mergeLocalWithOnline(onlineSourceList, localRows, { pageSize, local, mode = 'platform', label = '' } = {}) {
+    const size = Math.max(1, Number(pageSize) || 10);
+    const localCap = Math.min(5, size);
+    const localMerged = [];
+    const localKeys = new Set();
+    const localMids = new Set();
+    const candidatesLocal = local ? [...(localRows || []), ...(onlineSourceList || []).filter((s) => s.local)] : [];
+    for (const row of candidatesLocal) {
+        const key = row.libraryId || row.songmid;
+        if (!key || localKeys.has(key))
+            continue;
+        localKeys.add(key);
+        if (row.songmid)
+            localMids.add(String(row.songmid));
+        localMerged.push({ ...row, local: true, channelKind: 'local' });
+        if (localMerged.length >= localCap)
+            break;
+    }
+    const online = [];
+    const seen = new Set(localMids);
+    for (const row of (onlineSourceList || []).filter((s) => !s.local)) {
+        const mid = String(row.songmid || '');
+        if (mid && seen.has(mid))
+            continue;
+        if (mid)
+            seen.add(mid);
+        if (mode === 'platform') {
+            online.push({
+                ...row,
+                channelKind: 'platform',
+                channelLabel: label || row.channelLabel || platformLabel(row.source),
+                sourceLabel: label || row.sourceLabel || platformLabel(row.source),
+            });
+        }
+        else {
+            online.push(row);
+        }
+    }
+    return [...localMerged, ...online].slice(0, size).map((s, i) => ({ ...s, index: i + 1 }));
+}
 export async function searchPlatformSongs(keyword, platform, { pageSize = 8, userKey = '', local = true } = {}) {
     // 平台名 → 真实 id（支持中文别名，如 "网易云"/"B站"）
     const id = platformIdOf(platform) || String(platform || '').trim().toLowerCase();
     const out = { list: [], source: id, label: platformLabel(id), unavailable: '', tried: [], error: '' };
     if (!id)
         return { ...out, error: '平台名不能为空' };
-    let body;
-    try {
-        body = await request('/search', { key: keyword, t: 0, source: id, limit: pageSize, local: local ? 1 : 0 }, 'get', userKey);
-    }
-    catch (e) {
-        // 上游 5xx/超时：把服务端给的可读原因带出去（别只说"失败了"）
+    const wantLocal = local && Config.getConfig('qqmusic')?.localLibrary !== false;
+    // allSettled：本地与在线各自独立成败；也避免某些宿主 Promise 实现提前 reject 后留下浮动拒绝
+    const settled = await Promise.allSettled([
+        request('/search', { key: keyword, t: 0, source: id, limit: pageSize, local: wantLocal ? 1 : 0 }, 'get', userKey),
+        wantLocal && id !== 'subsonic' ? searchLocalLibrary(keyword, { pageSize: Math.min(5, pageSize), userKey }) : Promise.resolve([]),
+    ]);
+    if (settled[0].status !== 'fulfilled') {
+        const e = settled[0].reason || {};
         const msg = e?.payload?.errMsg || e?.response?.data?.errMsg || e.message || '请求失败';
         return { ...out, error: msg };
     }
+    const body = settled[0].value;
+    const extraLocal = settled[1].status === 'fulfilled' && Array.isArray(settled[1].value) ? settled[1].value : [];
     if (id === 'subsonic' && body?.source !== 'subsonic')
         return { ...out, error: 'API未返回自建来源标记，请更新配套API' };
     const data = body?.data || {};
-    const list = (data.list || []).map((item, idx) => normalizeSearchItem(item, idx)).filter(Boolean);
-    if (id === 'subsonic' && list.some(s => s.source !== 'subsonic' || !String(s.songmid || '').startsWith('ss_')))
+    const rawList = (data.list || []).map((item, idx) => normalizeSearchItem(item, idx)).filter(Boolean);
+    if (id === 'subsonic' && rawList.some(s => s.source !== 'subsonic' || !String(s.songmid || '').startsWith('ss_')))
         return { ...out, error: 'API返回了不匹配的自建来源' };
+    const label = data.sourceLabel || out.label;
     return {
         ...out,
-        list,
-        label: data.sourceLabel || out.label,
+        list: mergeLocalWithOnline(rawList, extraLocal, { pageSize, local: wantLocal, mode: 'platform', label }),
+        label,
         unavailable: String(data.unavailable || ''),
         tried: Array.isArray(data.tried) ? data.tried : [],
     };
@@ -407,18 +533,23 @@ export async function searchMultiSongs(keyword, sources, { pageSize = 10, userKe
     const out = { list: [], sources: ids, unavailable: '', tried: [], error: '' };
     if (!ids.length)
         return { ...out, error: '没有可用的平台' };
-    let body;
-    try {
-        body = await request('/search', { key: keyword, t: 0, sources: ids.join(','), limit: pageSize, local: local ? 1 : 0 }, 'get', userKey);
-    }
-    catch (e) {
+    const wantLocal = local && Config.getConfig('qqmusic')?.localLibrary !== false;
+    const settled = await Promise.allSettled([
+        request('/search', { key: keyword, t: 0, sources: ids.join(','), limit: pageSize, local: wantLocal ? 1 : 0 }, 'get', userKey),
+        wantLocal ? searchLocalLibrary(keyword, { pageSize: Math.min(5, pageSize), userKey }) : Promise.resolve([]),
+    ]);
+    if (settled[0].status !== 'fulfilled') {
+        const e = settled[0].reason || {};
         const msg = e?.payload?.errMsg || e?.response?.data?.errMsg || e.message || '请求失败';
         return { ...out, error: msg };
     }
+    const body = settled[0].value;
+    const extraLocal = settled[1].status === 'fulfilled' && Array.isArray(settled[1].value) ? settled[1].value : [];
     const data = body?.data || {};
+    const apiList = (data.list || []).map((item, idx) => normalizeSearchItem(item, idx)).filter(Boolean);
     return {
         ...out,
-        list: (data.list || []).map((item, idx) => normalizeSearchItem(item, idx)).filter(Boolean),
+        list: mergeLocalWithOnline(apiList, extraLocal, { pageSize, local: wantLocal, mode: 'fill' }),
         sources: Array.isArray(data.sources) && data.sources.length ? data.sources : ids,
         unavailable: String(data.unavailable || ''),
         tried: Array.isArray(data.tried) ? data.tried : [],

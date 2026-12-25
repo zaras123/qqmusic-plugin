@@ -246,7 +246,7 @@ export function buildSchemas() {
   },
   {
     field: 'primaryProvider', label: '全局音源（#qqm源）', component: 'Select',
-    bottomHelpMessage: '群聊、私聊与 MCP 默认音源，外源需启用多平台。排行榜仅支持 QQ、网易云与酷狗。',
+    bottomHelpMessage: '群聊、私聊与 MCP 默认音源，可直接切网易云/酷狗等平台（无需开启隐藏开关）。排行榜支持 QQ、网易云与酷狗。',
     componentProps: { options: [ { label: '兼容旧音源偏好（默认QQ）', value: '' }, ...VISIBLE_PLATFORMS.map(p => ({ label: p.id === 'subsonic' ? '自建音乐（Navidrome/OpenSubsonic）' : p.label, value: p.id })) ] },
   },
   ...(unlocked ? visibleOthers.filter(p => platformHasQualityChoice(p.id))

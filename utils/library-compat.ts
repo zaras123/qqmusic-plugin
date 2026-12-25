@@ -1,3 +1,5 @@
+import { platformLabel } from './platforms.js'
+
 /** Metadata from the API's local music library; no new provider or remote requests. */
 export function channelMeta(raw = {}, nested = {}) {
   const data = nested && typeof nested === 'object' ? nested : {}
@@ -7,17 +9,26 @@ export function channelMeta(raw = {}, nested = {}) {
   return {
     channelKind,
     channelLabel: String(raw.channelLabel || data.channelLabel || (
-      channelKind === 'local' ? '本地音乐库' : channelKind === 'fill' ? '第三方填充渠道' : 'QQ音乐官方'
+      channelKind === 'local' ? '本地音乐库' : channelKind === 'platform' ? (platformLabel(source) || source) : channelKind === 'fill' ? '第三方填充渠道' : 'QQ音乐官方'
     )),
     sourceLabel: String(raw.sourceLabel || data.sourceLabel || ''),
   }
 }
 export function channelTagOf(song = {}, { short = false } = {}) {
   const kind = song.channelKind || (song.local ? 'local' : song.source && song.source !== 'qq' ? 'fill' : 'official')
-  const source = song.sourceLabel || song.source || ''
-  const quality = song.quality || '音质未知'
-  if (kind === 'local') return short ? `本地${song.quality ? ` · ${quality}` : ''}` : `本地库${source ? ` · ${source}` : ''}${song.quality ? ` · ${quality}` : ''}`
-  if (kind === 'fill') return short ? `${source || '填充'}${song.quality ? ` · ${quality}` : ''}` : `填充 · ${source || '第三方'}${song.quality ? ` · ${quality}` : ''}`
+  const rawSource = String(song.source || '')
+  const source = song.sourceLabel || rawSource || ''
+  const quality = song.quality || ''
+  if (kind === 'local') {
+    const generic = new Set(['', 'library', 'local', '本地', '本地曲库', '本地音乐库'])
+    const localSrc = generic.has(source) ? '' : (platformLabel(source) || source)
+    return short ? `本地${quality ? ` · ${quality}` : ''}` : `本地库${localSrc ? ` · ${localSrc}` : ''}${quality ? ` · ${quality}` : ''}`
+  }
+  if (kind === 'platform') {
+    const label = song.sourceLabel || platformLabel(song.source) || source || '音源'
+    return short ? label : `${label}${quality ? ` · ${quality}` : ''}`
+  }
+  if (kind === 'fill') return short ? `${source || '填充'}${quality ? ` · ${quality}` : ''}` : `填充 · ${source || '第三方'}${quality ? ` · ${quality}` : ''}`
   return short ? 'QQ官方' : 'QQ音乐官方'
 }
 export function searchLibraryFields(raw = {}) {

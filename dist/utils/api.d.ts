@@ -6,6 +6,7 @@
  *  - 复制粘贴带入的首尾引号、空格、零宽字符 / BOM → 清除
  */
 export declare function normalizeApiBase(raw: any): string;
+export declare function isDirectApiAddress(rawUrl?: string): boolean;
 /** 登录管理类接口：就算开了「一律走主人账号」也只看请求者本人，不能被主人账号顶掉 */
 /**
  * 「按请求者本人取槽位」的接口 —— 开了「一律走主人账号」也**不换**账号
@@ -95,17 +96,10 @@ export declare function searchSongs(keyword: any, { pageNo, pageSize, userKey, f
     pageSize?: number;
     userKey?: string;
 }): Promise<any>;
-/**
- * **只搜某一个平台**（2.0：`#qqm网易云点歌` 这类指令用）
- *
- * 与 `searchSongs({fill:true})` 的区别：fill 是"QQ 为主 + 其它平台追加几条"，
- * 按平台筛完常常只剩 0~1 条；这里直接走 API 的 `?source=<平台>`，不进 QQ 搜索。
- *
- * API 侧会**先取链验证**再返回（"点了播不了"最伤体验），所以这里拿到的都是能播的候选。
- * 空结果时 API 会带 `unavailable`（"这家没配好" vs "这家真没有"），原样交给上层提示。
- *
- * @returns {Promise<{list:Array, source:string, label:string, unavailable:string, tried:string[], error:string}>}
- */
+export declare function searchLocalLibrary(keyword: any, { pageSize, userKey }?: {
+    pageSize?: number;
+    userKey?: string;
+}): Promise<any>;
 export declare function searchPlatformSongs(keyword: any, platform: any, { pageSize, userKey, local }?: {
     local?: boolean;
     pageSize?: number;
@@ -120,7 +114,7 @@ export declare function searchPlatformSongs(keyword: any, platform: any, { pageS
 } | {
     source: any;
     error: string;
-    list: any;
+    list: any[];
     label: any;
     unavailable: string;
     tried: any;
@@ -145,7 +139,7 @@ export declare function searchMultiSongs(keyword: any, sources: any, { pageSize,
     error: any;
 } | {
     error: string;
-    list: any;
+    list: any[];
     sources: any;
     unavailable: string;
     tried: any;

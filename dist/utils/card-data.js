@@ -60,9 +60,9 @@ export function buildListCardData(keyword, songs, options = {}) {
             const byId = new Map();
             for (const s of songs) {
                 const kind = s.channelKind || (s.local ? 'local' : s.source && s.source !== 'qq' ? 'fill' : 'official');
-                const id = kind === 'local' ? `local:${s.source || 'library'}` : kind === 'fill' ? s.source || 'fill' : 'qq';
-                const sourceName = SOURCE_LABEL[s.source] || s.sourceLabel || s.source || '';
-                const label = kind === 'local' ? `本地${sourceName ? ` · ${sourceName}` : ''}` : kind === 'fill' ? `填充 · ${sourceName || '三方'}` : 'QQ官方';
+                const id = kind === 'local' ? `local:${s.source || 'library'}` : kind === 'platform' ? (s.source || 'platform') : kind === 'fill' ? s.source || 'fill' : 'qq';
+                const sourceName = s.sourceLabel || SOURCE_LABEL[s.source] || s.source || '';
+                const label = kind === 'local' ? `本地${sourceName && sourceName !== '本地曲库' ? ` · ${sourceName}` : ''}` : kind === 'platform' ? (sourceName || platformShort(s.source)) : kind === 'fill' ? `填充 · ${sourceName || '三方'}` : 'QQ官方';
                 const cur = byId.get(id) || { id, label, color: kind === 'official' ? '#31c27c' : kind === 'local' ? '#6b7280' : platformColor(s.source), n: 0 };
                 cur.n += 1;
                 byId.set(id, cur);
@@ -109,7 +109,7 @@ export function buildListCardData(keyword, songs, options = {}) {
             // 多平台主题用：来源 id / 品牌色 / 短名（QQ 曲目 source 为空 → 走默认绿）
             sourceId: s.source || '',
             sourceColor: s.source ? platformColor(s.source) : '#31c27c',
-            sourceShort: s.channelKind === 'local' ? '本地' : (s.channelKind === 'fill' || (!s.channelKind && s.source && s.source !== 'qq')) ? (s.sourceLabel || platformShort(s.source)) : 'QQ官方',
+            sourceShort: s.channelKind === 'local' ? '本地' : s.channelKind === 'platform' ? (s.sourceLabel || platformShort(s.source)) : (s.channelKind === 'fill' || (!s.channelKind && s.source && s.source !== 'qq')) ? (s.sourceLabel || platformShort(s.source)) : 'QQ官方',
             // 只带档位（不带平台名）——「多平台」主题的 chip 自己会显示平台名
             sourceTagShort: s.quality || (s.channelKind === 'official' ? '官方' : ''),
         })),

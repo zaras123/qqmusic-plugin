@@ -1431,8 +1431,22 @@ function v2Check(name, got, want) {
     v2Check('闸门：默认关', V.isV2Unlocked(), false)
     v2Check('闸门：关着时可用平台为空', V.enabledPlatforms(cfgNow()).length, 0)
     const songApp = new qqmusicSong()
-    const silent = { msg: '#qqm网易云点歌 晴天', reply: async () => {} }
-    v2Check('闸门：关着时多平台点歌不响应（return false，不提示）', await songApp.pickSongPlatform(silent), false)
+    const silentReplies = []
+    const silent = { msg: '#qqm网易云点歌 晴天', user_id: 'u1', group_id: '', reply: async (m) => { silentReplies.push(m) } }
+    const httpModS = await import('node:http')
+    const srvS = httpModS.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ result: 100, data: req.url.startsWith('/search') ? { list: [{ songmid: 'ne_s1', songname: '晴天', source: 'netease', external: true, singer: [{ name: '周杰伦' }] }] } : { items: [] } }))
+    })
+    await new Promise((r) => srvS.listen(0, '127.0.0.1', r))
+    const prevBaseS = cfgNow().apiBase
+    setCfg({ apiBase: 'http://127.0.0.1:' + srvS.address().port, localLibrary: true, renderListCard: false })
+    try {
+      v2Check('多音源开放：无需 unlockV2，#qqm网易云点歌 直接响应并请求网易云', [await songApp.pickSongPlatform(silent), silentReplies.some((x) => String(x).includes('网易云') || String(x).includes('晴天'))].join('|'), 'true|true')
+    } finally {
+      setCfg({ apiBase: prevBaseS })
+      await new Promise((r) => srvS.close(r))
+    }
     v2Check('闸门：关着时 #qqm平台 不响应', await songApp.platformList(silent), false)
     v2Check('闸门：关着时帮助仍是老卡（没有"多平台音源"段）', HC.buildHelpCardData({}).sections.every((s) => s.title !== '多平台音源'), true)
     const lockedSchemas = buildSchemas()
@@ -2072,25 +2086,39 @@ v2Check('Karin WebUI：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（a
       quoted.length = 0
       h = await loginApp.platformSetCookie(fakeE('#qqm网易ck'))
       v2Check('凭据：只发 #qqm网易ck（没带内容）时回用法与出处', h === true && /用法：#qqm网易ck/.test(quoted.join('\n')) && /MUSIC_U/.test(quoted.join('\n')), true)
-      // ⑦ ？？？关着：粘贴/清除保持 1.x 静默；扫码要解释为什么不能继续
+      // ⑦ 多音源开放：无需？？？即可粘贴/清除/发起扫码；用本地 mock HTTP 服务返回 200 正常数据
       setCfg({ unlockV2: false })
       quoted.length = 0
-      const lockedCredentialCommands = [
-        await loginApp.platformSetCookie(fakeE('#qqm网易ck MUSIC_U=x')),
-        await loginApp.platformClearCookie(fakeE('#qqm网易清ck')),
-      ]
-      v2Check(
-        '凭据：？？？关着时粘贴/清除命令静默（1.x 兼容）',
-        [lockedCredentialCommands.join(','), quoted.length].join('|'),
-        'false,false|0'
-      )
-      const lockedQr = await loginApp.platformQrLogin(fakeE('#qqm网易登录', { isMaster: true }))
-      v2Check(
-        '扫码：？？？关着时明确提示开启方式，而不是无反应',
-        lockedQr === true && /打开「？？？」/.test(quoted.join('\n')),
-        true
-      )
-      quoted.length = 0
+      {
+        const httpMod = await import('node:http')
+        const mockReqs = []
+        const mockSrv = httpMod.createServer((req, res) => {
+          mockReqs.push(req.method + ' ' + req.url.split('?')[0])
+          let data = {}
+          if (req.url.startsWith('/netease/login/qrcode')) data = { key: '', img: '' }
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ result: 100, data }))
+        })
+        await new Promise((r) => mockSrv.listen(0, '127.0.0.1', r))
+        const oldBase = cfgNow().apiBase
+        setCfg({ apiBase: 'http://127.0.0.1:' + mockSrv.address().port })
+        try {
+          const credResults = [
+            await loginApp.platformSetCookie(fakeE('#qqm网易ck MUSIC_U=x')),
+            await loginApp.platformClearCookie(fakeE('#qqm网易清ck')),
+          ]
+          const qrResult = await loginApp.platformQrLogin(fakeE('#qqm网易登录', { isMaster: true }))
+          const joined = quoted.join('\n')
+          v2Check(
+            '凭据：无需？？？也能粘贴/清除/发起扫码并真正请求 API（且不泄露 cookie、不提示开？？？）',
+            [credResults.join(','), qrResult, mockReqs.length, !joined.includes('MUSIC_U=x') && !joined.includes('打开「？？？」')].join('|'),
+            'true,true|true|3|true'
+          )
+        } finally {
+          setCfg({ apiBase: oldBase })
+          await new Promise((r) => mockSrv.close(r))
+        }
+      }
       setCfg({ unlockV2: true, enable: false })
       const disabledQr = await loginApp.platformQrLogin(fakeE('#qqm网易登录', { isMaster: true }))
       v2Check(
