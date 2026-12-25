@@ -9,7 +9,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, effectiveVideoProfile } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -348,5 +348,30 @@ assert.equal(skippedIntro.frames, 80)
   assert.equal(cn[0].columns[0][0].trans, undefined, 'Chinese lyric gets no translation')
 }
 
-console.log('PASS card output mode, real-time timeline, word alignment, mood recognition and translations')
+// 低配省资源档 + 分段容错计划：CPU 被抢占时只重试失败小段，不丢整首进度
+{
+  const chunks = planFastChunks(2580, 20, 645)
+  assert.equal(chunks[0].f0, 0)
+  assert.equal(chunks[0].f1, 20, 'intro isolated into its own chunk')
+  assert.equal(chunks[chunks.length - 1].f1, 2580)
+  for (let i = 0; i < chunks.length; i++) {
+    assert.ok(chunks[i].f1 > chunks[i].f0)
+    if (i > 0) assert.equal(chunks[i].f0, chunks[i - 1].f1, 'chunks are contiguous')
+  }
+  assert.ok(!chunks.some((c) => c.f0 < 20 && c.f1 > 20), 'no chunk straddles intro boundary')
+  const noIntro = planFastChunks(4300, 0, 1200)
+  assert.equal(noIntro.length, 4)
+  assert.equal(noIntro[0].f0, 0)
+  assert.equal(noIntro[3].f1, 4300)
+
+  const prev = process.env.QQM_VIDEO_PROFILE
+  process.env.QQM_VIDEO_PROFILE = 'eco'
+  assert.equal(effectiveVideoProfile(), 'eco')
+  process.env.QQM_VIDEO_PROFILE = 'quality'
+  assert.equal(effectiveVideoProfile(), 'quality')
+  delete process.env.QQM_VIDEO_PROFILE
+  if (prev !== undefined) process.env.QQM_VIDEO_PROFILE = prev
+}
+
+console.log('PASS card output mode, real-time timeline, word alignment, mood recognition, translations and low-end chunk plan')
 process.exit(0)
