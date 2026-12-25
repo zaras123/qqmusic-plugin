@@ -124,7 +124,7 @@ async def download_audio(
     elif parsed.hostname.endswith((".kugou.com", ".kugou.net", ".kgimg.com")):
         headers["Referer"] = "https://www.kugou.com/"
     origin = urlsplit(base)
-    authenticated = (parsed.scheme, parsed.netloc) == (origin.scheme, origin.netloc) and parsed.path.rsplit("/", 1)[-1] in {"file", "download"}
+    authenticated = (parsed.scheme, parsed.netloc) == (origin.scheme, origin.netloc) and parsed.path.rsplit("/", 1)[-1] in {"file", "download", "relay"}
     if authenticated:
         token = client._get_token()
         if token:
@@ -142,7 +142,19 @@ async def download_audio(
         async with aiohttp.ClientSession(timeout=timeout) as sess:
             async with sess.get(url, headers=headers, allow_redirects=not authenticated) as res:
                 if res.status not in (200, 206):
-                    raise RuntimeError(f"下载失败 HTTP {res.status}")
+                    detail = ""
+                    try:
+                        raw_head = await res.content.read(400)
+                        text_head = raw_head.decode("utf-8", "ignore").strip()
+                        if text_head.startswith("{"):
+                            import json as _json
+                            j = _json.loads(text_head)
+                            detail = str(j.get("errMsg") or j.get("tip") or "")[:140]
+                    except Exception:
+                        pass
+                    if authenticated and res.status in (401, 403):
+                        raise RuntimeError(f"下载失败 HTTP {res.status}（API 拒绝访问{('：' + detail) if detail else ''}）")
+                    raise RuntimeError(f"下载失败 HTTP {res.status}{('：' + detail) if detail else ''}")
                 expected = res.content_length
                 if (expected or 0) > max_size:
                     raise RuntimeError("媒体文件超过 150 MB")
@@ -448,6 +460,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
     sent = False
     stage = "download"
     reason = ""
+    download_error = ""
     try:
         async def fetch_audio(candidate, quality):
             if rendered_path is not None:
@@ -458,20 +471,60 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                 client=qqapi.for_plugin(plugin),
             )
 
+        dl = None
+        last_dl_exc = None
+        local_qq = media.get("local") and source == "qq" and re.fullmatch(r"[A-Za-z0-9]{10,20}", mid)
+        is_ext = source and source != "qq" and not media.get("local") and mid
         try:
             dl = await fetch_audio(url, play.get("quality"))
         except Exception as exc:
-            local_qq = media.get("local") and source == "qq" and re.fullmatch(r"[A-Za-z0-9]{10,20}", mid)
-            expired_link = not media.get("local") and mid and re.search(r"HTTP (?:401|403|404|410)\b", str(exc))
-            if not (local_qq or expired_link):
-                raise
-            # A failed local file must not suppress a legitimate official
-            # source. Retry once without local cache; never overwrite the library.
-            fresh = await qqapi.for_plugin(plugin).song_url(mid, type_=str(play.get("quality") or "auto"), user_key=user_key,
-                                         fallback=cfg.get("qualityFallback", True), official_only=True, source=source)
-            if not fresh.get("url") or fresh.get("local") or fresh["url"] == url:
-                raise
-            dl = await fetch_audio(fresh["url"], fresh.get("quality"))
+            last_dl_exc = exc
+            low_q = "standard" if source == "netease" else "128" if source == "kugou" else "auto"
+            if local_qq:
+                try:
+                    fresh = await qqapi.for_plugin(plugin).song_url(
+                        mid, type_=str(play.get("quality") or "auto"), user_key=user_key,
+                        fallback=cfg.get("qualityFallback", True), official_only=True, source=source)
+                    if fresh.get("url") and not fresh.get("local") and fresh["url"] != url:
+                        dl = await fetch_audio(fresh["url"], fresh.get("quality"))
+                        last_dl_exc = None
+                except Exception as retry_exc:
+                    last_dl_exc = retry_exc
+            elif is_ext and re.search(r"HTTP (?:401|403|404|410)\b", str(exc)):
+                # 外源 CDN 403：先补低档新鲜直链，再补 API 服务端代传地址，逐个尝试
+                from urllib.parse import urlencode
+                extra_urls = []
+                try:
+                    fresh = await qqapi.for_plugin(plugin).song_url(
+                        mid, type_=low_q, user_key=user_key, fallback=True, official_only=True, source=source)
+                    if fresh.get("url") and not fresh.get("local") and fresh["url"] != url:
+                        extra_urls.append(fresh["url"])
+                except Exception:
+                    pass
+                if "/song/relay" not in url:
+                    try:
+                        api_client = qqapi.for_plugin(plugin)
+                        get_base_fn = getattr(api_client, "_get_base", None) or qqapi._get_base
+                        base_u = str(get_base_fn() or "").rstrip("/")
+                        if base_u:
+                            relay_u = f"{base_u}/song/relay?" + urlencode({"id": str(mid), "quality": low_q, "local": "0"})
+                            extra_urls.append(relay_u)
+                    except Exception:
+                        pass
+                tried_urls = {url}
+                for cand in extra_urls:
+                    if cand in tried_urls:
+                        continue
+                    tried_urls.add(cand)
+                    try:
+                        dl = await fetch_audio(cand, low_q)
+                        last_dl_exc = None
+                        break
+                    except Exception as cand_exc:
+                        last_dl_exc = cand_exc
+            if dl is None:
+                download_error = str(last_dl_exc or exc)
+                raise last_dl_exc or exc
         stage = "validate"
         path = dl["filePath"]
         files.add(path)
@@ -600,6 +653,8 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             if file_sent:
                 sent = True
     except Exception as exc:
+        if not download_error:
+            download_error = str(exc)
         reason = {"download": "download_failed", "validate": "invalid_audio", "transcode": "transcode_failed"}.get(stage, "delivery_failed")
         plugin._log_warn(f"音频投递失败 stage={stage} reason={reason} error={type(exc).__name__}")
     finally:
@@ -621,12 +676,18 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             "file_send_failed": "音频文件发送失败，请检查适配器日志和文件大小限制。",
         }.get(reason, "音频未能投递，请检查适配器日志。")
         if reason == "download_failed":
-            if media.get("local"):
-                hint = "本地曲库下载失败，请检查 API 曲库文件及访问权限。"
+            status_m = re.search(r"HTTP (\d{3})", download_error or "")
+            status_label = f"（HTTP {status_m.group(1)}）" if status_m else ""
+            if "API 拒绝访问" in (download_error or ""):
+                hint = f"音频下载被 API 服务拒绝{status_label}。这不是音源账号问题，请检查插件 API Token 是否与 API 端一致，或检查 API 的 IP 白名单与封禁列表。"
+            elif media.get("local"):
+                hint = f"本地曲库文件读取失败{status_label}，请检查 API 服务器上的曲库文件是否完整可用。"
             elif source == "netease":
-                hint = "网易云音频下载失败，请检查网易账号权益、链接有效期和服务器网络；可 #qqm网易登录 或降低音质重试，QQ 登录对此音源无效。"
+                hint = f"网易云音频链接鉴权未通过{status_label}（已尝试降低音质重取和 API 代传）。可发送 #qqm网易云音质 标准 降档后再点歌，或确认扫码账号有这首歌的播放权限。"
             elif source != "qq":
-                hint = "当前音源下载失败，请检查该音源账号权益、链接有效期和服务器网络，或换音质重试。"
+                hint = f"当前音源音频下载失败{status_label}（已尝试降档与代传），可稍后重试、换音质或切换其它音源。"
+            else:
+                hint = f"音频下载失败{status_label}，请检查 QQ 音乐登录状态与服务器网络后重试。"
         await plugin._reply(event, "\n".join(x for x in [text, hint, page] if x))
     return _publish_receipt(event, {"ok": sent or card_ok, "audioSent": sent, "cardSent": card_ok, "downloaded": bool(files),
             "stage": "sent" if sent else stage, "reason": "" if sent else reason}, "audio")

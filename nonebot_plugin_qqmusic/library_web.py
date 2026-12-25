@@ -76,9 +76,9 @@ def _plugin_settings_schema():
         {
             "title": "音源与音质",
             "items": [
-                _field("unlockV2", "bool", "？？？", "隐藏开关；开启后可启用更多音源与界面效果"),
+                _field("unlockV2", "bool", "？？？", "🎁 惊喜彩蛋，打开并保存试试。"),
                 _field("qqEnabled", "bool", "启用 QQ 音乐音源", "关闭后默认搜索会跳过 QQ 音乐"),
-                _field("enabledSources", "multi", "跨源补充曲与 MCP 音源白名单", "主音源点歌不受此列表限制；配置后立即生效", options=_options(sources)),
+                _field("enabledSources", "multi", "跨源补全与扩展平台音源", "勾选后用于点歌补全与扩展平台命令；主音源不受此列表限制", options=_options(sources)),
                 _field("primaryProvider", "select", "全局主音源", "影响无平台前缀的搜索、播放与榜单；网易云/酷狗可直接切换使用", options=_options(primary)),
                 _field("quality", "select", "QQ 音乐音质", "实际可用档位取决于账号权益与 API", options=quality("qq")),
                 _field("qualityFallback", "bool", "音质自动降级", "目标档位不可用时逐级降低"),

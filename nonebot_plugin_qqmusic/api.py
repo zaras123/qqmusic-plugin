@@ -387,16 +387,24 @@ def _normalize_local_item(item, idx=0):
 
 
 async def search_local_library(keyword: str, *, page_size: int = 5, user_key: str = "") -> list:
-    """插件侧主动查询本地曲库（兼容未合入本地混排的旧热更 API）。"""
+    """插件侧主动查询本地曲库（兼容未合入本地混排或单音源分支的 API）。"""
     limit = max(1, min(int(page_size or 5), 20))
-    try:
-        body = await request("/library/list", {"q": keyword, "limit": limit, "offset": 0}, "get", user_key)
-        items = ((body or {}).get("data") or {}).get("items")
+    attempts = (
+        ("/library/list", {"q": keyword, "limit": limit, "offset": 0}),
+        ("/library/search", {"key": keyword, "limit": limit, "offset": 0}),
+    )
+    for path, params in attempts:
+        try:
+            body = await request(path, params, "get", user_key)
+        except Exception:
+            continue
+        data = (body or {}).get("data") or {}
+        items = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(items, list) and isinstance(data, dict):
+            items = data.get("list")
         if not isinstance(items, list):
             return []
-        return [s for i, it in enumerate(items) if (s := _normalize_local_item(it, i))]
-    except Exception:
-        pass
+        return [s for i, it in enumerate(items) if (s := _normalize_local_item(it, i))][:limit]
     try:
         body = await request("/search", {"key": keyword, "t": 0, "pageNo": 1, "pageSize": max(limit, 10), "local": 1},
                              "get", user_key)
@@ -452,13 +460,22 @@ async def search_songs(
         params.update({"source" if source else "sources": source or ",".join(sources or ()), "limit": size})
     if fill:
         params.update(fill=1, fillLimit=5)
-    body = await request(
-        "/search",
-        params,
-        "get",
-        user_key,
-        shared=source != "apple",
-    )
+    try:
+        body = await request(
+            "/search",
+            params,
+            "get",
+            user_key,
+            shared=source != "apple",
+        )
+    except Exception:
+        # 主音源在线搜索失败时仍返回本地曲库命中，别把本地结果一起吞掉
+        if source != "subsonic" and want_local:
+            local_only = await search_local_library(keyword, page_size=min(5, size), user_key=user_key)
+            if local_only:
+                return [{**s, "index": i + 1, "local": True, "channelKind": "local"}
+                        for i, s in enumerate(local_only[:size])]
+        raise
     if source == "subsonic" and (body or {}).get("source") != "subsonic":
         raise ApiError("API未返回自建来源标记，请更新配套API")
     raw_list = (((body or {}).get("data") or {}).get("list")) or []
@@ -472,12 +489,14 @@ async def search_songs(
         for s in out
     ):
         raise ApiError("API返回了不匹配的自建来源")
-    if source and source != "qq" and source != "subsonic":
-        extra_local = await search_local_library(keyword, page_size=min(5, size), user_key=user_key) if want_local else []
+    if source == "subsonic":
+        return out
+    want_extra_local = want_local and ((source and source not in {"qq", "subsonic"}) or (sources and not source))
+    extra_local = await search_local_library(keyword, page_size=min(5, size), user_key=user_key) if want_extra_local else []
+    if source and source != "qq":
         label = next((s.get("sourceLabel") for s in out if not s.get("local") and s.get("sourceLabel")), "") or _PLATFORM_LABELS.get(source, source)
         out = _merge_local_online(out, extra_local, size=size, local=want_local, label=label, tag_platform=True)
-    elif sources and not source:
-        extra_local = await search_local_library(keyword, page_size=min(5, size), user_key=user_key) if want_local else []
+    else:
         out = _merge_local_online(out, extra_local, size=size, local=want_local, tag_platform=False)
     return out
 
@@ -578,6 +597,7 @@ def _map_song_url_body(body: dict, type_: str, real_media: str) -> dict:
     if url:
         return {
             "url": url,
+            "relayUrl": data.get("relayUrl") or body.get("relayUrl") or "",
             "file": body.get("file")
             or (data.get("file") if isinstance(data, dict) else None),
             "domain": body.get("domain")
@@ -591,7 +611,7 @@ def _map_song_url_body(body: dict, type_: str, real_media: str) -> dict:
             "pay": body.get("pay")
             or (data.get("pay") if isinstance(data, dict) else None),
             "refreshed": body.get("refreshed"),
-            "playChannel": body.get("playChannel"),
+            "playChannel": body.get("playChannel") or (data.get("playChannel") if isinstance(data, dict) else None),
             "local": body.get("local") is True or body.get("playChannel") == "library",
             "libraryId": body.get("libraryId") or "",
             "mvVid": body.get("mvVid") or "",

@@ -26,7 +26,7 @@ def build(cfg, version, admin=False, text='#qqm帮助'):
     key={'mcp':'AI','平台任务':'刷歌'}.get(key.lower(),key)
     sections=visible(CATALOG['sections'],admin)
     from .features import PLATFORMS
-    enabled=cfg.get('enabledSources',[]) if cfg.get('unlockV2') else []
+    enabled=cfg.get('enabledSources',[])
     sources=[{'name':PLATFORMS[p][0]+'点歌','desc':'需已启用该音源，具体能力取决于后端','example':'#qqm'+(PLATFORMS[p][1] if len(PLATFORMS[p])>1 else p)+'点歌 关键词'} for p in enabled if p in PLATFORMS and p!='qq']
     if sources:sections.append({'title':'多平台音源','tag':'当前已启用','items':sources})
     data=cards.build_help_card_data(cfg=cfg,version=version)

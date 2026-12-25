@@ -100,6 +100,55 @@ class UIAudioReliabilityTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(await host.get(), browser)
         await host.close()
 
+
+    async def test_netease_403_falls_back_to_low_tier_then_api_relay(self):
+        client = SimpleNamespace(
+            _get_base=lambda: "https://api.example",
+            song_url=AsyncMock(return_value={"url": "https://cdn.example/low-403", "quality": "standard"}),
+        )
+        plugin = SimpleNamespace(_api=client, _user_key=lambda e: "u", _reply=AsyncMock(),
+            _send_chain=AsyncMock(), _plain=lambda s: s, _log_warn=lambda s: None,
+            _runtime_record=AsyncMock())
+        event = SimpleNamespace(get_platform_name=lambda: "webchat")
+        downloaded = []
+        async def fake_dl(url, *args, **kwargs):
+            downloaded.append(url)
+            if "api.example/song/relay" in url:
+                path = Path(kwargs.get("client") and "" or "") if False else Path(tempfile.gettempdir()) / f"relay_test_{id(url)}.mp3"
+                path.write_bytes(b"ID3" + bytes(4096))
+                return {"filePath": str(path)}
+            raise RuntimeError("下载失败 HTTP 403")
+        with patch.object(delivery, "download_audio", side_effect=fake_dl), \
+             patch.object(delivery, "supports", return_value=True), \
+             patch.object(delivery, "_audio_ok", AsyncMock(return_value=True)), \
+             patch.object(delivery, "_ffmpeg_mp3", AsyncMock(return_value="x.mp3")):
+            result = await delivery.deliver_song(plugin, event,
+                {"songName": "test", "songmid": "ne_99"},
+                {"url": "https://cdn.example/vip-403", "quality": "lossless"},
+                cfg={"sendVocal": False, "uploadFile": True, "qualityFallback": True}, plugin_dir=tempfile.gettempdir())
+        self.assertTrue(result["ok"] or result.get("audioSent"))
+        self.assertEqual(len(downloaded), 3)
+        self.assertEqual(downloaded[0], "https://cdn.example/vip-403")
+        self.assertEqual(downloaded[1], "https://cdn.example/low-403")
+        self.assertIn("/song/relay", downloaded[2])
+        self.assertEqual(client.song_url.await_args.kwargs["type_"], "standard")
+        self.assertEqual(client.song_url.await_args.kwargs["source"], "netease")
+
+    async def test_api_rejected_hint_never_leaks_secret_and_points_to_token(self):
+        plugin = SimpleNamespace(_user_key=lambda e: "u", _reply=AsyncMock(), _log_warn=lambda s: None)
+        event = SimpleNamespace(get_platform_name=lambda: "webchat")
+        with patch.object(delivery, "download_audio", new=AsyncMock(
+            side_effect=RuntimeError("下载失败 HTTP 403（API 拒绝访问：token=SECRET_IP_BAN）")
+        )), patch.object(delivery, "supports", return_value=True):
+            result = await delivery.deliver_song(plugin, event,
+                {"songName": "test", "songmid": "ne_7"},
+                {"url": "https://api.example/library/file?id=x", "quality": "128"},
+                cfg={"sendVocal": False, "uploadFile": True}, plugin_dir=tempfile.gettempdir())
+        joined = str(plugin._reply.call_args) + str(result)
+        self.assertEqual(result["reason"], "download_failed")
+        self.assertNotIn("SECRET", joined)
+        self.assertIn("API Token", joined)
+
     async def test_delivery_returns_safe_failure_stage(self):
         plugin = SimpleNamespace(_user_key=lambda e: "u", _reply=AsyncMock(), _log_warn=lambda s: None)
         event = SimpleNamespace(get_platform_name=lambda: "onebot.v11")

@@ -269,24 +269,36 @@ class FeatureCommands:
             return primary
         uid = self._user_key(event)
         scope = self._scope(event)
-        return await self._store(f"source:{scope}:{uid}", "") or await self._store(f"source:{scope}", "")
+        try:
+            return await self._store(f"source:{scope}:{uid}", "") or await self._store(f"source:{scope}", "")
+        except Exception:
+            return ""
+
+    def _fill_sources(self, chosen, enabled):
+        """主音源为外源时默认用 QQ/网易云/酷狗里的另外两家补全；显式勾选 enabledSources 时以勾选为准。"""
+        cfg = self._cfg()
+        if enabled:
+            return [p for p in enabled if p != chosen]
+        if chosen and chosen != "qq":
+            return [p for p in ("qq", "netease", "kugou")
+                    if p != chosen and (p != "qq" or cfg.get("qqEnabled", True))]
+        return []
 
     async def _search(self, event, keyword, size=10, source="", fill=False):
         cfg = self._cfg()
         uid = self._user_key(event)
-        # 主音源与显式平台点歌不再依赖隐藏开关 unlockV2；enabledSources 仅用于跨源补充曲白名单。
-        chosen = source or (await self._source_for(event) if cfg.get("unlockV2") or cfg.get("primaryProvider") else "")
+        chosen = source or await self._source_for(event)
         enabled = self._enabled_sources()
         if chosen == "qq" and not cfg.get("qqEnabled", True):
             raise api.ApiError("QQ 音源已关闭")
         if not chosen and not cfg.get("qqEnabled", True):
             return await self._api.search_songs(keyword, page_size=size, user_key=uid, sources=enabled, local=True) if enabled else []
-        supplement = fill and not source and enabled and cfg.get("extraSources", True)
+        supplement = bool(fill and cfg.get("extraSources", True))
+        others = self._fill_sources(chosen, enabled) if supplement and chosen and chosen != "qq" else []
         primary = self._api.search_songs(
             keyword, page_size=size, user_key=uid, source=chosen if chosen != "qq" else "",
-            fill=bool(supplement and chosen in ("", "qq", None)), local=True,
+            fill=bool(supplement and enabled and chosen in ("", "qq", None)), local=True,
         )
-        others = [p for p in enabled if p != chosen] if supplement and chosen and chosen != "qq" else []
 
         async def extra_rows():
             if not others:
@@ -298,10 +310,18 @@ class FeatureCommands:
                 self._log_warn(f"补充曲搜索失败（{type(exc).__name__}），保留主音源结果")
                 return []
 
-        songs, extra = await asyncio.gather(primary, extra_rows())
+        songs, extra = await asyncio.gather(primary, extra_rows(), return_exceptions=True)
+        if isinstance(songs, Exception):
+            # 主音源在线搜索失败时，保留其它平台补全结果；两边都没有才报错
+            if isinstance(extra, list) and extra:
+                songs = []
+            else:
+                raise songs
+        if not isinstance(extra, list):
+            extra = []
         # 显式选中的主音源在线结果必须保留，不能被 enabledSources 过滤掉；本地曲永远保留。
         rows = [s for s in songs if s.get("local") or not s.get("source") or s["source"] == "qq"
-                or s["source"] == chosen or s["source"] in enabled]
+                or s["source"] == chosen or s["source"] in enabled or s["source"] in others]
         seen = {s.get("songmid") for s in rows if s.get("songmid")}
         for row in extra:
             if len(rows) >= max(1, int(size or 10)):
@@ -358,7 +378,7 @@ class FeatureCommands:
             return True
         songs = await self._search(event, arg, 10 if verb == "点歌" else 1, source=source)
         if not songs:
-            await self._reply(event, "没有搜到可用歌曲")
+            await self._reply(event, f"在{PLATFORMS[source][0]}没有找到「{arg}」，换个关键词试试")
         elif verb == "点歌":
             await self._song_list(event, f"{PLATFORMS[source][0]} · {arg}", songs)
         elif verb == "歌词":
@@ -372,7 +392,7 @@ class FeatureCommands:
         if not event.is_private_chat():
             return await self._reply(event, "凭据和扫码仅在私聊使用。")
         if source not in {"netease", "kugou"} and source not in self._enabled_sources():
-            return await self._reply(event, "此音源未启用；QQ 音乐请使用 #qqm登录。")
+            return await self._reply(event, "此音源未启用或不在启用列表：请在配置面板的 enabledSources 里勾选它。QQ 音乐请使用 #qqm登录。")
         if source == "apple" and verb in ("登录", "登陆"):
             status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=uid))
             row = next((x for x in status.get("list", []) if x.get("name") == "apple"), {})

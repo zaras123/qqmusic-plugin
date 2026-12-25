@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.8
+
+- 修复主音源切到网易云/酷狗等外部音源后无法点歌、点歌卡片丢失本地曲库结果的问题；多音源点歌、跨源补全和卡片来源展示按 QQ 音乐同等体验对齐，`？？？` 仅保留为界面/主题彩蛋开关。
+- 视频卡片渲染适配 FFmpeg 9.x/n9.1（以 `-/filter_complex` 替代已移除的 `-filter_complex_script`），自动兼容旧版 FFmpeg。
+- 新增硬件 H.264 编码按平台自动适配：Windows 依次尝试 NVENC/QSV/AMF，macOS 使用 VideoToolbox，Linux 依次尝试 NVENC/QSV/VAAPI；探测失败自动回退 libx264，可用 `QQM_VIDEO_ENCODER` 强制指定，Linux VAAPI 可用 `QQM_VAAPI_DEVICE` 指定设备。
+
 ## v2.2.7
 
 - 歌词视频卡片升级为整首完整歌词视频（上限 600 秒）：整首原曲混流，进度条、播放时间与逐字高亮和歌曲 1:1 同步；逐字时间优先取 QRC 官方字级时间，其次取增强 LRC 的显式时间戳，否则按音频起音对齐每个字（低置信度退化为整行高亮）。

@@ -58,8 +58,8 @@ def _source_tag_fields(song: dict) -> dict:
         tag = source_label + (f" · {song.get('quality')}" if song.get("quality") else "")
         short = source_label
     elif external:
-        source_label = str(song.get("sourceLabel") or label or source or "填充")
-        tag = f"填充 · {source_label}" + (
+        source_label = str(song.get("sourceLabel") or label or source or "其它音源")
+        tag = f"{source_label}" + (
             f" · {song.get('quality')}" if song.get("quality") else ""
         )
         short = source_label if source_label else short
@@ -171,9 +171,15 @@ def format_list_text(lst: list, title: str = "QQ音乐点歌结果") -> str:
         singer = s.get("singerName") or s.get("singer") or ""
         tag = _source_tag_fields(s)["sourceTag"]
         lines.append(f"{i + 1}. {s.get('songName', '')} - {singer} [{tag}]{pay}{mv}{dur}")
+    from collections import Counter
+    groups = Counter(
+        "本地曲库" if s.get("local") else (s.get("sourceLabel") or {"qq": "QQ音乐", "netease": "网易云", "kugou": "酷狗"}.get(s.get("source") or "qq", s.get("source") or "QQ音乐"))
+        for s in lst
+    )
+    stat = " · ".join(f"{k} {n}首" for k, n in groups.items())
     return (
-        f"♫ {title}（#qqm听序号 或 #听序号；🎬=有MV，可 #qqmMV 播放 序号）\n"
-        f"（本地库 {local_n} 条 · 共 {len(lst)} 首，按序号点播）\n"
+        f"♫ {title}\n"
+        f"（{stat}，发送 #qqm听序号 点播）\n"
         + "\n".join(lines)
     )
 
@@ -336,7 +342,7 @@ def build_list_card_data(
             "local" if s.get("local") else ("fill" if source and source.lower() != "qq" else "official")
         )
         key = (
-            "local"
+            f"local:{source or 'library'}"
             if kind == "local"
             else (source or "platform") if kind == "platform" else (source or "fill") if kind == "fill" else "qq"
         )
@@ -350,7 +356,7 @@ def build_list_card_data(
         shown = (
             f"本地{local_extra}"
             if kind == "local"
-            else (s.get('sourceLabel') or label or source) if kind == "platform" else f"补充 · {s.get('sourceLabel') or label or '三方'}"
+            else (s.get('sourceLabel') or label or source) if kind == "platform" else f"补全 · {s.get('sourceLabel') or label or '其它音源'}"
             if kind == "fill"
             else "QQ官方"
         )

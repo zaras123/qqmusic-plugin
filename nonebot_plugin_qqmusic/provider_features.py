@@ -52,7 +52,7 @@ async def command(plugin, event):
     if source not in {"netease", "kugou", "bilibili"}:
         return False
     if source not in {"netease", "kugou"} and source not in plugin._enabled_sources():
-        await plugin._reply(event, "该音源未启用，请检查多平台音源配置")
+        await plugin._reply(event, f"该平台还没加入启用列表：在配置面板的 enabledSources 里勾选{source}后再试。")
         event.stop_event()
         return True
     if action in {"login", "logout", "refresh", "sync"} and not event.is_admin():

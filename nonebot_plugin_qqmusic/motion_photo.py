@@ -8,6 +8,7 @@ import logging
 import math
 import os
 import shutil
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -258,6 +259,9 @@ def build_lyric_timeline(data, *, fps: int = LYRIC_FPS, max_seconds: float = MAX
 
 
 _encoder = None
+_encoder_listings: dict[str, bytes] = {}
+_filter_script_options: dict[str, str] = {}
+_video_encoder_cache: dict[tuple, dict] = {}
 
 
 async def find_encoder():
@@ -281,10 +285,193 @@ async def find_encoder():
             if proc.returncode is None:
                 proc.kill()
                 await proc.wait()
+        _encoder_listings[exe] = listing or b""
         if b" libx264 " in listing:
             _encoder = exe
             return exe
     raise FileNotFoundError("FFmpeg with libx264")
+
+
+def _find_vaapi_device() -> str:
+    custom = os.environ.get("QQM_VAAPI_DEVICE")
+    if custom:
+        return custom
+    if not sys.platform.startswith("linux"):
+        return ""
+    for index in range(128, 140):
+        device = f"/dev/dri/renderD{index}"
+        if os.path.exists(device):
+            return device
+    return ""
+
+
+def _video_encoder_spec(name: str) -> dict | None:
+    if name == "libx264":
+        return {
+            "id": name, "hardware": False, "pre_input": [], "filter_suffix": "",
+            "base_args": ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"],
+            "rate": lambda crf: ["-crf", str(crf)],
+        }
+    if name == "h264_nvenc":
+        return {
+            "id": name, "hardware": True, "max_workers": 3, "pre_input": [], "filter_suffix": "",
+            "base_args": ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr",
+                          "-pix_fmt", "yuv420p", "-b:v", "0"],
+            "rate": lambda crf: ["-cq", str(int(crf) + 2)],
+        }
+    if name == "h264_qsv":
+        return {
+            "id": name, "hardware": True, "max_workers": 2, "pre_input": [], "filter_suffix": "format=nv12",
+            "base_args": ["-c:v", "h264_qsv", "-preset", "veryfast"],
+            "rate": lambda crf: ["-global_quality", str(crf)],
+        }
+    if name == "h264_amf":
+        return {
+            "id": name, "hardware": True, "max_workers": 2, "pre_input": [], "filter_suffix": "",
+            "base_args": ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-pix_fmt", "yuv420p"],
+            "rate": lambda crf: ["-qp_i", str(crf), "-qp_p", str(crf), "-qp_b", str(crf)],
+        }
+    if name == "h264_videotoolbox":
+        return {
+            "id": name, "hardware": True, "max_workers": 4, "pre_input": [], "filter_suffix": "",
+            "base_args": ["-c:v", "h264_videotoolbox", "-allow_sw", "0", "-pix_fmt", "yuv420p"],
+            "rate": lambda crf: ["-q:v", str(max(1, min(100, round(100 - float(crf) * 1.65))))],
+        }
+    if name == "h264_vaapi":
+        device = _find_vaapi_device()
+        if not device:
+            return None
+        return {
+            "id": name, "hardware": True, "max_workers": 2, "pre_input": ["-vaapi_device", device],
+            "filter_suffix": "format=nv12,hwupload",
+            "base_args": ["-c:v", "h264_vaapi"],
+            "rate": lambda crf: ["-qp", str(crf)],
+        }
+    return None
+
+
+def _video_encode_args(spec: dict, crf: int, *, threads: int = 0, lookahead: bool = False) -> list[str]:
+    args = [*spec["base_args"], *spec["rate"](crf)]
+    if not spec["hardware"]:
+        if threads > 0:
+            args += ["-threads", str(threads)]
+        if lookahead:
+            args += ["-x264-params", "rc-lookahead=10"]
+    return args
+
+
+async def _has_encoder(encoder: str, name: str) -> bool:
+    listing = _encoder_listings.get(encoder)
+    if listing is None:
+        proc = await asyncio.create_subprocess_exec(
+            encoder, "-hide_banner", "-encoders",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            listing, _ = await proc.communicate()
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        listing = listing or b""
+        _encoder_listings[encoder] = listing
+    return name.encode() in listing.split()
+
+
+async def _probe_video_encoder(encoder: str, spec: dict) -> bool:
+    if not await _has_encoder(encoder, spec["id"]):
+        return False
+    args = [
+        encoder, "-hide_banner", "-nostdin", "-v", "error",
+        *spec["pre_input"],
+        "-f", "lavfi", "-i", "color=c=black:s=256x256:r=20:d=0.3",
+        "-frames:v", "4",
+    ]
+    if spec["filter_suffix"]:
+        args += ["-vf", spec["filter_suffix"]]
+    args += [*_video_encode_args(spec, 20), "-f", "null", "-"]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            code = await asyncio.wait_for(proc.wait(), timeout=10)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        return code == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _hardware_encoder_candidates() -> list[str]:
+    if sys.platform.startswith("win"):
+        return ["h264_nvenc", "h264_qsv", "h264_amf"]
+    if sys.platform == "darwin":
+        return ["h264_videotoolbox"]
+    if sys.platform.startswith("linux"):
+        return ["h264_nvenc", "h264_qsv", "h264_vaapi"]
+    return ["h264_nvenc", "h264_vaapi"]
+
+
+async def _video_encoder(encoder: str, *, auto_hardware: bool = True) -> dict:
+    """优先使用当前平台可用的硬件 H.264 编码器，探测失败则回退 libx264。"""
+    raw = str(os.environ.get("QQM_VIDEO_ENCODER") or "auto").strip().lower()
+    is_auto = raw in ("", "auto", "default")
+    cache_key = (encoder, raw, auto_hardware if is_auto else True)
+    cached = _video_encoder_cache.get(cache_key)
+    if cached:
+        return cached
+    aliases = {
+        "software": "libx264", "cpu": "libx264", "libx264": "libx264", "x264": "libx264",
+        "off": "libx264", "none": "libx264", "0": "libx264", "false": "libx264",
+        "nvenc": "h264_nvenc", "qsv": "h264_qsv", "amf": "h264_amf",
+        "videotoolbox": "h264_videotoolbox", "vt": "h264_videotoolbox", "vaapi": "h264_vaapi",
+    }
+    requested = "" if is_auto else aliases.get(raw, raw)
+    chosen = _video_encoder_spec("libx264")
+    if requested:
+        spec = _video_encoder_spec(requested)
+        if spec and (requested == "libx264" or await _probe_video_encoder(encoder, spec)):
+            chosen = spec
+        else:
+            logger.warning("视频编码器 %s 不可用，回退 libx264", requested)
+    elif auto_hardware:
+        for name in _hardware_encoder_candidates():
+            spec = _video_encoder_spec(name)
+            if spec and await _probe_video_encoder(encoder, spec):
+                chosen = spec
+                break
+    _video_encoder_cache[cache_key] = chosen
+    return chosen
+
+
+async def _filter_script_option(encoder: str) -> str:
+    """FFmpeg 9.0 移除了 -filter_complex_script，改用通用的 -/filter_complex 从文件读取。"""
+    cached = _filter_script_options.get(encoder)
+    if cached:
+        return cached
+    option = "-filter_complex_script"
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            encoder, "-hide_banner", "-h", "full",
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        if proc.returncode == 0 and b"filter_complex_script" not in (out or b""):
+            option = "-/filter_complex"
+    except Exception:  # noqa: BLE001
+        pass
+    _filter_script_options[encoder] = option
+    return option
 
 
 async def _decode_pcm(encoder: str, file: str, start: float, duration: float, sample_rate: int) -> bytes:
@@ -321,8 +508,8 @@ async def _start_encoder(encoder: str, fps: int, target: Path, audio=None):
             "-af", f"apad,afade=t=in:st=0:d=0.12,afade=t=out:st={fade_out:.2f}:d=0.25",
         ]
     args += [
-        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-threads", "2",
-        "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "20",
+        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        *_video_encode_args(_video_encoder_spec("libx264"), 20, threads=2),
     ]
     if duration:
         args += ["-t", f"{duration:.3f}"]
@@ -406,6 +593,7 @@ async def _finish_video(encoder: str, segments: list[Path], work: Path, target: 
 async def _clip(page, work: Path) -> Path | None:
     """Capture 60 atlas frames and encode the animated deck region into one MP4."""
     encoder = await find_encoder()
+    video_spec = await _video_encoder(encoder)
     session = await page.context.new_cdp_session(page)
     try:
         await session.send("Emulation.setDeviceMetricsOverride", {
@@ -438,17 +626,19 @@ async def _clip(page, work: Path) -> Path | None:
         for i in range(60 // batch):
             await page.evaluate("offset => window.qqmBatch(offset)", i * batch)
             (work / f"{i}.png").write_bytes(base64.b64decode(await snapshot(area)))
+        filter_suffix = f",{video_spec['filter_suffix']}" if video_spec["filter_suffix"] else ""
         graph = (
             "[0:v]format=yuv420p,loop=loop=-1:size=1:start=0[bg];"
             f"[1:v]untile={cols}x{rows}[motion];"
             f"[bg][motion]overlay={region['x']}:{region['y']}:shortest=1,"
-            "crop=trunc(iw/2)*2:trunc(ih/2)*2"
+            f"crop=trunc(iw/2)*2:trunc(ih/2)*2{filter_suffix}"
         )
         proc = await asyncio.create_subprocess_exec(
-            encoder, "-nostdin", "-v", "error", "-filter_complex_threads", "2",
+            encoder, *video_spec["pre_input"], "-nostdin", "-v", "error", "-filter_complex_threads", "2",
             "-framerate", "20", "-i", "base.png", "-framerate", f"20/{batch}", "-i", "%d.png",
-            "-filter_complex", graph, "-frames:v", "60", "-c:v", "libx264", "-threads", "2",
-            "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "16", "-movflags", "+faststart", "-an", clip.name,
+            "-filter_complex", graph, "-frames:v", "60",
+            *_video_encode_args(video_spec, 16, threads=2),
+            "-movflags", "+faststart", "-an", clip.name,
             cwd=work, stderr=asyncio.subprocess.PIPE,
         )
         try:
@@ -647,7 +837,11 @@ def _line_geq_fac_expr(plan: dict, seg_start: float) -> str:
     return acc
 
 
-def _build_fast_segment_filter(plan: dict, seg: dict, work: Path, ft: int, x264_threads: int) -> list[str]:
+def _build_fast_segment_filter(
+    plan: dict, seg: dict, work: Path, ft: int, x264_threads: int,
+    filter_script_option: str = "-filter_complex_script",
+    video_encoder_spec: dict | None = None,
+) -> list[str]:
     """Build ffmpeg filter_complex for one segment from prebaked sprite assets (no Pillow)."""
     f0, f1 = seg["f0"], seg["f1"]
     w_idx = seg["w"]
@@ -891,18 +1085,20 @@ def _build_fast_segment_filter(plan: dict, seg: dict, work: Path, ft: int, x264_
             )
             state["last"] = out
 
-    parts.append(f"[{state['last']}]format=yuv420p,setpts=N/({fps}*TB)[vout]")
+    spec = video_encoder_spec or _video_encoder_spec("libx264")
+    filter_suffix = f",{spec['filter_suffix']}" if spec["filter_suffix"] else ""
+    parts.append(f"[{state['last']}]format=yuv420p,setpts=N/({fps}*TB){filter_suffix}[vout]")
     filter_file = f"fc-{w_idx}.txt"
     (work / filter_file).write_text(";".join(parts), encoding="utf-8")
     return [
         "-hide_banner", "-nostdin", "-y",
+        *spec["pre_input"],
         *input_args,
         # 滤镜链内的像素格式转换用 fast_bilinear：与默认 swscale 输出一致（交错基准 PSNR inf），整段合成快约 6%
         "-sws_flags", "fast_bilinear",
-        "-filter_complex_script", filter_file,
+        filter_script_option, filter_file,
         "-map", "[vout]", "-r", str(fps), "-frames:v", str(n_frames),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-        "-threads", str(x264_threads), "-x264-params", "rc-lookahead=10",
+        *_video_encode_args(spec, 20, threads=x264_threads, lookahead=True),
         "-movflags", "+faststart", f"seg-{w_idx:02d}.mp4",
     ]
 
@@ -1059,6 +1255,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             pass
 
         tier = _plan_fast_workers(frames)
+        video_spec = await _video_encoder(encoder, auto_hardware=int(tier["cores"]) <= 4)
 
         async def prepare_audio():
             af = audio_file
@@ -1077,7 +1274,13 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
                 return None
 
         audio_job = asyncio.create_task(prepare_audio())
-        active = min(int(tier["workers"]), frames)
+        filter_script_option = await _filter_script_option(encoder)
+        try:
+            env_w = float(os.environ.get("QQM_VIDEO_WORKERS") or 0)
+        except ValueError:
+            env_w = 0.0
+        hw_cap = int(tier["workers"]) if env_w >= 1 else int(video_spec.get("max_workers") or tier["workers"])
+        active = min(int(tier["workers"]), hw_cap, frames)
         seg_paths: list[Path] = []
         seg_tasks: list[asyncio.Task] = []
 
@@ -1113,7 +1316,8 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             if f1 <= f0:
                 continue
             args = _build_fast_segment_filter(
-                plan, {"w": w, "f0": f0, "f1": f1}, work, int(tier["ft"]), int(tier["x264Threads"])
+                plan, {"w": w, "f0": f0, "f1": f1}, work, int(tier["ft"]), int(tier["x264Threads"]),
+                filter_script_option, video_spec,
             )
             seg_paths.append(work / f"seg-{w:02d}.mp4")
             seg_tasks.append(asyncio.create_task(render_segment(args, seg_paths[-1])))

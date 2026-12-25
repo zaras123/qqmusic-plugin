@@ -347,11 +347,12 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             cur_source = await self._source_for(event)
             list_title = ("QQ音乐点歌结果" if cur_source in ("", "qq")
                           else f"{primary_provider.LABELS.get(cur_source, '当前音源')} 点歌结果")
-            await self._reply(event, f"正在搜索：{keyword}")
+            source_label = primary_provider.LABELS.get(cur_source, "当前音源") if cur_source not in ("", "qq") else "QQ音乐"
+            await self._reply(event, f"正在用 {source_label} 搜索「{keyword}」…")
             page_size = min(int(cfg.get("maxList") or 10), 20)
             lst = await self._search(event, keyword, size=page_size, fill=True)
             if not lst:
-                await self._reply(event, "没有搜到相关歌曲")
+                await self._reply(event, f"在{source_label}没有找到「{keyword}」，换个关键词试试吧")
                 return
             # 批量查各曲是否带 MV（一次 /song/info），只查 QQ 官方曲，不拿外源/本地 ID 白打请求
             try:

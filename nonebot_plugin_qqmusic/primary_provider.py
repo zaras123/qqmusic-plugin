@@ -42,12 +42,11 @@ def configured(cfg):
 def validate(plugin, source, *, charts=False):
     if source not in LABELS:
         raise api.ApiError("不支持该主音源")
-    # 主音源直接面向 API 能力开放，不再被隐藏的 unlockV2 或补充曲白名单拦截。
-    # 自建音乐（私有源）仍需显式加入 enabledSources。
+    # 主音源直接面向 API 能力开放，不依赖隐藏开关或补充曲白名单。
     if source == "subsonic" and source not in plugin._enabled_sources():
-        raise api.ApiError(f"{LABELS[source]}未启用，请先配置多平台音源")
+        raise api.ApiError("自建音乐源还没启用：请在配置面板的 enabledSources 里勾选「自建音乐」。")
     if source == "qq" and plugin._cfg().get("qqEnabled", True) is False:
-        raise api.ApiError("QQ音乐主音源未启用")
+        raise api.ApiError("QQ 音源当前已关闭，可在配置面板中重新开启")
     if charts and source == "subsonic":
         raise api.ApiError(
             "自建音乐服务器没有统一公共排行榜；请用 #qqm自建 专辑 / 随机 / 收藏"
@@ -73,7 +72,7 @@ async def switch(plugin, event, provider="", confirm=False):
             return {
                 "ok": True,
                 "provider": current or "legacy",
-                "label": LABELS.get(current, "兼容旧偏好（默认QQ音乐）"),
+                "label": LABELS.get(current, "QQ音乐（默认）"),
                 "available": LABELS,
                 "can_switch": bool(event.is_admin()),
             }
@@ -127,11 +126,11 @@ async def switch(plugin, event, provider="", confirm=False):
             "label": LABELS.get(source, "兼容旧偏好"),
             "message": "全局音源已更新，所有群聊/私聊默认请求跟随；原选曲引用保留渠道",
         }
-    except (api.ApiError, ValueError):
+    except (api.ApiError, ValueError) as exc:
         return {
             "ok": False,
             "code": "SOURCE_DISABLED",
-            "message": "音源未启用或配置无效，请检查插件配置",
+            "message": str(exc) or "音源不可用，请检查音源配置",
         }
 
 
