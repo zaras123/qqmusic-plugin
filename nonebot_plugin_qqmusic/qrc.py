@@ -7,8 +7,13 @@ from __future__ import annotations
 
 import base64
 import html
+import json
+import os
 import re
+import tempfile
+import time
 import zlib
+from pathlib import Path
 
 import aiohttp
 
@@ -155,20 +160,80 @@ _QRC_CACHE: dict[str, dict | None] = {}
 _QRC_CACHE_LIMIT = 24
 
 
-def clear_qrc_cache() -> None:
-    _QRC_CACHE.clear()
+def _cache_dir() -> Path:
+    # 放系统临时目录而不是插件目录：避免缓存随插件打包/上传/同步泄露
+    return Path(tempfile.gettempdir()) / "qqmusic-qrc"
 
 
-async def fetch_qrc(songmid: str, *, timeout: float = 2.6) -> dict | None:
-    """从 QQ 音乐公开接口获取 QRC 逐字歌词（无需登录 Cookie）。
+def _cache_ttl_ms() -> float:
+    try:
+        value = float(os.environ.get("QQM_QRC_CACHE_TTL_MS", ""))
+    except ValueError:
+        value = 7 * 24 * 60 * 60 * 1000
+    return max(0.0, value)
 
-    返回 {"rows", "enhanced", "trans_rows"}；失败/超时/无版权时返回 None。
-    """
-    mid = str(songmid or "").strip()
-    if not re.match(r"^[0-9A-Za-z]{8,}$", mid):
+
+def _read_disk_cache(mid: str, *, allow_stale: bool = False) -> dict | None:
+    try:
+        raw = json.loads((_cache_dir() / f"{mid}.json").read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("v") != 1 or not raw.get("rows"):
+            return None
+        stale = time.time() * 1000 - float(raw.get("at") or 0) > _cache_ttl_ms()
+        if stale and not allow_stale:
+            return None
+        value = {
+            "rows": raw["rows"],
+            "enhanced": True,
+            "trans_rows": raw.get("trans_rows"),
+        }
+        if not stale:
+            remember_qrc(mid, value)
+        return value
+    except Exception:  # noqa: BLE001
         return None
-    if mid in _QRC_CACHE:
-        return _QRC_CACHE[mid]
+
+
+def _write_disk_cache(mid: str, value: dict) -> None:
+    try:
+        cache_dir = _cache_dir()
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        target = cache_dir / f"{mid}.json"
+        tmp = cache_dir / f"{mid}.{os.getpid()}.tmp"
+        tmp.write_text(
+            json.dumps({"v": 1, "at": int(time.time() * 1000), "rows": value["rows"], "trans_rows": value.get("trans_rows")}),
+            encoding="utf-8",
+        )
+        os.replace(tmp, target)
+        entries = sorted(
+            (p for p in cache_dir.glob("*.json")),
+            key=lambda p: p.stat().st_mtime,
+        )
+        for old in entries[:max(0, len(entries) - 200)]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def remember_qrc(mid: str, value: dict | None) -> None:
+    if len(_QRC_CACHE) >= _QRC_CACHE_LIMIT:
+        _QRC_CACHE.pop(next(iter(_QRC_CACHE)), None)
+    _QRC_CACHE[mid] = value
+
+
+def clear_qrc_cache(*, disk: bool = False) -> None:
+    _QRC_CACHE.clear()
+    if disk:
+        try:
+            for p in _cache_dir().glob("*.json"):
+                p.unlink()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def _request_qrc(mid: str, timeout: float) -> dict | None:
     payload = {
         "comm": {"ct": 11, "cv": 1003006, "v": 1003006, "uin": "0"},
         "req": {
@@ -180,48 +245,70 @@ async def fetch_qrc(songmid: str, *, timeout: float = 2.6) -> dict | None:
             },
         },
     }
-    result = None
-    try:
-        client_timeout = aiohttp.ClientTimeout(total=timeout)
-        async with aiohttp.ClientSession(timeout=client_timeout) as session:
-            async with session.post(
-                "https://u.y.qq.com/cgi-bin/musicu.fcg",
-                json=payload,
-                headers={
-                    "Referer": "https://y.qq.com/",
-                    "User-Agent": (
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                        "(KHTML, like Gecko) Chrome/124 Safari/537.36"
-                    ),
-                },
-            ) as response:
-                if response.status != 200:
-                    return None
-                body = await response.json(content_type=None)
-        data = ((body or {}).get("req") or {}).get("data") or {}
-        raw = str(data.get("lyric") or "")
-        if not raw:
-            return None
-        if _HEX.match(raw) and len(raw) % 2 == 0:
-            raw = decrypt_qrc(raw)
-        if "LyricContent" not in raw and not re.search(r"\[\d+,\d+\]", raw):
-            return None
-        parsed = parse_qrc(raw)
-        if not parsed["rows"]:
-            return None
-        trans_raw = data.get("trans")
-        trans_rows = parse_trans_lrc(trans_raw)
-        if not trans_rows and isinstance(trans_raw, str) and _HEX.match(trans_raw) and len(trans_raw) % 2 == 0:
-            try:
-                trans = parse_qrc(decrypt_qrc(trans_raw))
-                if trans["rows"]:
-                    trans_rows = trans["rows"]
-            except Exception:  # noqa: BLE001
-                trans_rows = None
-        result = {**parsed, "trans_rows": trans_rows}
-    except Exception:  # noqa: BLE001
-        result = None
-    if len(_QRC_CACHE) >= _QRC_CACHE_LIMIT:
-        _QRC_CACHE.pop(next(iter(_QRC_CACHE)), None)
-    _QRC_CACHE[mid] = result
-    return result
+    client_timeout = aiohttp.ClientTimeout(total=timeout)
+    async with aiohttp.ClientSession(timeout=client_timeout) as session:
+        async with session.post(
+            "https://u.y.qq.com/cgi-bin/musicu.fcg",
+            json=payload,
+            headers={
+                "Referer": "https://y.qq.com/",
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                    "(KHTML, like Gecko) Chrome/124 Safari/537.36"
+                ),
+            },
+        ) as response:
+            if response.status != 200:
+                return None
+            body = await response.json(content_type=None)
+    data = ((body or {}).get("req") or {}).get("data") or {}
+    raw = str(data.get("lyric") or "")
+    if not raw:
+        return None
+    if _HEX.match(raw) and len(raw) % 2 == 0:
+        raw = decrypt_qrc(raw)
+    if "LyricContent" not in raw and not re.search(r"\[\d+,\d+\]", raw):
+        return None
+    parsed = parse_qrc(raw)
+    if not parsed["rows"]:
+        return None
+    trans_raw = data.get("trans")
+    trans_rows = parse_trans_lrc(trans_raw)
+    if not trans_rows and isinstance(trans_raw, str) and _HEX.match(trans_raw) and len(trans_raw) % 2 == 0:
+        try:
+            trans = parse_qrc(decrypt_qrc(trans_raw))
+            if trans["rows"]:
+                trans_rows = trans["rows"]
+        except Exception:  # noqa: BLE001
+            trans_rows = None
+    return {**parsed, "trans_rows": trans_rows}
+
+
+async def fetch_qrc(songmid: str, *, timeout: float = 2.6, retries: int = 1, disk_cache: bool = True) -> dict | None:
+    """从 QQ 音乐公开接口获取 QRC 逐字歌词（无需登录 Cookie）。
+
+    优先内存 → 落盘缓存（默认 7 天）→ 网络（失败重试一次）→ 过期缓存兜底。
+    返回 {"rows", "enhanced", "trans_rows"}；全部失败返回 None。
+    """
+    mid = str(songmid or "").strip()
+    if not re.match(r"^[0-9A-Za-z]{8,}$", mid):
+        return None
+    if mid in _QRC_CACHE:
+        return _QRC_CACHE[mid]
+    stale = None
+    if disk_cache:
+        fresh = _read_disk_cache(mid)
+        if fresh:
+            return fresh
+        stale = _read_disk_cache(mid, allow_stale=True)
+    for i in range(max(1, min(3, 1 + max(0, int(retries))))):
+        try:
+            value = await _request_qrc(mid, timeout if i == 0 else min(timeout, 1.8))
+            if value:
+                remember_qrc(mid, value)
+                if disk_cache:
+                    _write_disk_cache(mid, value)
+                return value
+        except Exception:  # noqa: BLE001
+            pass
+    return stale

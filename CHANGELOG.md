@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.13
+
+- 歌词视频默认 fast v2 管线：静态底图 `static_base.png` + 非活动行固定中值透明度 + 预烘焙「时间×列」亮度表 `mask_lut.png`（替代巨型 `geq` 嵌套 if 与 `blend=multiply`）+ 黑胶封面 1° 步进；预烘焙素材体积减半（42.84→21.35MB），预烘焙约快 20%，整曲渲染 22 核 28.1→26.4s、8 核 39.2→35.6s，峰值内存下降 6.6%~17%，画质 PSNR 33.5dB / SSIM 0.990。
+- 逐字同步加固：QRC 落盘缓存（系统临时目录、7 天 TTL、失败重试与过期缓存兜底），并支持 TTML / YRC / 增强 LRC 等自带字级时间歌词源；纯起音启发式对齐默认按置信度回退整行高亮，避免逐字跳动。`QQM_QRC_CACHE_TTL_MS=0` 可关闭落盘，`QQM_ACOUSTIC_WORD_CONF` 可调整声学逐字门槛。
+- 保留 `QQM_FAST_LEGACY=1` / `QQM_FAST_EXACT_STATE=1` / `QQM_FAST_ART_STEP` 回退与调优开关。
+
 ## v2.2.12
 
 - 按手机端实测反馈完善视频渲染调度：`QQM_VIDEO_WORKERS` 显式设置时不再被可用内存估算压回，并输出内存并发提示；新增 `QQM_VIDEO_MEM_RESERVE_MB`（默认 450）与 `QQM_VIDEO_WORKER_MEM_MB`（默认 800）可调。

@@ -156,6 +156,11 @@ OneBot V11：
 | `QQM_VIDEO_WORKER_MEM_MB` | `800` | 自动计算 worker 时按每个 worker 估算的内存 MB。 |
 | `QQM_VIDEO_CPUS` | 空 | 仅 Linux 真实大小核机器可选：如 `4-7`，通过 util-linux `taskset` 把 FFmpeg 绑定到指定 CPU；仅在 `cpu_capacity` 确认异构且 `taskset` 可用时生效，否则自动回退为普通启动。 |
 | `QQM_VIDEO_ENCODER` | `auto` | `auto` / `libx264` / 硬件编码器（`h264_nvenc`、`h264_qsv`、`h264_amf`、`h264_videotoolbox`、`h264_vaapi`），探测失败回退 libx264。 |
+| `QQM_FAST_LEGACY` | `0` | 设为 `1` 回退旧 `st_*.png` + `geq` 快速渲染管线。 |
+| `QQM_FAST_EXACT_STATE` | `0` | 设为 `1` 恢复逐 run 精确已唱/未唱透明度（画质更高、预烘焙更慢）。 |
+| `QQM_FAST_ART_STEP` | `1` | 黑胶封面精灵表角度步进（度），默认 `1`（360 格）。 |
+| `QQM_QRC_CACHE_TTL_MS` | `604800000` | QRC 逐字歌词落盘缓存有效期（毫秒），放系统临时目录；设为 `0` 关闭落盘。 |
+| `QQM_ACOUSTIC_WORD_CONF` | `0.5` | 纯起音逐字的可信度上限（低于前端 0.55 门槛时回退整行高亮）。 |
 | `QQM_CHROME_DISABLE_GPU` | 自动 | `1`/`0` 强制关闭/开启 Chromium GPU 合成（可用内存低于 3GB 时默认关闭）。 |
 
 ## 安装

@@ -991,13 +991,15 @@ def _build_fast_segment_filter(
         lines.append(f"file 'assets/{last_file}'")
         (work / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+    v2 = bool(plan.get("fastV2"))
     st_items, act_items = [], []
     for i, (a, b, act) in enumerate(runs):
         if b <= f0 or a >= f1:
             continue
-        st_items.append((max(a, f0), min(b, f1), f"st_{i:03d}.png"))
+        st_items.append((max(a, f0), min(b, f1), f"stband_{i:03d}.png" if v2 else f"st_{i:03d}.png"))
         act_items.append((max(a, f0), min(b, f1), f"la_{act}.png" if act >= 0 else "la_blank.png"))
-    write_concat(f"states-{w_idx}.txt", st_items)
+    if not v2 or plan.get("stBand"):
+        write_concat(f"states-{w_idx}.txt", st_items)
     write_concat(f"active-{w_idx}.txt", act_items)
 
     has_intro = f0 < int(plan["introFrames"])
@@ -1014,13 +1016,33 @@ def _build_fast_segment_filter(
     input_args = [
         "-filter_threads", str(ft), "-filter_complex_threads", str(ft),
         "-framerate", str(fps), "-i", "assets/flow_big.png",
-        "-f", "concat", "-safe", "0", "-i", f"states-{w_idx}.txt",
-        "-f", "concat", "-safe", "0", "-i", f"active-{w_idx}.txt",
     ]
-    next_input = [3]
+    next_input = [1]
+    if v2:
+        # concat + tpad=clone 复用同一帧引用；loop 滤镜会每帧 memcpy 8MB RGBA，实测慢 ~70%
+        static_list = f"static-{w_idx}.txt"
+        (work / static_list).write_text(
+            "ffconcat version 1.0\n"
+            "file 'assets/static_base.png'\n"
+            f"option framerate {fps}\n"
+            f"duration {_round6(seg_dur)}\n"
+            "file 'assets/static_base.png'\n",
+            encoding="utf-8",
+        )
+        input_args.extend(["-f", "concat", "-safe", "0", "-i", static_list])
+    else:
+        input_args.extend(["-f", "concat", "-safe", "0", "-i", f"states-{w_idx}.txt"])
+    next_input[0] += 1
+    input_args.extend(["-f", "concat", "-safe", "0", "-i", f"active-{w_idx}.txt"])
+    next_input[0] += 1
+    if v2 and plan.get("stBand"):
+        input_args.extend(["-f", "concat", "-safe", "0", "-i", f"states-{w_idx}.txt"])
+        next_input[0] += 1
+    intro_idx = -1
     if has_intro:
+        intro_idx = next_input[0]
+        next_input[0] += 1
         input_args.extend(["-f", "concat", "-safe", "0", "-i", f"intro-{w_idx}.txt"])
-        next_input = [4]
 
     def loop_in(file):
         input_args.extend(["-framerate", str(fps), "-i", f"assets/{file}"])
@@ -1048,9 +1070,24 @@ def _build_fast_segment_filter(
         f"x='{_num(fb['mx'])}+{_round6(fb['ax'])}*sin({ta}*{_round6(0.9 * tempo)})':"
         f"y='{_num(fb['my'])}+{_round6(fb['ay'])}*cos({ta}*{_round6(0.7 * tempo)})'[bg]"
     )
-    parts.append(f"[1:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},format=rgba,setpts=PTS-STARTPTS[ui]")
-    parts.append("[bg][ui]overlay=0:0:format=yuv420[v0]")
-    state = {"last": "v0", "seq": 0}
+    if v2:
+        parts.append(f"[1:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},format=rgba,setpts=PTS-STARTPTS[sb]")
+        parts.append("[bg][sb]overlay=0:0:format=yuv420[v0]")
+        if plan.get("stBand"):
+            parts.append(
+                f"[3:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},"
+                f"setpts=N/({fps}*TB),format=rgba[sband]"
+            )
+            parts.append(
+                f"[v0][sband]overlay={_num(plan['stBand']['x'])}:{_num(plan['stBand']['y'])}:format=yuv420[v0b]"
+            )
+            state = {"last": "v0b", "seq": 0}
+        else:
+            state = {"last": "v0", "seq": 0}
+    else:
+        parts.append(f"[1:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},format=rgba,setpts=PTS-STARTPTS[ui]")
+        parts.append("[bg][ui]overlay=0:0:format=yuv420[v0]")
+        state = {"last": "v0", "seq": 0}
 
     def tag(prefix):
         val = f"{prefix}{state['seq']}"
@@ -1132,12 +1169,24 @@ def _build_fast_segment_filter(
         psi = f"min({pl['count'] - 1},max(0,floor(({pulse}-0.97)/0.001+0.5)))"
         ov_sheet("p_play.png", pl, psi, pl["cw"] + 2, pl["ch"] + 2)
 
-    alpha_expr = _line_geq_fac_expr(plan, seg_start, f0, f1)
-    or_in, wf_in = loop_in("one_row.png"), loop_in("white_fill.png")
+    wf_in = loop_in("white_fill.png")
     parts.append(f"[2:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},setpts=N/({fps}*TB),format=rgba,alphaextract[act_a]")
-    parts.append(f"{or_in}loop=loop=-1:size=1,fps={fps},format=gray,geq=lum='255*({alpha_expr})'[fac1]")
-    parts.append(f"[fac1]scale={plan['MW']}:{plan['MH']}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[facm]")
-    parts.append("[act_a][facm]blend=all_mode=multiply[amix]")
+    if v2:
+        # 查表亮度 × 活动行字形 alpha：crop 取当前全局帧对应的 LUT 行，maskedmerge 整数混合替代 geq + float blend
+        lut_in = loop_in("mask_lut.png")
+        parts.append(
+            f"{lut_in}loop=loop=-1:size=1,fps={fps},crop={plan['MW']}:1:y='({nf})',"
+            f"scale={plan['MW']}:{plan['MH']}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[facm]"
+        )
+        # color=c=black 经 limited-range 转换后 Y=16，会整行透出 16/255 的浅灰白框；lut=y=0 强制全范围纯黑
+        parts.append(f"color=c=black:s={plan['MW']}x{plan['MH']}:r={fps},format=gray,lut=y=0[fz]")
+        parts.append("[fz][facm][act_a]maskedmerge[amix]")
+    else:
+        alpha_expr = _line_geq_fac_expr(plan, seg_start, f0, f1)
+        or_in = loop_in("one_row.png")
+        parts.append(f"{or_in}loop=loop=-1:size=1,fps={fps},format=gray,geq=lum='255*({alpha_expr})'[fac1]")
+        parts.append(f"[fac1]scale={plan['MW']}:{plan['MH']}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[facm]")
+        parts.append("[act_a][facm]blend=all_mode=multiply[amix]")
     parts.append(f"{wf_in}loop=loop=-1:size=1,fps={fps},format=rgb24,setpts=N/({fps}*TB)[wsrc]")
     parts.append("[wsrc][amix]alphamerge,format=rgba[actl]")
     oy_expr = "0"
@@ -1150,7 +1199,7 @@ def _build_fast_segment_filter(
     state["last"] = "vact"
 
     if has_intro:
-        parts.append(f"[3:v]tpad=stop_mode=clone:stop_duration={seg_dur + 2:.2f},fps={fps}[introl]")
+        parts.append(f"[{intro_idx}:v]tpad=stop_mode=clone:stop_duration={seg_dur + 2:.2f},fps={fps}[introl]")
         parts.append(
             f"[{state['last']}][introl]overlay={_num(ev_map['intro'][0])}:{_num(ev_map['intro'][1])}:"
             f"enable='lt({ta},{_round6(intro_d)})':format=yuv420[d0]"
@@ -1168,7 +1217,7 @@ def _build_fast_segment_filter(
         sc = plan["vinyl"]["conic"]
         ov_sheet("p_conic.png", sc, f"min({sc['count'] - 1},max(0,floor(({groove}-3)/0.25+0.5)))", sc["cw"] + 2, sc["ch"] + 2, gte)
         sa = plan["vinyl"]["art"]
-        ov_sheet("p_art.png", sa, f"mod(floor(({spin})/0.5+0.5),{sa['count']})", sa["cw"] + 2, sa["ch"] + 2, gte)
+        ov_sheet("p_art.png", sa, f"mod(floor(({spin})/{_num(sa.get('step') or 0.5)}+0.5),{sa['count']})", sa["cw"] + 2, sa["ch"] + 2, gte)
         sa2 = plan["vinyl"]["arm"]
         settle_a = min_ease(f"({ta}-{_round6(intro_d)})/0.35")
         uu = f"({ta}/{_round6(dur)})"
@@ -1228,6 +1277,10 @@ def _build_fast_segment_filter(
 async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None = None):
     """纯 ffmpeg 快速歌词视频：预烘焙精灵素材 -> 空白页释放 DOM -> ffmpeg 合成编码 + AAC 混流。"""
     extra = extra or {}
+    # 默认 fast v2：静态底图 + 中值固定透明度 + mask_lut + 1° 封面
+    # QQM_FAST_LEGACY=1 回退旧 st_/geq 路径；QQM_FAST_EXACT_STATE=1 恢复逐 run 精确透明度
+    fast_v2 = os.environ.get("QQM_FAST_LEGACY") != "1"
+    fast_v2_fixed = fast_v2 and os.environ.get("QQM_FAST_EXACT_STATE") != "1"
     try:
         env_fps = int(os.environ.get("QQM_VIDEO_FPS") or 0)
     except ValueError:
@@ -1338,7 +1391,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             high_memory = (_available_memory_mb() or 0) >= 6144
         begin_info = await page.evaluate("(opts) => window.qqmPrebakeBegin(opts)", {
             **timeline, "duration": duration, "frames": frames, "fps": fps,
-            "highMemory": high_memory,
+            "highMemory": high_memory, "fastV2": fast_v2, "fastV2Fixed": fast_v2_fixed,
         })
         for job in (begin_info.get("jobs") or []):
             chunk = 0
@@ -1379,7 +1432,10 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
                 "bg_base.png", "lyric_sheet.png", "overlay.png", "p_conic.png", "p_arm.png"
             ) or f.name.startswith("chunk_"):
                 canvas_inputs[f.name] = base64.b64encode(f.read_bytes()).decode("ascii")
-        plan = await page.evaluate("(m) => window.qqmPrebakePhase2(m)", canvas_inputs)
+        plan = await page.evaluate(
+            "([m, opts]) => window.qqmPrebakePhase2(m, opts)",
+            [canvas_inputs, {"fastV2": fast_v2, "fastV2Fixed": fast_v2_fixed}],
+        )
         if not isinstance(plan, dict) or not plan.get("ok"):
             raise RuntimeError("预烘焙未生成合成计划")
         (work / "plan.json").write_text(json.dumps(plan), encoding="utf-8")

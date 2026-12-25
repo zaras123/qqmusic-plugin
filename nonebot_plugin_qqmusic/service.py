@@ -660,6 +660,14 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                         for row in meta["rows"]
                     ]
                     trans_rows = meta.get("trans_rows")
+                elif raw:
+                    # QRC 不可用时直接消费自带字级时间的歌词源（TTML / YRC / 增强 LRC），
+                    # 避免明明有逐字时间却退化成整行高亮
+                    from .lyric_sources import parse_word_level_lyric, rows_to_words
+                    src = parse_word_level_lyric(raw)
+                    if src["enhanced"]:
+                        text = "\n".join(r["text"] for r in src["rows"])
+                        words = rows_to_words(src["rows"])
                 if not text:
                     rows = []
                     for page in pages:
