@@ -58,7 +58,7 @@
       "apple",
       "subsonic"
     ],
-    "hint": "#qqm源：主人设置全局音源，支持QQ/网易云/酷狗/B站/汽水/酷我/咪咕/YouTube/Apple/Navidrome。其他音源需配置 enabledSources；服务器凭据仅在配套API配置。"
+    "hint": "#qqm源：主人设置全局主音源（QQ/网易云/酷狗等直接可用，无需开启隐藏开关）；其他音源与排行榜以 API 支持为准。"
   },
   "extraSources": {
     "type": "bool",
@@ -354,9 +354,9 @@
   },
   "enabledSources": {
     "type": "list",
-    "description": "第三方音源 ID",
+    "description": "跨源补充曲与 MCP 显式调用的第三方音源白名单（主音源点歌不受此列表限制）",
     "default": [],
-    "hint": "可选：netease、kuwo、bilibili、kugou、qishui、migu、youtube、apple、jiosaavn、audius、subsonic（Navidrome/OpenSubsonic）"
+    "hint": "可选：netease、kuwo、bilibili、kugou、qishui、migu、youtube、apple、subsonic。填入后立即生效，无需开启隐藏开关。"
   },
   "defaultPickSong": {
     "type": "bool",

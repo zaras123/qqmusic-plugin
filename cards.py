@@ -53,6 +53,10 @@ def _source_tag_fields(song: dict) -> dict:
         tag = f"本地库{extra_label}" + (
             f" · {song.get('quality')}" if song.get("quality") else ""
         )
+    elif song.get("channelKind") == "platform":
+        source_label = str(song.get("sourceLabel") or label or source or "音源")
+        tag = source_label + (f" · {song.get('quality')}" if song.get("quality") else "")
+        short = source_label
     elif external:
         source_label = str(song.get("sourceLabel") or label or source or "填充")
         tag = f"填充 · {source_label}" + (
@@ -157,16 +161,19 @@ def format_song_list(lst: list, title: str) -> str:
     return "\n".join(lines)
 
 
-def format_list_text(lst: list) -> str:
+def format_list_text(lst: list, title: str = "QQ音乐点歌结果") -> str:
     lines = []
+    local_n = sum(1 for s in lst if s.get("local"))
     for i, s in enumerate(lst):
         pay = " [付费]" if s.get("payplay") else ""
         mv = " 🎬" if s.get("mvVid") else ""
         dur = f" ({s['duration']})" if s.get("duration") else ""
         singer = s.get("singerName") or s.get("singer") or ""
-        lines.append(f"{i + 1}. {s.get('songName', '')} - {singer}{pay}{mv}{dur}")
+        tag = _source_tag_fields(s)["sourceTag"]
+        lines.append(f"{i + 1}. {s.get('songName', '')} - {singer} [{tag}]{pay}{mv}{dur}")
     return (
-        "♫ QQ音乐点歌结果（#qqm听序号 或 #听序号；🎬=有MV，可 #qqmMV 播放 序号）\n"
+        f"♫ {title}（#qqm听序号 或 #听序号；🎬=有MV，可 #qqmMV 播放 序号）\n"
+        f"（本地库 {local_n} 条 · 共 {len(lst)} 首，按序号点播）\n"
         + "\n".join(lines)
     )
 
@@ -329,9 +336,9 @@ def build_list_card_data(
             "local" if s.get("local") else ("fill" if source and source.lower() != "qq" else "official")
         )
         key = (
-            f"local:{source or 'library'}"
+            "local"
             if kind == "local"
-            else (source or "fill") if kind == "fill" else "qq"
+            else (source or "platform") if kind == "platform" else (source or "fill") if kind == "fill" else "qq"
         )
         label, short, color, _q = _platform(source if kind != "official" else "qq")
         local_label = str(s.get("sourceLabel") or "")
@@ -343,7 +350,7 @@ def build_list_card_data(
         shown = (
             f"本地{local_extra}"
             if kind == "local"
-            else f"填充 · {s.get('sourceLabel') or label or '三方'}"
+            else (s.get('sourceLabel') or label or source) if kind == "platform" else f"补充 · {s.get('sourceLabel') or label or '三方'}"
             if kind == "fill"
             else "QQ官方"
         )

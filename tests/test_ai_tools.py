@@ -61,7 +61,7 @@ class AIToolTests(unittest.IsolatedAsyncioTestCase):
         result = await self.search(source="网易云")
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["songs"][0]["source"], "netease")
-        self.assertEqual(self.calls[-1][2]["source"], "netease")
+        self.assertEqual(next(c for c in reversed(self.calls) if c[1] == "/search")[2]["source"], "netease")
 
     async def test_local_search_requires_token_and_enabled_switch(self):
         self.config.update(apiToken="", localLibrary=True)
