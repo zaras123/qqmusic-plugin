@@ -11,19 +11,20 @@ export function providerId(value) {
 }
 export function validateProvider(cfg, source) {
     if (!PROVIDER_LABELS[source])
-        throw new Error('不支持该主音源');
+        throw new Error('暂不支持这个音源');
     if (source === 'qq' && !qqSourceEnabled(cfg))
-        throw new Error('QQ音乐主音源未启用');
-    if (source !== 'qq' && !platformEnabled(cfg, source))
-        throw new Error(`${PROVIDER_LABELS[source]}已停用，请检查平台音源开关`);
+        throw new Error('QQ 音源当前已关闭，可在配置面板中重新开启');
+    if (source !== 'qq' && !platformEnabled(cfg, source)) {
+        throw new Error(`${PROVIDER_LABELS[source]} 已停用，可在配置面板的「音源平台」里重新启用`);
+    }
     return source;
 }
 export function configuredProvider(cfg) {
-    if (!cfg.primaryProvider)
+    if (!cfg?.primaryProvider)
         return '';
     const source = providerId(cfg.primaryProvider);
     if (!source)
-        throw new Error('主音源配置无效');
+        throw new Error('主音源配置无法识别，请在配置面板里重新选择');
     return validateProvider(cfg, source);
 }
 export async function currentSourceOf(e, cfg) {
@@ -43,7 +44,7 @@ export async function effectiveProvider(e, cfg, explicit = '') {
     if (explicit) {
         const source = providerId(explicit);
         if (!source)
-            throw new Error('不支持该主音源');
+            throw new Error('暂不支持这个音源');
         return validateProvider(cfg, source);
     }
     return configuredProvider(cfg) || (await currentSourceOf(e, cfg))?.p.id || 'qq';
@@ -52,14 +53,14 @@ export async function switchProvider(e, cfg, provider = '', confirm = false, sav
     try {
         const current = providerId(cfg.primaryProvider);
         if (!provider)
-            return { ok: true, provider: current || 'legacy', label: PROVIDER_LABELS[current] || '兼容旧偏好（默认QQ音乐）', available: PROVIDER_LABELS, can_switch: e.isMaster === true };
+            return { ok: true, provider: current || 'legacy', label: PROVIDER_LABELS[current] || '默认（QQ音乐）', available: PROVIDER_LABELS, can_switch: e.isMaster === true };
         if (e.isMaster !== true)
-            return { ok: false, code: 'FORBIDDEN', message: '仅主人可切换全局音源' };
+            return { ok: false, code: 'FORBIDDEN', message: '只有机器人主人可以切换全局默认音源' };
         if (confirm !== true)
-            return { ok: false, code: 'CONFIRM_REQUIRED', message: '切换影响所有群私聊，需要主人明确要求并确认' };
+            return { ok: false, code: 'CONFIRM_REQUIRED', message: '这个设置会对所有群和私聊生效，需要主人确认后再切换' };
         const value = String(provider).trim(), source = /^(兼容|legacy)$/i.test(value) ? '' : /^(默认|恢复|重置)$/i.test(value) ? 'qq' : providerId(value);
         if (!source && !/^(兼容|legacy)$/i.test(value))
-            return { ok: false, code: 'INVALID_SOURCE', message: '支持：' + choices };
+            return { ok: false, code: 'INVALID_SOURCE', message: '可选音源：' + choices };
         if (source)
             validateProvider(cfg, source);
         const old = cfg.primaryProvider, existed = Object.hasOwn(cfg, 'primaryProvider');
@@ -71,18 +72,18 @@ export async function switchProvider(e, cfg, provider = '', confirm = false, sav
                 cfg.primaryProvider = old;
             else
                 delete cfg.primaryProvider;
-            return { ok: false, code: 'SAVE_FAILED', message: '配置保存失败，未切换音源' };
+            return { ok: false, code: 'SAVE_FAILED', message: '配置保存失败，已保持原音源不变' };
         }
-        return { ok: true, changed: current !== source, provider: source || 'legacy', label: PROVIDER_LABELS[source] || '兼容旧偏好', message: '全局音源已更新；原选曲引用保留渠道' };
+        return { ok: true, changed: current !== source, provider: source || 'legacy', label: PROVIDER_LABELS[source] || '兼容旧偏好', message: '全局默认音源已更新，点歌与播放会跟随这个音源' };
     }
-    catch {
-        return { ok: false, code: 'SOURCE_DISABLED', message: '音源未启用或配置无效，请检查插件配置' };
+    catch (err) {
+        return { ok: false, code: 'SOURCE_DISABLED', message: err?.message || '切换失败，请检查音源配置' };
     }
 }
 export async function primaryProviderCommand(e, cfg, save) {
     const arg = String(String(e.msg || '').match(RE_PRIMARY)?.[1] || '').trim();
     const result = await switchProvider(e, cfg, arg, true, save);
-    await e.reply(result.ok ? `${arg ? '已切换全局音源' : '当前全局音源'}：${result.label}\n#qqm源 ${choices}；#qqm源 兼容 恢复旧偏好` : result.message);
+    await e.reply(result.ok ? `${arg ? '已切换全局默认音源' : '当前全局默认音源'}：${result.label}\n可切换：${choices}\n（发送 #qqm源 默认 切回 QQ 音乐）` : result.message);
     return true;
 }
 //# sourceMappingURL=primary-provider.js.map

@@ -1,4 +1,5 @@
 import { pluginPath } from './path.js';
+import { selectVideoEncoder, videoEncoderOutputArgs } from './motion-video.js';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -53,6 +54,7 @@ export async function animatePhoto(page, el, still) {
     const deadline = Date.now() + 20000;
     const exe = await findEncoder();
     const cwd = await mkdtemp(path.join(tmpdir(), 'qqm-motion-'));
+    const videoEncoder = await selectVideoEncoder(exe);
     try {
         await page.setViewport({ ...page.viewport(), deviceScaleFactor: 1 });
         const script = await readFile(path.join(pluginPath, 'resources/shared/media-motion.js'), 'utf8');
@@ -86,14 +88,16 @@ export async function animatePhoto(page, el, still) {
         finally {
             await client.detach();
         }
+        const filterSuffix = videoEncoder.filterSuffix ? `,${videoEncoder.filterSuffix}` : '';
         const graph = '[0:v]format=yuv420p,loop=loop=-1:size=1:start=0[bg];' +
             `[1:v]untile=${cols}x${rows}[motion];[bg][motion]overlay=${x}:${y}:shortest=1,` +
-            'crop=trunc(iw/2)*2:trunc(ih/2)*2';
+            `crop=trunc(iw/2)*2:trunc(ih/2)*2${filterSuffix}`;
         await run(exe, [
+            ...videoEncoder.preInputArgs,
             '-nostdin', '-v', 'error', '-filter_complex_threads', '2',
             '-framerate', '20', '-i', 'base.png', '-framerate', '20/' + batch, '-i', '%d.png',
-            '-filter_complex', graph, '-frames:v', '60', '-c:v', 'libx264', '-threads', '2',
-            '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-crf', '16', '-movflags', '+faststart', '-an', 'motion.mp4',
+            '-filter_complex', graph, '-frames:v', '60',
+            ...videoEncoderOutputArgs(videoEncoder, 16, { threads: 2 }), '-movflags', '+faststart', '-an', 'motion.mp4',
         ], { cwd, windowsHide: true, timeout: Math.max(1, deadline - Date.now()) });
         return packMotionPhoto(still, await readFile(path.join(cwd, 'motion.mp4')));
     }

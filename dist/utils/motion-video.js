@@ -60,6 +60,30 @@ function availableMemoryMb() {
     }
 }
 let cachedEncoder;
+const filterScriptOptions = new Map();
+const encoderListings = new Map();
+const videoEncoderCache = new Map();
+/**
+ * FFmpeg 9.0 移除了 -filter_complex_script，改用通用的 -/filter_complex 从文件读取。
+ * 老版本（如 6.0）仍只认旧参数；按当前编码器探测一次并缓存，兼容新旧 FFmpeg。
+ */
+async function filterScriptOptionFor(exe) {
+    if (filterScriptOptions.has(exe))
+        return filterScriptOptions.get(exe);
+    let option = '-filter_complex_script';
+    try {
+        const { stdout = '', stderr = '' } = await run(exe, ['-hide_banner', '-h', 'full'], {
+            windowsHide: true, timeout: 3000, maxBuffer: 4 * 1024 * 1024,
+        });
+        if (!`${stdout}\n${stderr}`.includes('filter_complex_script'))
+            option = '-/filter_complex';
+    }
+    catch {
+        /* 探测失败保持旧参数，让实际编码报错并走既有回退链路 */
+    }
+    filterScriptOptions.set(exe, option);
+    return option;
+}
 export async function findEncoder() {
     if (cachedEncoder)
         return cachedEncoder;
@@ -80,6 +104,7 @@ export async function findEncoder() {
         seen.add(exe);
         try {
             const { stdout } = await run(exe, ['-hide_banner', '-encoders'], { windowsHide: true, timeout: 2000 });
+            encoderListings.set(exe, stdout);
             if (stdout.includes(' libx264 ')) {
                 cachedEncoder = exe;
                 return exe;
@@ -90,6 +115,159 @@ export async function findEncoder() {
         }
     }
     throw new Error('需要支持 libx264 的 FFmpeg');
+}
+function findVaapiDevice() {
+    if (process.env.QQM_VAAPI_DEVICE)
+        return process.env.QQM_VAAPI_DEVICE;
+    if (process.platform !== 'linux')
+        return '';
+    for (let i = 128; i < 140; i++) {
+        const device = `/dev/dri/renderD${i}`;
+        if (fs.existsSync(device))
+            return device;
+    }
+    return '';
+}
+function videoEncoderSpec(id) {
+    if (id === 'libx264') {
+        return {
+            id, hardware: false, preInputArgs: [], filterSuffix: '',
+            baseArgs: ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p'],
+            rateArgs: (crf) => ['-crf', String(crf)],
+        };
+    }
+    if (id === 'h264_nvenc') {
+        return {
+            id, hardware: true, maxWorkers: 3, preInputArgs: [], filterSuffix: '',
+            baseArgs: ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-rc', 'vbr', '-pix_fmt', 'yuv420p', '-b:v', '0'],
+            rateArgs: (crf) => ['-cq', String(Number(crf) + 2)],
+        };
+    }
+    if (id === 'h264_qsv') {
+        return {
+            id, hardware: true, maxWorkers: 2, preInputArgs: [], filterSuffix: 'format=nv12',
+            baseArgs: ['-c:v', 'h264_qsv', '-preset', 'veryfast'],
+            rateArgs: (crf) => ['-global_quality', String(crf)],
+        };
+    }
+    if (id === 'h264_amf') {
+        return {
+            id, hardware: true, maxWorkers: 2, preInputArgs: [], filterSuffix: '',
+            baseArgs: ['-c:v', 'h264_amf', '-quality', 'balanced', '-rc', 'cqp', '-pix_fmt', 'yuv420p'],
+            rateArgs: (crf) => {
+                const q = String(crf);
+                return ['-qp_i', q, '-qp_p', q, '-qp_b', q];
+            },
+        };
+    }
+    if (id === 'h264_videotoolbox') {
+        return {
+            id, hardware: true, maxWorkers: 4, preInputArgs: [], filterSuffix: '',
+            baseArgs: ['-c:v', 'h264_videotoolbox', '-allow_sw', '0', '-pix_fmt', 'yuv420p'],
+            rateArgs: (crf) => ['-q:v', String(Math.max(1, Math.min(100, Math.round(100 - Number(crf) * 1.65))))],
+        };
+    }
+    if (id === 'h264_vaapi') {
+        const device = findVaapiDevice();
+        if (!device)
+            return null;
+        return {
+            id, hardware: true, maxWorkers: 2, preInputArgs: ['-vaapi_device', device], filterSuffix: 'format=nv12,hwupload',
+            baseArgs: ['-c:v', 'h264_vaapi'],
+            rateArgs: (crf) => ['-qp', String(crf)],
+        };
+    }
+    return null;
+}
+const defaultVideoEncoder = videoEncoderSpec('libx264');
+export function videoEncoderOutputArgs(spec, crf, { threads = 0, lookahead = false } = {}) {
+    const args = [...spec.baseArgs, ...spec.rateArgs(crf)];
+    if (!spec.hardware) {
+        if (threads > 0)
+            args.push('-threads', String(threads));
+        if (lookahead)
+            args.push('-x264-params', 'rc-lookahead=10');
+    }
+    return args;
+}
+async function hasEncoder(exe, name) {
+    let listing = encoderListings.get(exe);
+    if (!listing) {
+        try {
+            const { stdout = '' } = await run(exe, ['-hide_banner', '-encoders'], { windowsHide: true, timeout: 2000 });
+            listing = stdout;
+            encoderListings.set(exe, listing);
+        }
+        catch {
+            return false;
+        }
+    }
+    return listing.split(/\s+/).includes(name);
+}
+async function probeVideoEncoder(exe, spec) {
+    if (!await hasEncoder(exe, spec.id))
+        return false;
+    const args = [
+        '-hide_banner', '-nostdin', '-v', 'error',
+        ...spec.preInputArgs,
+        '-f', 'lavfi', '-i', 'color=c=black:s=256x256:r=20:d=0.3',
+        '-frames:v', '4',
+    ];
+    if (spec.filterSuffix)
+        args.push('-vf', spec.filterSuffix);
+    args.push(...videoEncoderOutputArgs(spec, 20), '-f', 'null', '-');
+    try {
+        await run(exe, args, { windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024 });
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+function hardwareEncoderCandidates() {
+    if (process.platform === 'win32')
+        return ['h264_nvenc', 'h264_qsv', 'h264_amf'];
+    if (process.platform === 'darwin')
+        return ['h264_videotoolbox'];
+    if (process.platform === 'linux')
+        return ['h264_nvenc', 'h264_qsv', 'h264_vaapi'];
+    return ['h264_nvenc', 'h264_vaapi'];
+}
+/** 选择 H.264 编码器：优先当前平台可用的硬件编码，失败/不可用时回退 libx264。 */
+export async function selectVideoEncoder(exe, { autoHardware = true } = {}) {
+    const raw = String(process.env.QQM_VIDEO_ENCODER || 'auto').trim().toLowerCase();
+    const isAuto = raw === 'auto' || raw === 'default';
+    const cacheKey = `${exe}\0${raw}\0${isAuto ? (autoHardware ? '1' : '0') : ''}`;
+    if (videoEncoderCache.has(cacheKey))
+        return videoEncoderCache.get(cacheKey);
+    const aliases = {
+        auto: '', '': '', default: '', software: 'libx264', cpu: 'libx264', libx264: 'libx264', x264: 'libx264',
+        off: 'libx264', none: 'libx264', '0': 'libx264', false: 'libx264',
+        nvenc: 'h264_nvenc', qsv: 'h264_qsv', amf: 'h264_amf',
+        videotoolbox: 'h264_videotoolbox', vt: 'h264_videotoolbox', vaapi: 'h264_vaapi',
+    };
+    const requested = Object.prototype.hasOwnProperty.call(aliases, raw) ? aliases[raw] : raw;
+    let chosen = defaultVideoEncoder;
+    if (requested) {
+        const spec = videoEncoderSpec(requested);
+        if (spec && (requested === 'libx264' || await probeVideoEncoder(exe, spec))) {
+            chosen = spec;
+        }
+        else {
+            console.warn(`[qqmusic] 视频编码器 ${requested} 不可用，回退 libx264`);
+        }
+    }
+    else if (autoHardware) {
+        for (const name of hardwareEncoderCandidates()) {
+            const spec = videoEncoderSpec(name);
+            if (spec && await probeVideoEncoder(exe, spec)) {
+                chosen = spec;
+                break;
+            }
+        }
+    }
+    videoEncoderCache.set(cacheKey, chosen);
+    return chosen;
 }
 function toNumber(value) {
     if (value === null || value === undefined || value === '')
@@ -358,8 +536,7 @@ function startLyricEncoder(encoder, fps, duration, audio, target) {
         '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0',
         ...audio.args,
         '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-        '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast',
-        '-pix_fmt', 'yuv420p', '-crf', '20', '-t', String(duration),
+        ...videoEncoderOutputArgs(defaultVideoEncoder, 20, { threads: 2 }), '-t', String(duration),
         '-movflags', '+faststart', target,
     ];
     const proc = spawn(encoder, args, { windowsHide: true });
@@ -851,18 +1028,20 @@ function buildFastSegmentFilter(plan, seg, opts) {
             last = out;
         }
     }
-    P.push(`[${last}]format=yuv420p,setpts=N/(${FPS}*TB)[vout]`);
+    const venc = opts.videoEncoder || defaultVideoEncoder;
+    const filterSuffix = venc.filterSuffix ? `,${venc.filterSuffix}` : '';
+    P.push(`[${last}]format=yuv420p,setpts=N/(${FPS}*TB)${filterSuffix}[vout]`);
     const filterFile = `fc-${seg.w}.txt`;
     fs.writeFileSync(path.join(workDir, filterFile), P.join(';'), 'utf8');
     const args = [
         '-hide_banner', '-nostdin', '-y',
+        ...venc.preInputArgs,
         ...inputArgs,
         // 滤镜链内的像素格式转换用 fast_bilinear：与默认 swscale 输出一致（交错基准 PSNR inf），整段合成快约 6%
         '-sws_flags', 'fast_bilinear',
-        '-filter_complex_script', filterFile,
+        opts.filterScriptOption || '-filter_complex_script', filterFile,
         '-map', '[vout]', '-r', String(FPS), '-frames:v', String(nFrames),
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-        '-threads', String(opts.x264Threads), '-x264-params', 'rc-lookahead=10',
+        ...videoEncoderOutputArgs(venc, 20, { threads: opts.x264Threads, lookahead: true }),
         '-movflags', '+faststart', `seg-${String(seg.w).padStart(2, '0')}.mp4`,
     ];
     return args;
@@ -983,7 +1162,6 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         const frames = plan.frames;
         const duration = frames / fps;
         const tier = planFastWorkers(frames);
-        onStage?.('tier', tier);
         // 音频后台预编码（AAC 完成后混流只需 copy）
         audioJob = (async () => {
             let audioInfo = data?.videoAudio;
@@ -1007,7 +1185,11 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
             ], { cwd: workDir, deadline });
             return out;
         })().catch(() => null); // async-ok: async IIFE 返回 Promise
-        const active = Math.min(tier.workers, frames);
+        const filterScriptOption = await filterScriptOptionFor(encoder);
+        const videoEncoder = await selectVideoEncoder(encoder, { autoHardware: tier.cores <= 4 });
+        const hardwareCap = Number(process.env.QQM_VIDEO_WORKERS) > 0 ? tier.workers : (videoEncoder.maxWorkers || tier.workers);
+        const active = Math.min(tier.workers, hardwareCap, frames);
+        onStage?.('tier', { ...tier, workers: active, videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware });
         const tasks = [];
         const segments = [];
         for (let w = 0; w < active; w++) {
@@ -1015,7 +1197,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
             const f1 = Math.floor((frames * (w + 1)) / active);
             if (f1 <= f0)
                 continue;
-            const args = buildFastSegmentFilter(plan, { w, f0, f1, workDir }, tier);
+            const args = buildFastSegmentFilter(plan, { w, f0, f1, workDir }, { ...tier, filterScriptOption, videoEncoder });
             segments.push(path.join(workDir, `seg-${String(w).padStart(2, '0')}.mp4`));
             tasks.push((async () => {
                 const proc = spawn(encoder, args, { cwd: workDir, windowsHide: true });
@@ -1308,6 +1490,7 @@ export async function recordLyricVideoBrowser(page, target, data = {}, { launchW
 /** 列表/详情卡：用共享 media-motion.js 图集驱动唱片/磁带开合与旋转，编码为约 3 秒 MP4。 */
 export async function recordMotionVideo(page, target, data = {}) {
     const encoder = await findEncoder();
+    const videoEncoder = await selectVideoEncoder(encoder);
     const deadline = Date.now() + 60000;
     const cwd = await mkdtemp(path.join(tmpdir(), 'qqm-motion-video-'));
     let client = null;
@@ -1345,16 +1528,18 @@ export async function recordMotionVideo(page, target, data = {}) {
             await page.evaluate((offset) => window.qqmBatch(offset), i * batch);
             await capture(area, `${i}.png`);
         }
+        const filterSuffix = videoEncoder.filterSuffix ? `,${videoEncoder.filterSuffix}` : '';
         const graph = '[0:v]format=yuv420p,loop=loop=-1:size=1:start=0[bg];' +
             `[1:v]untile=${cols}x${rows}[motion];[bg][motion]overlay=${x}:${y}:shortest=1,` +
-            'crop=trunc(iw/2)*2:trunc(ih/2)*2[vout]';
+            `crop=trunc(iw/2)*2:trunc(ih/2)*2${filterSuffix}[vout]`;
         const audio = audioInputArgs(data?.videoAudio, 3, '[vout]');
         await run(encoder, [
+            ...videoEncoder.preInputArgs,
             '-nostdin', '-v', 'error', '-filter_complex_threads', '2',
             '-framerate', '20', '-i', 'base.png', '-framerate', '20/' + batch, '-i', '%d.png',
             ...audio.args,
-            '-filter_complex', graph, '-frames:v', '60', '-c:v', 'libx264', '-threads', '2',
-            '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-crf', '16', '-t', '3',
+            '-filter_complex', graph, '-frames:v', '60',
+            ...videoEncoderOutputArgs(videoEncoder, 16, { threads: 2 }), '-t', '3',
             '-movflags', '+faststart', target,
         ], { cwd, windowsHide: true, timeout: Math.max(1000, deadline - Date.now()) });
         if (!fs.existsSync(target) || !fs.statSync(target).size)

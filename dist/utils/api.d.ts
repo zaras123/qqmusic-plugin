@@ -70,6 +70,13 @@ export declare function buildSongFileUrl({ url, filename, ekey, vkey, userKey, l
     userKey?: string;
     vkey?: string;
 }): string;
+/** API 侧代传下载地址（自带 token / userKey，用于外源 CDN 403 或绑定出口 IP 时兜底） */
+export declare function buildSongRelayUrl(songmid: any, { quality, userKey }?: {
+    quality?: string;
+    userKey?: string;
+}): string;
+/** 下载目标指向本插件配置的 API 时附带鉴权头（防止 query token 缺失或被反代剥离） */
+export declare function apiAuthHeadersFor(url?: string): {};
 /**
  * 登录续期状态的用户可见提示（导出以便单测）
  *
@@ -105,12 +112,13 @@ export declare function searchPlatformSongs(keyword: any, platform: any, { pageS
     pageSize?: number;
     userKey?: string;
 }): Promise<{
-    list: any[];
     source: any;
     label: string;
     unavailable: string;
     tried: any[];
     error: any;
+    note: string;
+    list: any[];
 } | {
     source: any;
     error: string;
@@ -132,11 +140,12 @@ export declare function searchMultiSongs(keyword: any, sources: any, { pageSize,
     pageSize?: number;
     userKey?: string;
 }): Promise<{
-    list: any[];
     sources: any[];
     unavailable: string;
     tried: any[];
     error: any;
+    note: string;
+    list: any[];
 } | {
     error: string;
     list: any[];
@@ -213,6 +222,8 @@ export declare function libraryItemPlay(id: any, { userKey }?: {
     qualityLabel: string;
     external: boolean;
     url: string;
+    relayUrl: any;
+    downloadHeaders: any;
     file: any;
     domain: any;
     purl: any;
@@ -273,6 +284,8 @@ export declare function songUrl(songmid: any, { type, quality, fallback, mediaId
     qualityLabel: string;
     external: boolean;
     url: string;
+    relayUrl: any;
+    downloadHeaders: any;
     file: any;
     domain: any;
     purl: any;

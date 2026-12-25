@@ -42,8 +42,9 @@ export function qualityCommand(msg, cfg) {
   const match = String(msg).trim().match(RE_QUALITY)
   if (!match) return null
   const p = platformOf(match[1] || cfg.primaryProvider || 'qq')
-  if (!p || (!p.own && !platformEnabled(cfg, p.id))) {
-    return { message: '平台未启用，请检查多平台音源配置' }
+  if (!p) return { message: '暂不支持这个平台' }
+  if (!p.own && !platformEnabled(cfg, p.id)) {
+    return { message: `${p.label} 音源已被停用，可在锅巴「音源平台」页签里重新开启。` }
   }
   const { current, list } = qualityView(cfg, p.id)
   const raw = match[2].toLowerCase().replace(/^(\d+)k$/, '$1').replace('hi-res', 'hires')

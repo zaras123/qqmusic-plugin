@@ -36,7 +36,7 @@ import { buildPlatformsCardData, formatPlatformsText, buildPlatformCardData, for
 import { getCfg, replyCardOrText, replyListCardOrText, replyWithButtons } from '../utils/common.js'
 import { logError, logWarn } from '../utils/log.js'
 import { channelTagOf } from '../utils/library-compat.js'
-import { platformOf, platformShort, platformCanQrLogin, platformAliasPattern } from '../utils/platforms.js'
+import { platformOf, platformOfMid, platformShort, platformCanQrLogin, platformAliasPattern } from '../utils/platforms.js'
 // ⚠️ 命令解析放 utils（见 utils/command.js 顶部注释）：apps 里多导出一个函数，
 //    加载器就会把"第一个函数导出"当成插件类，整个模块失效
 import { RE_SONG_CMD, RE_PICK_PLAIN, RE_LYRIC_CMD, RE_PLATFORM_STATUS, parseSongCmd, parseLyricCmd, parsePlatformStatusCmd } from '../utils/command.js'
@@ -48,6 +48,7 @@ import {
   platformEnabled,
   platformMaxList,
   fillSourceIds,
+  fillCandidatesFor,
   qqSourceEnabled,
   standaloneSourceIds,
   enabledPlatforms,
@@ -88,15 +89,44 @@ function formatListText(list, { title = 'QQ音乐点歌结果' } = {}) {
     const mv = s.mvVid ? ' 🎬' : ''
     return `${i + 1}. ${s.songName} - ${s.singerName}${pay}${src}${mv}${s.duration ? ` (${s.duration})` : ''}`
   })
-  const counts = list.reduce((acc, s) => {
-    const kind = s.channelKind || (s.local ? 'local' : s.source && s.source !== 'qq' ? 'fill' : 'official')
-    acc[kind] = (acc[kind] || 0) + 1
-    return acc
-  }, {})
-  const srcNote = `\n（本次来源：本地库 ${counts.local || 0} · QQ官方 ${counts.official || 0} · 主音源 ${counts.platform || 0} · 补充曲 ${counts.fill || 0}；按序号点播）`
+  const groups = new Map()
+  for (const s of list) {
+    const label = s.local || s.channelKind === 'local'
+      ? '本地曲库'
+      : (() => {
+          const pid = platformOfMid(s.songmid)?.id || s.source || 'qq'
+          return pid === 'qq' ? 'QQ音乐' : platformOf(pid)?.label || s.sourceLabel || s.source
+        })()
+    groups.set(label, (groups.get(label) || 0) + 1)
+  }
+  const srcNote = groups.size ? `\n（${[...groups.entries()].map(([k, n]) => `${k} ${n}首`).join(' · ')}，发送 #qqm听序号 点播）` : ''
   return (
-    `♫ ${title}（#qqm听序号 或 #听序号；🎬=有MV，可 #qqmMV 播放 序号）${srcNote}\n${lines.join('\n')}`
+    `♫ ${title}${srcNote}\n${lines.join('\n')}`
   )
+}
+
+/**
+ * 点歌补全搜索：非 QQ 平台走多源接口，QQ 走自身搜索接口后合并（API 的 sources= 只收外源平台名）
+ */
+async function searchFillResults(keyword, sources, { pageSize = 5, userKey = '' } = {}) {
+  const safeCall = async (fn) => {
+    try { return await fn() } catch { return null }
+  }
+  const wantQq = sources.includes('qq')
+  const others = sources.filter((id) => id !== 'qq')
+  const [multi, qq] = await Promise.all([
+    others.length
+      ? safeCall(() => searchMultiSongs(keyword, others, { pageSize, userKey, local: false }))
+      : Promise.resolve(null),
+    wantQq
+      ? safeCall(() => searchSongs(keyword, { pageSize, userKey, fill: false, local: false }))
+      : Promise.resolve([]),
+  ])
+  const rows = ((multi && multi.list) || []).map((row) => ({ ...row, channelKind: row.channelKind === 'local' ? 'local' : 'fill' }))
+  for (const row of (Array.isArray(qq) ? qq : []).slice(0, pageSize)) {
+    rows.push({ ...row, source: 'qq', channelKind: 'official' })
+  }
+  return rows
 }
 
 /**
@@ -324,14 +354,14 @@ export class qqmusicSong extends (await loadPluginBase()) {
 
     const userKey = String(e.user_id || '')
     try {
-      // 当前主音源（#qqm源 网易云 / 全局 primaryProvider）直接生效，不再依赖隐藏的 unlockV2 彩蛋
+      // 当前主音源（#qqm源 网易云 / 全局 primaryProvider）直接生效
       const cur = await currentSourceOf(e, cfg)
       if (cur) {
         return await this.pickSongOnPlatform(e, cur.p.id, keyword, { viaSource: true })
       }
 
-      // QQ 音源被显式关闭时才跨平台点歌（主音源为空且 unlockV2 关闭时 QQ 老行为保持不变）
-      if (isV2Unlocked(cfg) && !qqSourceEnabled(cfg)) {
+      // QQ 音源被显式关闭时才跨平台点歌
+      if (!qqSourceEnabled(cfg)) {
         await e.reply(`正在搜索（${multiLabel(cfg)}）：${keyword}`)
         return await this.pickAcrossPlatforms(e, { keyword, cfg, userKey, reason: 'qq-off' })
       }
@@ -342,33 +372,31 @@ export class qqmusicSong extends (await loadPluginBase()) {
         userKey,
         // 补充曲：默认开启，锅巴里显式关掉才不补（老配置没有该键 → 视为开）
         fill: cfg.extraSources !== false,
-        // 2.0：只补"参与了跨平台补歌"的那几家（未解锁时传 null = 不过滤，与 1.x 一致）
-        fillSources: isV2Unlocked(cfg) ? fillSourceIds(cfg) : null,
+        // 只补"参与了跨平台补歌"的那几家
+        fillSources: fillCandidatesFor(cfg),
         local: cfg.localLibrary !== false,
       })
       if (!list.length) {
-        // QQ 一条没有：别急着说"没有搜到"——其它平台的免费曲还能顶上列表
+        // QQ 一条没有时，外部平台还能顶上列表
         if (!cfg.primaryProvider && standaloneSourceIds(cfg).length) {
           return await this.pickAcrossPlatforms(e, { keyword, cfg, userKey, reason: 'qq-empty' })
         }
-        await e.reply('没有搜到相关歌曲')
+        await e.reply(`没有找到「${keyword}」相关的歌曲，换个关键词试试吧`)
         return true
       }
 
       return await this.presentList(e, { keyword, list, cfg })
     } catch (err) {
-      /**
-       * QQ 侧整体失败（未登录/Key 过期/网络/上游 5xx）时也**不要只报错**：
-       * 开了外部平台的话，直接用它们的免费曲出列表 ——
-       * 这正是"QQ 不是主营"的落地：QQ 挂了，点歌这件事不能跟着一起挂。
-       */
-      if (cfg.primaryProvider) { await e.reply(`主提供商请求失败：${err.message}；不会切换到其他提供商`); return true }
-      if (!cfg.primaryProvider && standaloneSourceIds(cfg).length) {
+      if (cfg.primaryProvider) {
+        await e.reply(`当前主音源搜索出了点问题：${err.message}\n也可以用 #qqm网易云点歌 关键词 或 #qqm酷狗点歌 关键词 指定平台点歌。`)
+        return true
+      }
+      if (standaloneSourceIds(cfg).length) {
         logWarn(`QQ 侧搜索失败（${err.message}），改用外部平台兜底`)
         return await this.pickAcrossPlatforms(e, { keyword, cfg, userKey, reason: 'qq-error', qqError: err.message })
       }
       logError(`点歌失败: ${err.message}`)
-      await e.reply(`点歌失败：${err.message}`)
+      await e.reply(`点歌搜索失败：${err.message}`)
     }
     return true
   }
@@ -453,7 +481,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
       await e.reply(viaSource ? `正在搜索（当前音源 ${p.label}）：${keyword}` : `正在搜索 ${p.label}：${keyword}`)
       // Explicit platform searches stay scoped. Fill never replaces a failed primary.
       const extra = viaSource && cfg.extraSources !== false
-        ? fillSourceIds(cfg).filter(id => id !== p.id) : []
+        ? fillCandidatesFor(cfg, p.id) : []
       const [res, supplement] = await Promise.all([
         searchPlatformSongs(keyword, p.id, {
           pageSize: platformMaxList(cfg, p.id), userKey, local: cfg.localLibrary !== false,
@@ -562,7 +590,6 @@ export class qqmusicSong extends (await loadPluginBase()) {
   /** 2.0：`#qqm平台` —— 列出当前可用的音源平台（未解锁时不响应） */
   async platformList(e) {
     const cfg = this.cfg()
-    if (!isV2Unlocked(cfg)) return false
     const list = enabledPlatforms(cfg)
     if (!list.length) {
       await e.reply('当前没有可用的外部音源平台（可在 Karin WebUI → 音源平台里打开）')

@@ -9,7 +9,7 @@ export function channelMeta(raw = {}, nested = {}) {
   return {
     channelKind,
     channelLabel: String(raw.channelLabel || data.channelLabel || (
-      channelKind === 'local' ? '本地音乐库' : channelKind === 'platform' ? (platformLabel(source) || source) : channelKind === 'fill' ? '第三方填充渠道' : 'QQ音乐官方'
+      channelKind === 'local' ? '本地音乐库' : channelKind === 'platform' ? (platformLabel(source) || source) : channelKind === 'fill' ? '补全音源' : 'QQ音乐官方'
     )),
     sourceLabel: String(raw.sourceLabel || data.sourceLabel || ''),
   }
@@ -28,7 +28,7 @@ export function channelTagOf(song = {}, { short = false } = {}) {
     const label = song.sourceLabel || platformLabel(song.source) || source || '音源'
     return short ? label : `${label}${quality ? ` · ${quality}` : ''}`
   }
-  if (kind === 'fill') return short ? `${source || '填充'}${quality ? ` · ${quality}` : ''}` : `填充 · ${source || '第三方'}${quality ? ` · ${quality}` : ''}`
+  if (kind === 'fill') return short ? `${source || '补全'}${quality ? ` · ${quality}` : ''}` : `补全 · ${source || '其它音源'}${quality ? ` · ${quality}` : ''}`
   return short ? 'QQ官方' : 'QQ音乐官方'
 }
 export function searchLibraryFields(raw = {}) {

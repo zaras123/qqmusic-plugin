@@ -511,24 +511,42 @@ export async function downloadAudio(url, saveDir, filename = 'song', timeout = 9
       const origin = /(^|\.)music\.126\.net$/i.test(host) ? 'https://music.163.com'
         : /(^|\.)(?:bilivideo\.(?:com|cn)|hdslb\.com)$/i.test(host) ? 'https://www.bilibili.com'
         : /(^|\.)(?:kugou\.(?:com|net)|kgimg\.com)$/i.test(host) ? 'https://www.kugou.com' : 'https://y.qq.com'
+      const { isDirectApiAddress, apiAuthHeadersFor } = await import('./api.js')
+      const selfHeaders = apiAuthHeadersFor(tryUrl)
+      const isSelfApi = Boolean(Object.keys(selfHeaders).length)
       const res = await axios.get(tryUrl, {
         responseType: 'arraybuffer',
         timeout,
         maxRedirects: 5,
+        // 本机/局域网 API 地址不走系统 HTTP_PROXY，避免被代理拦截成 403；外源 CDN 不带 Origin 减少防盗链误判
+        ...(isDirectApiAddress(tryUrl) ? { proxy: false } : {}),
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           Referer: origin + '/',
-          Origin: origin,
           Accept: '*/*',
           'Accept-Encoding': 'identity',
-          Connection: 'keep-alive',
+          ...selfHeaders,
         },
         validateStatus: () => true,
       })
       if (res.status !== 200) {
-        lastErr = new Error(`下载失败 HTTP ${res.status}`)
-        logWarn(`下载 ${res.status}: ${diagnosticDownloadUrl(tryUrl)}…`)
+        let detail = ''
+        try {
+          const rawText = Buffer.from(res.data || []).toString('utf8').slice(0, 400)
+          if (rawText.trim().startsWith('{')) {
+            const j = JSON.parse(rawText)
+            detail = String(j.errMsg || j.tip || '').slice(0, 140)
+          }
+        } catch { /* ignore non-json body */ }
+        const err = new Error(
+          isSelfApi
+            ? `API 拒绝访问（HTTP ${res.status}）${detail ? `：${detail}` : ''}`
+            : `下载失败 HTTP ${res.status}${detail ? `（${detail}）` : ''}`
+        )
+        if (isSelfApi && (res.status === 401 || res.status === 403)) err.apiRejected = true
+        lastErr = err
+        logWarn(`下载 ${res.status}: ${diagnosticDownloadUrl(tryUrl)}… ${detail}`)
         continue
       }
       const buf = Buffer.from(res.data)
@@ -1181,6 +1199,7 @@ export async function deliverSong(e, song, play, options = {}) {
         if (dl?.filePath) { try { fs.unlinkSync(dl.filePath) } catch {} }
         dl = null
         lastErr = err
+        if (err?.apiRejected) apiRejectReason = err.message
         logWarn(`下载尝试失败: ${err.message}`)
         if (localPlayback && !localRecoveryAttempted) {
           if (i === 0 && play.libraryId) {
@@ -1201,7 +1220,28 @@ export async function deliverSong(e, song, play, options = {}) {
             tryUrls.push(play.url)
           } catch (recoveryError) { logWarn('官方回退失败：' + recoveryError.message) }
         }
-        if (!localPlayback && !repairState && song.songmid && i === 0) {
+        const platBySource = platformOf(song.source)?.id || ''
+        const platByMid = platformOfMid(song.songmid)?.id || ''
+        const extSource = !localPlayback && (song.external || play.external || (platBySource && platBySource !== 'qq') || (platByMid && platByMid !== 'qq'))
+          ? (platBySource || platByMid || 'netease') : ''
+        if (!localPlayback && !repairState && song.songmid && i === 0 && extSource && extSource !== 'qq') {
+          // 外源下载失败（常见 403）：依次补「低档新鲜直链」和「API 代传地址」两个候选，后续循环自动接力
+          try {
+            const { songUrl, buildSongRelayUrl } = await import('./api.js')
+            const lowQ = extSource === 'netease' ? 'standard' : extSource === 'kugou' ? '128' : 'auto'
+            const fresh = await songUrl(song.songmid, { quality: lowQ, fallback: 1, userKey: playUserKey, local: false, fresh: true })
+            if (fresh?.url) {
+              const u1 = await downloadUrlFor({ ...fresh, songmid: song.songmid }, playUserKey)
+              if (u1 && !tryUrls.includes(u1)) tryUrls.push(u1)
+            }
+            if (!String(tryUrls[0] || '').includes('/song/relay')) {
+              const relayU = buildSongRelayUrl(song.songmid, { quality: lowQ, userKey: playUserKey })
+              if (relayU && !tryUrls.includes(relayU)) tryUrls.push(relayU)
+            }
+          } catch (e2) {
+            logWarn(`外源降档/代传兜底准备失败: ${e2.message}`)
+          }
+        } else if (!localPlayback && !repairState && song.songmid && i === 0) {
           try {
             const { songUrlBest } = await import('./api.js')
             const prefer =
@@ -1275,7 +1315,7 @@ export async function deliverSong(e, song, play, options = {}) {
      * 宁可什么都不发：上面那句回复已经说清失败原因了。
      */
     // 下载失败时无法验证完整性，不再让协议端发送未知音频。
-    return publishMcpDelivery(e, { ok: false, reason: 'download_fail', error: err.message, adapter: adapter.kind })
+    return publishMcpDelivery(e, { ok: false, reason: 'download_fail', error: status ? 'http_' + status : 'download_error', adapter: adapter.kind })
   }
 
   let voiceDelivered = false

@@ -73,7 +73,7 @@ export function buildListCardData(keyword, songs, options = {}) {
         const kind = s.channelKind || (s.local ? 'local' : s.source && s.source !== 'qq' ? 'fill' : 'official')
         const id = kind === 'local' ? `local:${s.source || 'library'}` : kind === 'platform' ? (s.source || 'platform') : kind === 'fill' ? s.source || 'fill' : 'qq'
         const sourceName = s.sourceLabel || SOURCE_LABEL[s.source] || s.source || ''
-        const label = kind === 'local' ? `本地${sourceName && sourceName !== '本地曲库' ? ` · ${sourceName}` : ''}` : kind === 'platform' ? (sourceName || platformShort(s.source)) : kind === 'fill' ? `填充 · ${sourceName || '三方'}` : 'QQ官方'
+        const label = kind === 'local' ? `本地${sourceName && sourceName !== '本地曲库' ? ` · ${sourceName}` : ''}` : kind === 'platform' ? (sourceName || platformShort(s.source)) : kind === 'fill' ? `补全 · ${sourceName || '其它音源'}` : 'QQ官方'
         const cur = byId.get(id) || { id, label, color: kind === 'official' ? '#31c27c' : kind === 'local' ? '#6b7280' : platformColor(s.source), n: 0 }
         cur.n += 1
         byId.set(id, cur)

@@ -1,4 +1,12 @@
 export declare function findEncoder(): Promise<any>;
+export declare function videoEncoderOutputArgs(spec: any, crf: any, { threads, lookahead }?: {
+    lookahead?: boolean;
+    threads?: number;
+}): any[];
+/** 选择 H.264 编码器：优先当前平台可用的硬件编码，失败/不可用时回退 libx264。 */
+export declare function selectVideoEncoder(exe: any, { autoHardware }?: {
+    autoHardware?: boolean;
+}): Promise<any>;
 /**
  * 从歌词页数据构建 1:1 实时播放时间轴（3~8 秒、20fps），保证音频与歌词同步。
  * 超出窗口的歌词由页面分页负责；视频按真实秒数推进进度条、时间与逐字高亮。

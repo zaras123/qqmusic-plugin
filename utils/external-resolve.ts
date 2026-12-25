@@ -189,7 +189,7 @@ export function externalCandidateToSong(
     qualityLabel: match.qualityLabel || '',
     local,
     channelKind,
-    channelLabel: match.channelLabel || (channelKind === 'local' ? '本地音乐库' : channelKind === 'fill' ? '第三方填充渠道' : 'QQ音乐官方'),
+    channelLabel: match.channelLabel || (channelKind === 'local' ? '本地音乐库' : channelKind === 'fill' ? '补全音源' : 'QQ音乐官方'),
     libraryId: match.libraryId || '',
     version: match.version || '',
     versionLabel: match.versionLabel || '',

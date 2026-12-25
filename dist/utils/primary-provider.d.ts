@@ -550,26 +550,26 @@ export declare function switchProvider(e: any, cfg: any, provider: string, confi
         [k: string]: string;
     }>;
     can_switch: boolean;
-    code?: undefined;
     changed?: undefined;
+    code?: undefined;
     message?: undefined;
 } | {
     available?: undefined;
     can_switch?: undefined;
     ok: boolean;
-    code: string;
-    message: string;
-    changed?: undefined;
-    provider?: undefined;
-    label?: undefined;
-} | {
-    available?: undefined;
-    can_switch?: undefined;
-    code?: undefined;
-    ok: boolean;
     changed: boolean;
     provider: any;
     label: string;
     message: string;
+    code?: undefined;
+} | {
+    available?: undefined;
+    can_switch?: undefined;
+    changed?: undefined;
+    provider?: undefined;
+    label?: undefined;
+    ok: boolean;
+    code: string;
+    message: any;
 }>;
 export declare function primaryProviderCommand(e: any, cfg: any, save: any): Promise<boolean>;

@@ -98,13 +98,25 @@ export function fillSourceIds(cfg) {
     return SEARCH_PLATFORMS.filter((p) => platformEnabled(cfg, p.id) && platformFillEnabled(cfg, p.id)).map((p) => p.id);
 }
 /**
- * QQ 音乐音源开关（`qqEnabled`，默认开）
+ * 指定主音源下参与「点歌补全」的平台 id 列表
  *
- * 关掉它 = 这个机器人**只用其它平台**（曲库仍能用免费曲点歌）：
- *   · `#qqm点歌` 直接搜「开着的那几家外部平台」，不再打 QQ
- *   · 曲库/收藏/日推这些**依赖 QQ 账号**的功能照旧存在，只是没有歌词/无损那一套
- * 需求原话：「QQ 也不是主营」—— 所以它必须能被关掉，而不是写死的唯一主干。
+ * 选择规则：
+ *   · 平台关闭或 platforms.<id>.fill 为 false 时不参与；其余启用平台沿用 fillSourceIds 口径；
+ *   · 主音源是网易云/酷狗等外源时，QQ 同样参与补全（platforms.qq.fill=false 可关掉），
+ *     与 QQ 主音源体验对齐；
+ *   · 全局 extraSources === false 时不补全。
  */
+export function fillCandidatesFor(cfg, primaryId = '') {
+    if (cfg?.extraSources === false)
+        return [];
+    const primary = platformIdOf(primaryId) || '';
+    const out = fillSourceIds(cfg).filter((id) => id !== primary);
+    // 主音源是外源时，QQ 同样参与补全（platforms.qq.fill=false 可关掉），与 QQ 主音源体验对齐。
+    if (primary && primary !== 'qq' && qqSourceEnabled(cfg) && cfg?.platforms?.qq?.fill !== false && !out.includes('qq')) {
+        out.unshift('qq');
+    }
+    return out;
+}
 export function qqSourceEnabled(cfg) {
     return cfg?.qqEnabled !== false;
 }
@@ -113,13 +125,11 @@ export function standaloneSourceIds(cfg) {
     return enabledPlatforms(cfg).map((p) => p.id);
 }
 /**
- * 当前**可用**的平台清单（2.0 未解锁 = 空数组）
+ * 当前**可用**的平台清单（多音源默认开启）
  *
  * 帮助卡、`#qqm平台` 列表、Karin WebUI 预览都从它取，保证三处一致。
  */
 export function enabledPlatforms(cfg) {
-    if (!isV2Unlocked(cfg))
-        return [];
     return VISIBLE_PLATFORMS.filter((p) => !p.own && platformEnabled(cfg, p.id));
 }
 /** 全部平台 id（含隐藏的），给测试与排障用 */
@@ -135,6 +145,7 @@ export default {
     platformQualityPref,
     platformFillEnabled,
     fillSourceIds,
+    fillCandidatesFor,
     qqSourceEnabled,
     standaloneSourceIds,
     enabledPlatforms,

@@ -55,7 +55,7 @@ export async function platformFeatures(e, cfg, presentList, accountAction) {
         return false;
     const label = platformOf(source)?.label || source;
     if (!platformEnabled(cfg, source)) {
-        await e.reply('该音源未启用');
+        await e.reply('该音源已被停用，可在配置面板的「音源平台」里重新开启。');
         return true;
     }
     if (['login', 'logout', 'refresh', 'sync'].includes(action) && e.isMaster !== true) {
