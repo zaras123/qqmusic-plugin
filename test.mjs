@@ -1275,22 +1275,8 @@ function v2Check(name, got, want) {
     v2Check('闸门：默认关', V.isV2Unlocked(), false)
     v2Check('闸门：关着时可用平台为空', V.enabledPlatforms(cfgNow()).length, 0)
     const songApp = new qqmusicSong()
-    const silentReplies = []
-    const silent = { msg: '#qqm网易云点歌 晴天', user_id: 'u1', reply: async (m) => { silentReplies.push(m) } }
-    const { default: httpModM } = await import('node:http')
-    const srvM = httpModM.createServer((req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ result: 100, data: req.url.startsWith('/search') ? { list: [{ songmid: 'ne_s1', songname: '晴天', source: 'netease' }] } : { items: [] } }))
-    })
-    await new Promise((r) => srvM.listen(0, '127.0.0.1', r))
-    const prevBaseM = cfgNow().apiBase
-    setCfg({ apiBase: 'http://127.0.0.1:' + srvM.address().port, localLibrary: true, renderListCard: false })
-    try {
-      v2Check('多音源开放：无需 unlockV2，#qqm网易云点歌 直接响应', [await songApp.pickSongPlatform(silent), silentReplies.length > 0].join('|'), 'true|true')
-    } finally {
-      setCfg({ apiBase: prevBaseM })
-      await new Promise((r) => srvM.close(r))
-    }
+    const silent = { msg: '#qqm网易云点歌 晴天', user_id: 'u1', reply: async () => {} }
+    v2Check('闸门：关着时多平台点歌不响应（return false，不提示）', await songApp.pickSongPlatform(silent), false)
     v2Check('闸门：关着时 #qqm平台 不响应', await songApp.platformList(silent), false)
     v2Check('闸门：关着时帮助仍是老卡（没有"多平台音源"段）', HC.buildHelpCardData({}).sections.every((s) => s.title !== '多平台音源'), true)
     const lockedSchemas = buildSchemas()
@@ -1703,7 +1689,7 @@ v2Check('锅巴：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（auto/6
       ]
       const list = CD.buildListCardData('晴天', mix)
       v2Check('列表卡：每首歌带来源色/短名（模板据此上色）', [list.songs[0].sourceColor, list.songs[1].sourceColor, list.songs[1].sourceShort].join('|'), '#31c27c|#c62f2f|网易')
-      v2Check('列表卡：按来源统计条数（头部彩色 chip）', list.sourceCounts.map((c) => `${c.label}${c.n}`).join(','), 'QQ官方1,填充 · 网易云1,填充 · B站1')
+      v2Check('列表卡：按来源统计条数（头部彩色 chip）', list.sourceCounts.map((c) => `${c.label}${c.n}`).join(','), 'QQ官方1,补全 · 网易云1,补全 · B站1')
       v2Check('列表卡：有外源时标记 hasExternal（页脚会多一句说明）', list.hasExternal, true)
       const detail = CD.buildDetailCardData(mix[1], { qualityLabel: '网易云 128k', source: '网易云 128k', hasUrl: true })
       v2Check('详情卡：来源色/是否外源也带上', [detail.sourceColor, detail.sourceShort, detail.sourceIsExternal].join('|'), '#c62f2f|网易|true')
@@ -1890,7 +1876,7 @@ v2Check('锅巴：B站 的档位选择器与 API QUALITY_OPTIONS 对齐（auto/6
         await loginApp.platformClearCookie(fakeE('#qqm网易清ck')),
         await loginApp.platformQrLogin(fakeE('#qqm网易登录', { isMaster: true })),
       ]
-      v2Check('凭据：多音源开放后无需？？？也能配置/清除/扫码登录（群聊仍拒收）', [locked.join(','), quoted.length > 0].join('|'), 'true,true,true|true')
+      v2Check('凭据：？？？关着时粘贴/清除/扫码三条命令都静默（1.x 兼容）', [locked.join(','), quoted.length].join('|'), 'false,false,false|0')
       setCfg({ unlockV2: true, platforms: {} })
 
       // ⑧ 帮助卡：两条通道都列出来；扫码那条是主人专属（rule 上就是 permission: master）

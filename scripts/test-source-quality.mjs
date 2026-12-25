@@ -4,7 +4,7 @@ import http from 'node:http'
 import {fileURLToPath} from 'node:url'
 process.env.QQMUSIC_YUNZAI_PATH ||= fileURLToPath(new URL('../../stub-yunzai', import.meta.url))
 const { default: Config } = await import('../components/Config.js')
-const cfg = {enable:true,unlockV2:true,quality:'ape',platforms:{netease:{maxList:6},kugou:{fill:false}},renderListCard:false}
+const cfg = {enable:true,unlockV2:true,quality:'ape',platforms:{netease:{maxList:6},kugou:{fill:false},kuwo:{fill:true}},renderListCard:false}
 Config.getConfig = () => cfg
 Config.mergeConfig = (_,patch) => Object.assign(cfg,patch)
 const {providerId,primaryProviderCommand,switchProvider} = await import('../utils/primary-provider.js')

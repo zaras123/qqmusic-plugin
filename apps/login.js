@@ -442,7 +442,7 @@ export class qqmusicLogin extends (await loadPluginBase()) {
       return true
     }
     if (!platformEnabled(cfg, p.id)) {
-      await e.reply(`${p.label} 音源已被关闭（锅巴 → 音源平台）`)
+      await e.reply(`${p.label} 音源已被停用，可在锅巴「音源平台」页签里重新开启`)
       return true
     }
 

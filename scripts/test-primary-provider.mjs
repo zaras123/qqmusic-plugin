@@ -91,14 +91,28 @@ test('explicitly disabled global provider reports error without requests or sile
     const e=event('#qqm排行')
     await new qqmusicChart().chart(e)
     assert.equal(calls.length,0)
-    assert.ok(e.text.some(t=>/未启用|已停用/.test(t)))
+    assert.ok(e.text.some(t=>/未启用|停用/.test(t)))
   }finally{cfg.platforms={};cfg.unlockV2=true}
 })
-test('primaryProvider netease works without unlockV2 and merges local library over legacy API responses',async()=>{
+test('unlockV2 off still honors external primary and explicit platform commands',async()=>{
+  const prevProvider=cfg.primaryProvider,prevUnlock=cfg.unlockV2
+  cfg.primaryProvider='netease';cfg.unlockV2=false;calls.length=0
+  try{
+    assert.equal((await primary.currentSourceOf(event('','g-lock'),cfg))?.p?.id,'netease')
+    const e=event('#qqm点歌 测试','g-lock')
+    await new qqmusicSong().pickSong(e)
+    assert.ok(calls.some(u=>u.pathname==='/search'&&u.searchParams.get('source')==='netease'),'must search NetEase without unlockV2')
+    calls.length=0
+    const e2=event('#qqm网易云点歌 测试','g-lock')
+    await new qqmusicSong().pickSong(e2)
+    assert.ok(calls.some(u=>u.pathname==='/search'&&u.searchParams.get('source')==='netease'),'platform command works without unlockV2')
+  }finally{cfg.primaryProvider=prevProvider;cfg.unlockV2=prevUnlock}
+})
+
+test('unlockV2 on primaryProvider netease merges local library over legacy API responses',async()=>{
   const listHandler=(req,res)=>{
     const u=new URL(req.url,'http://fixture'); calls.push(u)
     const source=u.searchParams.get('source')||'qq'
-    // 模拟线上旧热更 API：?source=netease 只回在线结果（本地与在线 songmid 故意重复一条）
     const online={songmid:'ne_123',songname:'在线同名曲',source,external:true,singer:[{name:'歌手'}]}
     const local={songmid:'ne_123',songName:'本地同名曲',songname:'本地同名曲',source:'library',local:true,libraryId:'lib_local1',external:true}
     const data=u.pathname==='/search'?{list:[local,online]}:u.pathname==='/library/list'?{items:[
@@ -111,8 +125,8 @@ test('primaryProvider netease works without unlockV2 and merges local library ov
   const prevHandler=server.listeners('request')[0]
   server.removeAllListeners('request')
   server.on('request',listHandler)
-  const prevProvider=cfg.primaryProvider,prevUnlock=cfg.unlockV2,prevLocal=cfg.localLibrary
-  cfg.primaryProvider='netease';cfg.unlockV2=false;cfg.localLibrary=true;calls.length=0
+  const prevProvider=cfg.primaryProvider,prevUnlock=cfg.unlockV2,prevLocal=cfg.localLibrary,prevExtra=cfg.extraSources
+  cfg.primaryProvider='netease';cfg.unlockV2=true;cfg.localLibrary=true;cfg.extraSources=false;calls.length=0
   try{
     const e=event('#qqm点歌 本地同名曲','local-merge-group')
     await new qqmusicSong().pickSong(e)
@@ -122,14 +136,14 @@ test('primaryProvider netease works without unlockV2 and merges local library ov
     assert.equal(session.data[0].local,true)
     assert.equal(session.data[0].libraryId,'lib_local1')
     assert.equal(session.data[1].libraryId,'lib_local2')
-    // 本地已有的 ne_123 不再重复出现在在线列表里，剩余曲目按序号连续排列
     assert.equal(session.data.filter(s=>s.songmid==='ne_123'&&!s.local).length,0)
     assert.deepEqual(session.data.map(s=>s.index),session.data.map((_,i)=>i+1))
   }finally{
     server.removeAllListeners('request');server.on('request',prevHandler)
-    cfg.primaryProvider=prevProvider;cfg.unlockV2=prevUnlock;cfg.localLibrary=prevLocal
+    cfg.primaryProvider=prevProvider;cfg.unlockV2=prevUnlock;cfg.localLibrary=prevLocal;cfg.extraSources=prevExtra
   }
 })
+
 test('global QQ respects third-party fill and does not switch platforms on empty results',async()=>{
   cfg.primaryProvider='qq';cfg.extraSources=true;emptySearch=true;calls.length=0
   try{

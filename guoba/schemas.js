@@ -710,8 +710,8 @@ export function buildSchemas() {
           // ── 这家平台**自己的功能**（不是每家都一样的通用开关）──
           {
             field: `platforms.${p.id}.fill`,
-            label: '参与「跨平台补歌」',
-            bottomHelpMessage: '开启：点歌结果尾部补上这家的免费曲；关闭：只在自己页签里出现',
+            label: '参与点歌补全',
+            bottomHelpMessage: '开启后，主音源结果不足或未搜到时用这家补齐（勾选后以其为准）；关闭则只通过平台专属命令搜索。',
             component: 'Switch',
           },
           {

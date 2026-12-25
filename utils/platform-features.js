@@ -38,10 +38,10 @@ export async function platformFeatures(e,cfg,presentList,accountAction) {
     const {session}=await pickSession(e.group_id||e.user_id,e.user_id)
     if(session?.type==='mvList'&&['netease','kugou','bilibili'].includes(session.source))source=session.source
   }
-  try{source=source||await effectiveProvider(e,cfg,match[1]||'')}catch{await e.reply('该音源未启用或主音源配置无效');return true}
+  try{source=source||await effectiveProvider(e,cfg,match[1]||'')}catch(err){await e.reply(err?.message||'音源不可用，请检查配置');return true}
   if(!['netease','kugou','bilibili'].includes(source))return false
   const label=platformOf(source)?.label||source
-  if(!platformEnabled(cfg,source)){await e.reply('该音源未启用');return true}
+  if(!platformEnabled(cfg,source)){await e.reply('该音源已被停用，可在配置面板的「音源平台」里重新开启。');return true}
   if(['login','logout','refresh','sync'].includes(action)&&e.isMaster!==true){await e.reply('账号操作仅限主人');return true}
   if(['login','logout'].includes(action)&&(e.isGroup||e.group_id)){await e.reply('账号操作请在私聊使用，不会操作 QQ 登录态');return true}
   if(['login','logout','status'].includes(action)){

@@ -59,6 +59,31 @@ export function isDirectApiAddress(rawUrl = '') {
   }
 }
 
+export function getApiBaseUrl() {
+  return getBase()
+}
+
+/** API 侧代传下载地址（自带 token / userKey，用于外源 CDN 403 或绑定出口 IP 时兜底） */
+export function buildSongRelayUrl(songmid, { quality = 'auto', userKey = '' } = {}) {
+  const qs = new URLSearchParams({ id: String(songmid || ''), quality: String(quality || 'auto'), local: '0' })
+  const token = getApiToken()
+  if (token) qs.set('token', token)
+  if (userKey && userKey !== 'default') qs.set('userKey', String(userKey))
+  return `${getBase()}/song/relay?${qs.toString()}`
+}
+
+/** 下载目标指向本插件配置的 API 时附带鉴权头（防止 query token 缺失或被反代剥离） */
+export function apiAuthHeadersFor(url = '') {
+  const out = {}
+  try {
+    if (new URL(String(url)).origin === new URL(getBase()).origin) {
+      const token = getApiToken()
+      if (token) { out['x-api-token'] = token; out.Authorization = `Bearer ${token}` }
+    }
+  } catch { /* ignore */ }
+  return out
+}
+
 function getBase() {
   const cfg = Config.getConfig('qqmusic') || {}
   return normalizeApiBase(cfg.apiBase) || 'http://127.0.0.1:3300'
@@ -456,9 +481,21 @@ export async function searchLocalLibrary(keyword, { pageSize = 5, userKey = '' }
   const limit = Math.min(Math.max(1, Number(pageSize) || 5), 20)
   try {
     const body = await request('/library/list', { q: keyword, limit, offset: 0 }, 'get', userKey)
-    return (body?.data?.items || []).map((item, idx) => normalizeLocalLibraryItem(item, idx)).filter(Boolean)
+    const items = body?.data?.items
+    if (Array.isArray(items)) return items.map((item, idx) => normalizeLocalLibraryItem(item, idx)).filter(Boolean).slice(0, limit)
+    return []
   } catch {
-    // 旧 API 或凭据无 /library/list 权限时退回 /search 的本地混排项
+    // 旧 API 或凭据无 /library/list 权限时继续尝试下面两种只读入口
+  }
+  try {
+    const body = await request('/library/search', { key: keyword, limit, offset: 0 }, 'get', userKey)
+    const items = body?.data?.list || body?.data?.items
+    if (Array.isArray(items)) {
+      return items.map((item, idx) => normalizeLocalLibraryItem(item, idx)).filter(Boolean).slice(0, limit)
+    }
+    return []
+  } catch {
+    // 再退回 /search 混排里的本地项
   }
   try {
     const body = await request('/search', { key: keyword, t: 0, pageNo: 1, pageSize: Math.max(limit, 10), local: 1 }, 'get', userKey)
@@ -519,13 +556,19 @@ export async function searchPlatformSongs(keyword, platform, { pageSize = 8, use
     request('/search', { key: keyword, t: 0, source: id, limit: pageSize, local: wantLocal ? 1 : 0 }, 'get', userKey),
     wantLocal && id !== 'subsonic' ? searchLocalLibrary(keyword, { pageSize: Math.min(5, pageSize), userKey }) : Promise.resolve([]),
   ])
+  const extraLocal = settled[1].status === 'fulfilled' && Array.isArray(settled[1].value) ? settled[1].value : []
   if (settled[0].status !== 'fulfilled') {
     const e = settled[0].reason || {}
     const msg = e?.payload?.errMsg || e?.response?.data?.errMsg || e.message || '请求失败'
-    return { ...out, error: msg }
+    // 主音源在线失败不能连本地曲库命中一起吞掉：仍有本地结果时照常出列表
+    return {
+      ...out,
+      error: extraLocal.length ? '' : msg,
+      note: extraLocal.length ? `在线搜索失败（${msg}），先展示本地曲库结果` : '',
+      list: mergeLocalWithOnline([], extraLocal, { pageSize, local: wantLocal, mode: 'platform', label: out.label }),
+    }
   }
   const body = settled[0].value
-  const extraLocal = settled[1].status === 'fulfilled' && Array.isArray(settled[1].value) ? settled[1].value : []
 
   if (id === 'subsonic' && body?.source !== 'subsonic') return { ...out, error: 'API未返回自建来源标记，请更新配套API' }
   const data = body?.data || {}
@@ -558,13 +601,18 @@ export async function searchMultiSongs(keyword, sources, { pageSize = 10, userKe
     request('/search', { key: keyword, t: 0, sources: ids.join(','), limit: pageSize, local: wantLocal ? 1 : 0 }, 'get', userKey),
     wantLocal ? searchLocalLibrary(keyword, { pageSize: Math.min(5, pageSize), userKey }) : Promise.resolve([]),
   ])
+  const extraLocal = settled[1].status === 'fulfilled' && Array.isArray(settled[1].value) ? settled[1].value : []
   if (settled[0].status !== 'fulfilled') {
     const e = settled[0].reason || {}
     const msg = e?.payload?.errMsg || e?.response?.data?.errMsg || e.message || '请求失败'
-    return { ...out, error: msg }
+    return {
+      ...out,
+      error: extraLocal.length ? '' : msg,
+      note: extraLocal.length ? `在线搜索失败（${msg}），先展示本地曲库结果` : '',
+      list: mergeLocalWithOnline([], extraLocal, { pageSize, local: wantLocal, mode: 'fill' }),
+    }
   }
   const body = settled[0].value
-  const extraLocal = settled[1].status === 'fulfilled' && Array.isArray(settled[1].value) ? settled[1].value : []
   const data = body?.data || {}
   const apiList = (data.list || []).map((item, idx) => normalizeSearchItem(item, idx)).filter(Boolean)
   return {
@@ -660,6 +708,8 @@ function mapSongUrlBody(body, type, realMedia) {
     const library = playLibraryFields(body, d)
     return {
       url,
+      relayUrl: d.relayUrl || body.relayUrl || '',
+      downloadHeaders: d.downloadHeaders || undefined,
       file: body.file || d.file,
       domain: body.domain || d.domain,
       purl: body.purl || d.purl,

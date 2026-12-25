@@ -95,7 +95,7 @@ export function buildHelpCardData(e, { full = false } = {}) {
     statMode: songOn && resolveOn ? '全开' : songOn ? '点歌' : resolveOn ? '解析' : '待机',
     apiHint: apiHintFor(),
     isMaster,
-    tip: '列表保留本地库、官方与填充渠道。更多用法发送对应的 #qqm分类帮助；主人可在锅巴 / WebUI 关闭本地曲库。',
+    tip: '列表优先展示本地曲库和主音源结果，勾选补全音源会在结果不足时补齐。发送 #qqm分类帮助 查看用法；主人可在锅巴 / WebUI 关闭本地曲库。',
     sections,
   }
 }
