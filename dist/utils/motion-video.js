@@ -135,13 +135,35 @@ function envInt(name, fallback, min, max) {
     const value = Math.round(raw);
     return value >= min && value <= max ? value : fallback;
 }
+const VIDEO_PROFILES = new Set(['auto', 'quality', 'balanced', 'fast', 'eco']);
+/** 低配档：2C/2G 及手机端自动启用省资源参数，避免 CPU 被抢占时整首渲染失败。 */
+function videoProfile() {
+    const raw = String(process.env.QQM_VIDEO_PROFILE || 'auto').trim().toLowerCase();
+    return VIDEO_PROFILES.has(raw) ? raw : 'auto';
+}
+export function effectiveVideoProfile() {
+    const p = videoProfile();
+    if (p !== 'auto')
+        return p;
+    const cores = effectiveCpuCount();
+    const mem = availableMemoryMb();
+    return (cores <= 2 || (mem != null && mem <= 2048)) ? 'eco' : 'quality';
+}
 function videoPreset() {
     const raw = String(process.env.QQM_VIDEO_PRESET || '').trim().toLowerCase();
     const allowed = new Set(['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow', 'placebo']);
-    return allowed.has(raw) ? raw : 'veryfast';
+    if (allowed.has(raw))
+        return raw;
+    return effectiveVideoProfile() === 'eco' ? 'superfast' : 'veryfast';
 }
 function videoCrf() {
-    return envInt('QQM_VIDEO_CRF', 20, 0, 51);
+    return envInt('QQM_VIDEO_CRF', effectiveVideoProfile() === 'eco' ? 22 : 20, 0, 51);
+}
+function videoFps() {
+    const envFps = Number(process.env.QQM_VIDEO_FPS);
+    if (Number.isFinite(envFps) && envFps >= 10 && envFps <= 30)
+        return Math.round(envFps);
+    return effectiveVideoProfile() === 'eco' ? 12 : LYRIC_FPS;
 }
 function videoEncoderSpec(id) {
     if (id === 'libx264') {
@@ -190,6 +212,14 @@ function videoEncoderSpec(id) {
             id, hardware: true, maxWorkers: 2, preInputArgs: ['-vaapi_device', device], filterSuffix: 'format=nv12,hwupload',
             baseArgs: ['-c:v', 'h264_vaapi'],
             rateArgs: (crf) => ['-qp', String(crf)],
+        };
+    }
+    if (id === 'h264_mediacodec') {
+        // Termux / Android：有 MediaCodec 时把编码卸载到手机硬编，避免纯 CPU 软编被系统抢占
+        return {
+            id, hardware: true, maxWorkers: 1, preInputArgs: [], filterSuffix: '',
+            baseArgs: ['-c:v', 'h264_mediacodec', '-pix_fmt', 'yuv420p'],
+            rateArgs: (crf) => ['-b:v', `${Math.round(2600 * Math.pow(22 / Math.max(10, Number(crf) || 22), 1.6))}k`],
         };
     }
     return null;
@@ -244,8 +274,12 @@ function hardwareEncoderCandidates() {
         return ['h264_nvenc', 'h264_qsv', 'h264_amf'];
     if (process.platform === 'darwin')
         return ['h264_videotoolbox'];
-    if (process.platform === 'linux')
-        return ['h264_nvenc', 'h264_qsv', 'h264_vaapi'];
+    if (process.platform === 'linux') {
+        const android = Boolean(process.env.ANDROID_ROOT) || fs.existsSync('/system/build.prop');
+        return android
+            ? ['h264_mediacodec', 'h264_nvenc', 'h264_qsv', 'h264_vaapi']
+            : ['h264_nvenc', 'h264_qsv', 'h264_vaapi'];
+    }
     return ['h264_nvenc', 'h264_vaapi'];
 }
 /** 选择 H.264 编码器：优先当前平台可用的硬件编码，失败/不可用时回退 libx264。 */
@@ -260,6 +294,7 @@ export async function selectVideoEncoder(exe, { autoHardware = true } = {}) {
         off: 'libx264', none: 'libx264', '0': 'libx264', false: 'libx264',
         nvenc: 'h264_nvenc', qsv: 'h264_qsv', amf: 'h264_amf',
         videotoolbox: 'h264_videotoolbox', vt: 'h264_videotoolbox', vaapi: 'h264_vaapi',
+        mediacodec: 'h264_mediacodec', android: 'h264_mediacodec',
     };
     const requested = Object.prototype.hasOwnProperty.call(aliases, raw) ? aliases[raw] : raw;
     let chosen = defaultVideoEncoder;
@@ -818,6 +853,49 @@ function planFastWorkers(frameCount) {
 function framesMin(frames) {
     return Math.max(1, Math.round(frames));
 }
+let cachedNiceLevel = undefined;
+/** Linux/Termux 下给 ffmpeg 降调度优先级，让前台/抢 CPU 的任务优先，降低被 OOM/超时击杀的概率。 */
+function resolveNiceLevel() {
+    if (cachedNiceLevel !== undefined)
+        return cachedNiceLevel;
+    if (process.platform !== 'linux')
+        return (cachedNiceLevel = null);
+    try {
+        const r = spawnSync('nice', ['-n', '10', 'true'], { encoding: 'utf8', timeout: 1500, windowsHide: true });
+        cachedNiceLevel = r.status === 0 ? '10' : null;
+    }
+    catch {
+        cachedNiceLevel = null;
+    }
+    return cachedNiceLevel;
+}
+/** 分段计划：开场段单独隔离，其余按固定步长切块，保证连续且完整覆盖 [0, frames)。 */
+export function planFastChunks(frames, introFrames = 0, chunkFrames = 600) {
+    const total = Math.max(1, Math.round(frames));
+    const step = Math.max(60, Math.round(chunkFrames));
+    const intro = Math.max(0, Math.min(total, Math.round(introFrames)));
+    const cuts = new Set([0, total]);
+    if (intro > 0 && intro < total)
+        cuts.add(intro);
+    for (let f = step; f < total; f += step) {
+        if (Math.abs(f - intro) >= Math.min(60, step / 2))
+            cuts.add(f);
+    }
+    const sorted = [...cuts].sort((a, b) => a - b);
+    return sorted.slice(0, -1).map((f0, i) => ({ f0, f1: sorted[i + 1] }));
+}
+/** CPU 已被其他任务占满时，主动收窄并发，避免多线程互相抢核导致整首失败。 */
+function cpuUnderPressure(cores) {
+    if (process.platform !== 'linux')
+        return false;
+    try {
+        const [l1] = os.loadavg();
+        return Number.isFinite(l1) && l1 > cores * 1.5;
+    }
+    catch {
+        return false;
+    }
+}
 function runFfmpegProcess(encoder, args, { cwd, deadline = 0 } = {}) {
     return new Promise((resolve, reject) => {
         const proc = spawn(encoder, args, { cwd, windowsHide: true });
@@ -1194,7 +1272,13 @@ function buildFastSegmentFilter(plan, seg, opts) {
             last = out;
         }
     }
-    const venc = opts.videoEncoder || defaultVideoEncoder;
+    const baseVenc = opts.videoEncoder || defaultVideoEncoder;
+    const venc = opts.presetOverride && !baseVenc.hardware
+        ? {
+            ...baseVenc,
+            baseArgs: baseVenc.baseArgs.map((a, i, arr) => (arr[i - 1] === '-preset' ? opts.presetOverride : a)),
+        }
+        : baseVenc;
     const filterSuffix = venc.filterSuffix ? `,${venc.filterSuffix}` : '';
     P.push(`[${last}]format=yuv420p,setpts=N/(${FPS}*TB)${filterSuffix}[vout]`);
     const filterFile = `fc-${seg.w}.txt`;
@@ -1208,7 +1292,7 @@ function buildFastSegmentFilter(plan, seg, opts) {
         opts.filterScriptOption || '-filter_complex_script', filterFile,
         '-map', '[vout]', '-r', String(FPS), '-frames:v', String(nFrames),
         ...videoEncoderOutputArgs(venc, videoCrf(), { threads: opts.x264Threads, lookahead: true }),
-        '-movflags', '+faststart', `seg-${String(seg.w).padStart(2, '0')}.mp4`,
+        `seg-${String(seg.w).padStart(2, '0')}.mp4`,
     ];
     return args;
 }
@@ -1240,8 +1324,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
             };
         }
     }
-    const envFps = Number(process.env.QQM_VIDEO_FPS);
-    const timelineOpts = Number.isFinite(envFps) && envFps >= 10 && envFps <= 30 ? { fps: Math.round(envFps) } : undefined;
+    const timelineOpts = { fps: videoFps() };
     let timeline = buildLyricTimeline(enriched, timelineOpts);
     const encoder = await findEncoder();
     const deadline = Date.now() + 900000;
@@ -1379,42 +1462,49 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         })().catch(() => null); // async-ok: async IIFE 返回 Promise
         const filterScriptOption = await filterScriptOptionFor(encoder);
         const videoEncoder = await selectVideoEncoder(encoder, { autoHardware: tier.cores <= 4 });
+        const profile = effectiveVideoProfile();
         const hardwareCap = Number(process.env.QQM_VIDEO_WORKERS) > 0 ? tier.workers : (videoEncoder.maxWorkers || tier.workers);
-        const active = Math.min(tier.workers, hardwareCap, frames);
+        let active = Math.min(tier.workers, hardwareCap, frames);
+        // 系统 CPU 已被抢占时主动退回单并发，避免多个线程/进程互相抢核触发超时或 OOM
+        if (active > 1 && cpuUnderPressure(tier.cores) && !(Number(process.env.QQM_VIDEO_WORKERS) > 0))
+            active = 1;
         const videoCpus = resolveVideoCpus();
-        console.log(`[qqmusic] 视频渲染参数: cores=${tier.cores} workers=${active} ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} cpus=${videoCpus || '-'}`);
-        onStage?.('tier', { ...tier, workers: active, videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware });
-        const tasks = [];
-        const ranges = [];
-        for (let w = 0; w < active; w++) {
-            const f0 = Math.floor((frames * w) / active);
-            const f1 = Math.floor((frames * (w + 1)) / active);
-            if (f1 <= f0)
-                continue;
-            const introEnd = Math.min(f1, Number(plan.introFrames) || 0);
-            if (f0 === 0 && introEnd > 0 && introEnd < f1) {
-                ranges.push({ f0: 0, f1: introEnd });
-                ranges.push({ f0: introEnd, f1 });
+        const niceLevel = resolveNiceLevel();
+        // 低并发时切成约 4 段以控制单次失败损失；高并发时按 worker 数切段保持并行度
+        const defaultChunkFrames = Math.max(120, Math.ceil(frames / (active > 2 ? active : 4)));
+        const chunkFrames = envInt('QQM_VIDEO_CHUNK_FRAMES', defaultChunkFrames, 60, 3000);
+        // 固定长度小段（开场单独隔离）：CPU 被抢占时只重试失败小段，已完成小段不丢
+        const chunks = planFastChunks(frames, Number(plan.introFrames) || 0, chunkFrames);
+        const segments = chunks.map((_, i) => path.join(workDir, `seg-${String(i).padStart(2, '0')}.mp4`));
+        console.log(`[qqmusic] 视频渲染参数: profile=${profile} cores=${tier.cores} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} cpus=${videoCpus || '-'} nice=${niceLevel || '-'}`);
+        onStage?.('tier', { ...tier, profile, workers: active, chunks: chunks.length, chunkFrames, fps, videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware });
+        let nextChunk = 0;
+        let poolSize = active;
+        let retries = 0;
+        const runChunk = async (idx, f0, f1, opts) => {
+            const args = buildFastSegmentFilter(plan, { w: idx, f0, f1, workDir }, { ...tier, ...opts, filterScriptOption, videoEncoder });
+            let command = encoder;
+            let commandArgs = args;
+            if (videoCpus) {
+                command = 'taskset';
+                commandArgs = ['-c', videoCpus, encoder, ...args];
             }
-            else {
-                ranges.push({ f0, f1 });
+            if (niceLevel) {
+                commandArgs = ['-n', String(niceLevel), command, ...commandArgs];
+                command = 'nice';
             }
-        }
-        const segments = ranges.map((_, i) => path.join(workDir, `seg-${String(i).padStart(2, '0')}.mp4`));
-        const runSeg = async (w, f0, f1) => {
-            const args = buildFastSegmentFilter(plan, { w, f0, f1, workDir }, { ...tier, filterScriptOption, videoEncoder });
-            const proc = videoCpus
-                ? spawn('taskset', ['-c', videoCpus, encoder, ...args], { cwd: workDir, windowsHide: true })
-                : spawn(encoder, args, { cwd: workDir, windowsHide: true });
+            const proc = spawn(command, commandArgs, { cwd: workDir, windowsHide: true });
             segProcs.add(proc);
             let stderr = '';
             proc.stderr.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
+            // 单段超时按 6 倍实时时长估算，避免被抢 CPU 时整段卡死到总超时
+            const chunkLimit = Math.min(deadline, Date.now() + Math.max(30000, Math.round(((f1 - f0) / fps) * 6000)));
             const timer = setTimeout(() => {
                 try {
                     proc.kill('SIGKILL');
                 }
                 catch { /* ignore */ }
-            }, Math.max(1000, deadline - Date.now()));
+            }, Math.max(1000, chunkLimit - Date.now()));
             timer.unref?.();
             try {
                 await new Promise((resolve, reject) => {
@@ -1427,19 +1517,37 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
                 segProcs.delete(proc);
             }
         };
-        if (active === 1 && ranges.length > 1) {
-            // 2C/2G 低配：单进程顺序编码，开场小段与主体分段隔离，主体段不再携带 intro overlay
-            tasks.push((async () => {
-                for (let i = 0; i < ranges.length; i++)
-                    await runSeg(i, ranges[i].f0, ranges[i].f1);
-            })());
-        }
-        else {
-            for (let i = 0; i < ranges.length; i++)
-                tasks.push(runSeg(i, ranges[i].f0, ranges[i].f1));
-        }
+        const workerLoop = async (workerId) => {
+            while (workerId < poolSize && nextChunk < chunks.length) {
+                const idx = nextChunk++;
+                const { f0, f1 } = chunks[idx];
+                let lastErr = null;
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    const opts = attempt === 0 ? {}
+                        : attempt === 1
+                            ? { ft: 1, x264Threads: Math.max(1, Math.floor(tier.x264Threads / 2)), presetOverride: 'superfast' }
+                            : { ft: 1, x264Threads: 1, presetOverride: 'ultrafast' };
+                    try {
+                        await runChunk(idx, f0, f1, opts);
+                        lastErr = null;
+                        break;
+                    }
+                    catch (err) {
+                        lastErr = err;
+                        retries++;
+                        if (Date.now() > deadline)
+                            break;
+                        if (poolSize > 1)
+                            poolSize--;
+                        console.warn(`[qqmusic] 分段 ${idx}（${f0}-${f1}）第 ${attempt + 1} 次失败：${err.message}；降档重试`);
+                    }
+                }
+                if (lastErr)
+                    throw lastErr;
+            }
+        };
         try {
-            await Promise.all(tasks);
+            await Promise.all(Array.from({ length: active }, (_, i) => workerLoop(i)));
         }
         catch (err) {
             for (const p of segProcs) {
@@ -1450,11 +1558,13 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
             }
             throw err;
         }
+        if (retries)
+            console.warn(`[qqmusic] 分段降档重试 ${retries} 次`);
         const audioPath = await audioJob;
         await finishLyricVideo(encoder, segments, workDir, target, duration, audioPath);
         if (!fs.existsSync(target) || !fs.statSync(target).size)
             throw new Error('FFmpeg 未产出视频');
-        onStage?.('done', { totalMs: Date.now() - tStart, workers: tier.workers });
+        onStage?.('done', { totalMs: Date.now() - tStart, workers: active, chunks: chunks.length, retries });
         return target;
     }
     catch (err) {

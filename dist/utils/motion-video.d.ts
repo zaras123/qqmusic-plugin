@@ -1,5 +1,6 @@
 export declare function availableMemoryMb(): any;
 export declare function findEncoder(): Promise<any>;
+export declare function effectiveVideoProfile(): string;
 export declare function videoEncoderOutputArgs(spec: any, crf: any, { threads, lookahead }?: {
     lookahead?: boolean;
     threads?: number;
@@ -30,6 +31,11 @@ export declare function buildLyricTimeline(data: any, { fps, maxSeconds, minSeco
     fps: number;
     frames: number;
 };
+/** 分段计划：开场段单独隔离，其余按固定步长切块，保证连续且完整覆盖 [0, frames)。 */
+export declare function planFastChunks(frames: any, introFrames?: number, chunkFrames?: number): {
+    f0: number;
+    f1: number;
+}[];
 /**
  * 纯 ffmpeg 快速歌词视频：浏览器一次性预烘焙精灵 -> 关闭预烘焙 DOM -> ffmpeg 全帧合成 + libx264 + AAC。
  * 2C/2G 默认单 ffmpeg 进程（峰值 RSS 约 0.7GB）；高配机器按核数与可用内存自动并行最多 12 段。
