@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { request, normalizeSearchItem, searchPlatformSongs } from './api.js'
 import { platformAliasPattern, platformOf } from './platforms.js'
 import { effectiveProvider } from './primary-provider.js'
-import { isV2Unlocked, platformEnabled } from './v2.js'
+import { platformEnabled } from './v2.js'
 import { setSession, pickSession } from './session.js'
 import { downloadAudio, getTempDir } from './send.js'
 
@@ -41,7 +41,7 @@ export async function platformFeatures(e,cfg,presentList,accountAction) {
   try{source=source||await effectiveProvider(e,cfg,match[1]||'')}catch{await e.reply('该音源未启用或主音源配置无效');return true}
   if(!['netease','kugou','bilibili'].includes(source))return false
   const label=platformOf(source)?.label||source
-  if(!isV2Unlocked(cfg)||!platformEnabled(cfg,source)){await e.reply('该音源未启用');return true}
+  if(!platformEnabled(cfg,source)){await e.reply('该音源未启用');return true}
   if(['login','logout','refresh','sync'].includes(action)&&e.isMaster!==true){await e.reply('账号操作仅限主人');return true}
   if(['login','logout'].includes(action)&&(e.isGroup||e.group_id)){await e.reply('账号操作请在私聊使用，不会操作 QQ 登录态');return true}
   if(['login','logout','status'].includes(action)){

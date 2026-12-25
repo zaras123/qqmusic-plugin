@@ -85,14 +85,50 @@ test('MCP default search and chart route follow global provider',async()=>{
   await executeMcpTool(e,catalog.find(t=>t.name==='qqmusic_charts'),{argument:'热歌榜'},cfg)
   assert.ok(calls.some(u=>u.pathname==='/top'&&u.searchParams.get('source')==='netease'))
 })
-test('disabled global provider reports error without requests or silent fallback',async()=>{
-  cfg.unlockV2=false;calls.length=0
+test('explicitly disabled global provider reports error without requests or silent fallback',async()=>{
+  cfg.platforms={netease:{enabled:false}};calls.length=0
   try{
     const e=event('#qqm排行')
     await new qqmusicChart().chart(e)
     assert.equal(calls.length,0)
-    assert.ok(e.text.some(t=>/未启用/.test(t)))
-  }finally{cfg.unlockV2=true}
+    assert.ok(e.text.some(t=>/未启用|已停用/.test(t)))
+  }finally{cfg.platforms={};cfg.unlockV2=true}
+})
+test('primaryProvider netease works without unlockV2 and merges local library over legacy API responses',async()=>{
+  const listHandler=(req,res)=>{
+    const u=new URL(req.url,'http://fixture'); calls.push(u)
+    const source=u.searchParams.get('source')||'qq'
+    // 模拟线上旧热更 API：?source=netease 只回在线结果（本地与在线 songmid 故意重复一条）
+    const online={songmid:'ne_123',songname:'在线同名曲',source,external:true,singer:[{name:'歌手'}]}
+    const local={songmid:'ne_123',songName:'本地同名曲',songname:'本地同名曲',source:'library',local:true,libraryId:'lib_local1',external:true}
+    const data=u.pathname==='/search'?{list:[local,online]}:u.pathname==='/library/list'?{items:[
+      {id:'lib_local1',songmid:'ne_123',title:'本地同名曲',artist:'本地歌手',quality:'320k',duration:180,filePresent:true,file:'a.mp3'},
+      {id:'lib_local2',songmid:'',title:'纯本地曲目',artist:'歌手乙',quality:'flac',duration:120,filePresent:true,ext:'.flac'},
+    ]}:{list:[]}
+    res.setHeader('content-type','application/json')
+    res.end(JSON.stringify({result:100,data}))
+  }
+  const prevHandler=server.listeners('request')[0]
+  server.removeAllListeners('request')
+  server.on('request',listHandler)
+  const prevProvider=cfg.primaryProvider,prevUnlock=cfg.unlockV2,prevLocal=cfg.localLibrary
+  cfg.primaryProvider='netease';cfg.unlockV2=false;cfg.localLibrary=true;calls.length=0
+  try{
+    const e=event('#qqm点歌 本地同名曲','local-merge-group')
+    await new qqmusicSong().pickSong(e)
+    assert.ok(calls.some(u=>u.pathname==='/search'&&u.searchParams.get('source')==='netease'),'must call NetEase search API')
+    assert.ok(calls.some(u=>u.pathname==='/library/list'),'must query local library explicitly')
+    const session=await getSession('local-merge-group')
+    assert.equal(session.data[0].local,true)
+    assert.equal(session.data[0].libraryId,'lib_local1')
+    assert.equal(session.data[1].libraryId,'lib_local2')
+    // 本地已有的 ne_123 不再重复出现在在线列表里，剩余曲目按序号连续排列
+    assert.equal(session.data.filter(s=>s.songmid==='ne_123'&&!s.local).length,0)
+    assert.deepEqual(session.data.map(s=>s.index),session.data.map((_,i)=>i+1))
+  }finally{
+    server.removeAllListeners('request');server.on('request',prevHandler)
+    cfg.primaryProvider=prevProvider;cfg.unlockV2=prevUnlock;cfg.localLibrary=prevLocal
+  }
 })
 test('global QQ respects third-party fill and does not switch platforms on empty results',async()=>{
   cfg.primaryProvider='qq';cfg.extraSources=true;emptySearch=true;calls.length=0

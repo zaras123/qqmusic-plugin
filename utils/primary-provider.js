@@ -1,5 +1,5 @@
 import { getPref } from './pref.js'
-import { isV2Unlocked, platformEnabled, qqSourceEnabled } from './v2.js'
+import { platformEnabled, qqSourceEnabled } from './v2.js'
 import { platformOf, platformIdOf, VISIBLE_PLATFORMS } from './platforms.js'
 
 export const PROVIDER_LABELS = Object.freeze(Object.fromEntries(
@@ -15,7 +15,7 @@ export function providerId(value) {
 export function validateProvider(cfg,source) {
   if(!PROVIDER_LABELS[source])throw new Error('不支持该主音源')
   if(source==='qq'&&!qqSourceEnabled(cfg))throw new Error('QQ音乐主音源未启用')
-  if(source!=='qq'&&(!isV2Unlocked(cfg)||!platformEnabled(cfg,source)))throw new Error(`${PROVIDER_LABELS[source]}未启用，请先配置多平台音源`)
+  if(source!=='qq'&&!platformEnabled(cfg,source))throw new Error(`${PROVIDER_LABELS[source]}已停用，请检查平台音源开关`)
   return source
 }
 export function configuredProvider(cfg) {
@@ -27,7 +27,6 @@ export function configuredProvider(cfg) {
 export async function currentSourceOf(e,cfg) {
   const global=configuredProvider(cfg)
   if(global)return global==='qq'?null:{p:platformOf(global),scope:'global',own:false,global:true}
-  if(!isV2Unlocked(cfg))return null
   const group=String(e?.group_id||e?.groupId||''),user=String(e?.user_id||e?.userId||'')
   const scopes=group?[user?`${group}:u:${user}`:'',group].filter(Boolean):[user].filter(Boolean)
   for(const scope of scopes){const pref=await getPref(scope),p=platformOf(pref?.source||'');if(p&&!p.own&&platformEnabled(cfg,p.id))return {p,scope,own:scope!==group}}

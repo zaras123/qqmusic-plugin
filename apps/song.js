@@ -93,7 +93,7 @@ function formatListText(list, { title = 'QQ音乐点歌结果' } = {}) {
     acc[kind] = (acc[kind] || 0) + 1
     return acc
   }, {})
-  const srcNote = `\n（本次来源：本地库 ${counts.local || 0} · QQ官方 ${counts.official || 0} · 填充 ${counts.fill || 0}；按序号点播）`
+  const srcNote = `\n（本次来源：本地库 ${counts.local || 0} · QQ官方 ${counts.official || 0} · 主音源 ${counts.platform || 0} · 补充曲 ${counts.fill || 0}；按序号点播）`
   return (
     `♫ ${title}（#qqm听序号 或 #听序号；🎬=有MV，可 #qqmMV 播放 序号）${srcNote}\n${lines.join('\n')}`
   )
@@ -319,28 +319,18 @@ export class qqmusicSong extends (await loadPluginBase()) {
      */
     const platName = parsed.plat
     if (platName) {
-      if (!isV2Unlocked(cfg)) return false
       return await this.pickSongOnPlatform(e, platName, keyword)
     }
 
     const userKey = String(e.user_id || '')
     try {
-      // 2.0：本群设过"当前音源"就直接用它（#qqm源 网易云 → 之后 #qqm点歌 都走网易云）
+      // 当前主音源（#qqm源 网易云 / 全局 primaryProvider）直接生效，不再依赖隐藏的 unlockV2 彩蛋
       const cur = await currentSourceOf(e, cfg)
       if (cur) {
         return await this.pickSongOnPlatform(e, cur.p.id, keyword, { viaSource: true })
       }
 
-      /**
-       * QQ 音源被关掉时，这个命令就是"跨平台点歌"（QQ 不是唯一主干）。
-       *
-       * ⚠️ `qqEnabled` 是 **2.0 的开关**（"QQ 不是主营"是 2.0 才有的设定），
-       * 所以它和平台清单一样**受？？？闸门管**：
-       *   · 未解锁：锅巴里看不到这个字段（见 guoba/schemas.js），行为也一律当"开着"，
-       *     与 2.0 之前逐字一致 —— 老用户即使 yaml 里留着 `qqEnabled: false`
-       *     （比如从 2.0 退回去），点歌也不会突然只搜外源；
-       *   · 解锁：开关才真正生效（锅巴里也才会出现）。
-       */
+      // QQ 音源被显式关闭时才跨平台点歌（主音源为空且 unlockV2 关闭时 QQ 老行为保持不变）
       if (isV2Unlocked(cfg) && !qqSourceEnabled(cfg)) {
         await e.reply(`正在搜索（${multiLabel(cfg)}）：${keyword}`)
         return await this.pickAcrossPlatforms(e, { keyword, cfg, userKey, reason: 'qq-off' })
@@ -441,7 +431,6 @@ export class qqmusicSong extends (await loadPluginBase()) {
   async pickSongPlatform(e) {
     const cfg = this.cfg()
     if (!cfg.enable || cfg.enableSongRequest === false) return false
-    if (!isV2Unlocked(cfg)) return false
     // 复用点歌那条规则（它同时认「平台+点歌」与「平台+关键词」两种写法），只要求带平台前缀
     const { plat: platName, keyword } = parseSongCmd(String(e.msg || ''))
     if (!platName || !keyword) return false
@@ -487,13 +476,15 @@ export class qqmusicSong extends (await loadPluginBase()) {
         )
         return true
       }
+      const pageSize = platformMaxList(cfg, p.id)
       const seen = new Set(res.list.map(row => row.songmid))
       let added = 0
       for (const row of supplement?.list || []) {
+        if (res.list.length >= pageSize || added >= 5) break
         if (!row.songmid || row.local || !extra.includes(row.source) || seen.has(row.songmid)) continue
         seen.add(row.songmid)
         res.list.push({ ...row, index: res.list.length + 1 })
-        if (++added === 5) break
+        added++
       }
       return await this.presentList(e, {
         keyword,
@@ -516,8 +507,6 @@ export class qqmusicSong extends (await loadPluginBase()) {
    * 能扫码的给 `#qqm<平台>登录`，凭据类的给 POST 接口，匿名音源标"不需要账号"。
    */
   async platformsStatusCard(e) {
-    const cfg = this.cfg()
-    if (!isV2Unlocked(cfg)) return false
     const userKey = String(e.user_id || '')
     try {
       await e.reply('正在查各家平台的登录状态…')
@@ -545,8 +534,6 @@ export class qqmusicSong extends (await loadPluginBase()) {
    * 未解锁（？？？关着）时**静默放行**：这些命令在 1.9 里不存在。
    */
   async platformStatusCard(e) {
-    const cfg = this.cfg()
-    if (!isV2Unlocked(cfg)) return false
     const { plat } = parsePlatformStatusCmd(String(e.msg || ''))
     const p = platformOf(plat)
     if (!p) return false
@@ -768,9 +755,8 @@ export class qqmusicSong extends (await loadPluginBase()) {
       await e.reply('用法：#qqm播放 关键词')
       return true
     }
-    // 带平台前缀（#qqm网易云播放 晴天）：只在那家搜第一条再播；未解锁时静默放行
+    // 带平台前缀（#qqm网易云播放 晴天）：只在那家搜第一条再播
     if (platName) {
-      if (!isV2Unlocked(cfg)) return false
       return await this.playDirectOnPlatform(e, platName, keyword)
     }
     const userKey = String(e.user_id || '')
@@ -922,12 +908,11 @@ export class qqmusicSong extends (await loadPluginBase()) {
      * 又没登录，就"没词"。数字序号（`#qqm歌词1`）不受影响：那条走会话里的歌。
      */
     const lyricPlat =
-      platName && isV2Unlocked(cfg)
+      platName
         ? platformOf(platName)
         : !/^\d{1,2}$/.test(key)
           ? (await currentSourceOf(e, cfg))?.p
           : null
-    if (platName && !isV2Unlocked(cfg)) return false // 未解锁：平台写法静默放行
     if (lyricPlat && !platformEnabled(cfg, lyricPlat.id)) {
       await e.reply(`${lyricPlat.label} 音源已被关闭（锅巴 → 音源平台）`)
       return true

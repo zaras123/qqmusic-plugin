@@ -1,6 +1,6 @@
 import { QQMUSIC_QUALITY_LIST } from './quality.js'
 import { platformAliasPattern, platformOf, platformOfMid, platformQualities } from './platforms.js'
-import { isV2Unlocked, platformEnabled, platformQualityPref } from './v2.js'
+import { platformEnabled, platformQualityPref } from './v2.js'
 
 export const RE_QUALITY = new RegExp(
   '^#?qqm\\s*(?:(' + platformAliasPattern({ includeOwn: true }) + ')\\s*)?音质\\s*(\\S*)$', 'i'
@@ -42,7 +42,7 @@ export function qualityCommand(msg, cfg) {
   const match = String(msg).trim().match(RE_QUALITY)
   if (!match) return null
   const p = platformOf(match[1] || cfg.primaryProvider || 'qq')
-  if (!p || (!p.own && (!isV2Unlocked(cfg) || !platformEnabled(cfg, p.id)))) {
+  if (!p || (!p.own && !platformEnabled(cfg, p.id))) {
     return { message: '平台未启用，请检查多平台音源配置' }
   }
   const { current, list } = qualityView(cfg, p.id)
