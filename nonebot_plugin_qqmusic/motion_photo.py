@@ -140,11 +140,15 @@ def _plan_fast_workers(frame_count: int) -> dict:
     workers = min(workers, frame_cap, max(1, int(frame_count)))
     mem_workers = max(1, int(math.floor((mem_mb - 450) / 800))) if mem_mb else 1
     workers = max(1, min(workers, mem_workers))
+    # 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
+    # 每个 worker 至少能分到 3 核时，把滤镜线程提高到 4 以内（2 核机型保持 1，避免反向抢线程）。
+    cores_per_worker = cores / max(1, workers)
+    ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
     try:
-        ft_env = int(os.environ.get("QQM_VIDEO_FILTER_THREADS") or 1)
+        ft_env = int(os.environ.get("QQM_VIDEO_FILTER_THREADS") or 0)
     except ValueError:
-        ft_env = 1
-    ft = ft_env if 1 <= ft_env <= 4 else 1
+        ft_env = 0
+    ft = ft_env if 1 <= ft_env <= 4 else ft_default
     return {"workers": workers, "ft": ft, "x264Threads": 2, "cores": cores, "memMb": mem_mb}
 
 
@@ -1207,8 +1211,15 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         except Exception:  # noqa: BLE001
             pass
         await page.evaluate(prebake_js)
-        # 内存充足时一次性整表预烘焙（无分批开销）；低内存才走分批以压低 Chromium 峰值内存。
-        high_memory = (_available_memory_mb() or 0) >= 6144 and _effective_cpu_count() >= 6
+        # 可用内存充足时一次性整表预烘焙（无分批/拼表开销）；低内存才分批以压低 Chromium 峰值内存。
+        # QQM_PREBAKE_HIGH_MEMORY=1/0 可强制覆盖（容器/宿主内存读数不准确时使用）。
+        hm_forced = str(os.environ.get("QQM_PREBAKE_HIGH_MEMORY") or "").strip().lower()
+        if hm_forced in ("1", "true"):
+            high_memory = True
+        elif hm_forced in ("0", "false"):
+            high_memory = False
+        else:
+            high_memory = (_available_memory_mb() or 0) >= 6144
         begin_info = await page.evaluate("(opts) => window.qqmPrebakeBegin(opts)", {
             **timeline, "duration": duration, "frames": frames, "fps": fps,
             "highMemory": high_memory,
