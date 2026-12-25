@@ -140,6 +140,24 @@ OneBot V11：
 > SUPERUSERS=["your qq id"]
 > ```
 
+## 视频渲染环境变量
+
+歌词视频快速引擎支持以下可选环境变量（不设置则使用默认值）：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `QQM_VIDEO_FPS` | `20` | 输出帧率（10–30）。设为 `15` 可减少 25% 帧数与渲染耗时，但画面帧率降低。 |
+| `QQM_VIDEO_WORKERS` | 自动 | FFmpeg 并行分段数；显式设置时不再被可用内存自动上限压回（仍受帧数分段上限约束，内存不足时谨慎调大）。 |
+| `QQM_VIDEO_FILTER_THREADS` | 自动（1–4） | 每个 FFmpeg 的滤镜线程数。 |
+| `QQM_VIDEO_X264_THREADS` | `2` | 每个 FFmpeg 的 libx264 编码线程数（1–16）。 |
+| `QQM_VIDEO_PRESET` | `veryfast` | libx264 preset（`ultrafast` … `placebo`），越慢通常压缩率越高。 |
+| `QQM_VIDEO_CRF` | `20` | libx264 CRF（0–51），数值越小画质越高、体积/耗时越大。 |
+| `QQM_VIDEO_MEM_RESERVE_MB` | `450` | 自动计算 worker 时给宿主预留的内存 MB。 |
+| `QQM_VIDEO_WORKER_MEM_MB` | `800` | 自动计算 worker 时按每个 worker 估算的内存 MB。 |
+| `QQM_VIDEO_CPUS` | 空 | 仅 Linux 真实大小核机器可选：如 `4-7`，通过 util-linux `taskset` 把 FFmpeg 绑定到指定 CPU；仅在 `cpu_capacity` 确认异构且 `taskset` 可用时生效，否则自动回退为普通启动。 |
+| `QQM_VIDEO_ENCODER` | `auto` | `auto` / `libx264` / 硬件编码器（`h264_nvenc`、`h264_qsv`、`h264_amf`、`h264_videotoolbox`、`h264_vaapi`），探测失败回退 libx264。 |
+| `QQM_CHROME_DISABLE_GPU` | 自动 | `1`/`0` 强制关闭/开启 Chromium GPU 合成（可用内存低于 3GB 时默认关闭）。 |
+
 ## 安装
 
 1. 使用 **NoneBot 2.5.x**、**Python 3.10+**（建议 3.12）与 **nonebot-adapter-onebot**，按对应 OneBot V11 实现登录机器人账号。

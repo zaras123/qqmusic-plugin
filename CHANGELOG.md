@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.12
+
+- 按手机端实测反馈完善视频渲染调度：`QQM_VIDEO_WORKERS` 显式设置时不再被可用内存估算压回，并输出内存并发提示；新增 `QQM_VIDEO_MEM_RESERVE_MB`（默认 450）与 `QQM_VIDEO_WORKER_MEM_MB`（默认 800）可调。
+- 新增 `QQM_VIDEO_X264_THREADS`（默认 2）、`QQM_VIDEO_PRESET`（默认 `veryfast`）、`QQM_VIDEO_CRF`（默认 20）环境变量，并在 README 补充 `QQM_VIDEO_FPS` 等视频渲染环境变量说明；每次歌词视频渲染输出一行 `视频渲染参数` 日志（cores/workers/ft/x264Threads/memMb/encoder/preset/crf/cpus）。
+- Linux 真实大小核机器新增可选 `QQM_VIDEO_CPUS`（例如 `4-7`）通过 util-linux `taskset` 绑定 FFmpeg CPU：仅当 `cpu_capacity` 确认 max≥min×1.5 且 util-linux `taskset` 可用时生效，否则原样启动；不再默认按大小核假设自动增加滤镜线程。
+
 ## v2.2.11
 
 - 适配手机大小核 CPU 调度：Linux/Android 上读取允许 CPU 列表与 `cpu_capacity`/`cpufreq` 拓扑（Termux 或 sysfs 不可读时按 Android 内核识别，可用 `QQM_CPU_HETEROGENEOUS=1/0` 强制覆盖），避免 Node 低估手机可用核数；大小核机型即使 worker 较少，也把每个 worker 的滤镜线程补到 `ceil(核数/worker)`（最多 4 个），让总线程数超过大核并发数，促使调度器把任务同时铺到大核和小核；普通 x86 机器保持原线程策略。

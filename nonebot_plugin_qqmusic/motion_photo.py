@@ -8,10 +8,13 @@ import logging
 import math
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+from nonebot import logger as nb_logger
 
 logger = logging.getLogger("qqmusic.motion")
 
@@ -77,47 +80,85 @@ def _available_memory_mb():
     return None
 
 
+def _parse_cpu_list(raw: str) -> list[int]:
+    ids: list[int] = []
+    for part in str(raw or "").strip().split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            if not (a.isdigit() and b.isdigit()):
+                return []
+            lo, hi = int(a), int(b)
+            if hi < lo:
+                return []
+            ids.extend(range(lo, hi + 1))
+        elif part.isdigit():
+            ids.append(int(part))
+        else:
+            return []
+    return ids
+
+
 def _cpu_topology() -> dict:
-    """Linux/Android CPU 拓扑：尽量读取允许 CPU 的 cpu_capacity / cpufreq，判断大小核机型。"""
-    result = {"allowed": 0, "hetero": False}
-    forced = str(os.environ.get("QQM_CPU_HETEROGENEOUS") or "").strip().lower()
-    if forced in ("1", "true"):
-        result["hetero"] = True
-    elif forced in ("0", "false"):
-        result["hetero"] = False
+    """Linux CPU 拓扑：只有允许 CPU 的 cpu_capacity 全部可读且 max>=min*1.5 才认定异构大小核。"""
+    result = {"allowed": 0, "ids": [], "capacity_verified": False, "hetero": False}
     try:
-        if not (sys.platform.startswith("linux") or sys.platform == "android"):
+        if not sys.platform.startswith("linux"):
             return result
-        try:
-            ids = sorted(os.sched_getaffinity(0))
-        except Exception:  # noqa: BLE001
-            ids = list(range(os.cpu_count() or 0))
+        ids = sorted(os.sched_getaffinity(0))
+        result["ids"] = ids
         result["allowed"] = len(ids)
-        if forced not in ("1", "true", "0", "false"):
-            caps = []
-            for cid in ids:
-                for path in (f"/sys/devices/system/cpu/cpu{cid}/cpu_capacity", f"/sys/devices/system/cpu/cpu{cid}/cpufreq/cpuinfo_max_freq"):
-                    try:
-                        v = int(Path(path).read_text(encoding="utf-8").strip())
-                        if v > 0:
-                            caps.append(v)
-                            break
-                    except Exception:  # noqa: BLE001
-                        pass
-            if ids and len(caps) == len(ids):
-                if max(caps) >= min(caps) * 1.5:
-                    result["hetero"] = True
-            else:
-                # 部分 Termux/容器里 sysfs 不可读：内核 release 含 android 或 Termux PREFIX 时按大小核处理
-                try:
-                    rel = os.uname().release.lower()
-                except Exception:  # noqa: BLE001
-                    rel = ""
-                if sys.platform == "android" or "android" in rel or "termux" in str(os.environ.get("PREFIX") or "").lower():
-                    result["hetero"] = True
+        if not ids:
+            return result
+        caps = []
+        for cid in ids:
+            try:
+                v = int(Path(f"/sys/devices/system/cpu/cpu{cid}/cpu_capacity").read_text(encoding="utf-8").strip())
+                if v > 0:
+                    caps.append(v)
+            except Exception:  # noqa: BLE001
+                pass
+        if len(caps) == len(ids):
+            result["capacity_verified"] = True
+            result["hetero"] = max(caps) >= min(caps) * 1.5
     except Exception:  # noqa: BLE001
         pass
     return result
+
+
+def _resolve_video_cpus() -> str | None:
+    """可选：Linux 真实大小核机器用 QQM_VIDEO_CPUS 指定 FFmpeg 的 taskset CPU 列表。"""
+    raw = str(os.environ.get("QQM_VIDEO_CPUS") or "").strip()
+    if not raw:
+        return None
+
+    def fail(why: str) -> None:
+        logger.warning("QQM_VIDEO_CPUS=%s 未启用: %s", raw, why)
+        return None
+
+    if not sys.platform.startswith("linux"):
+        return fail("仅支持 Linux")
+    want = _parse_cpu_list(raw)
+    if not want:
+        return fail("CPU 列表格式无效")
+    topo = _cpu_topology()
+    if not topo["capacity_verified"] or not topo["hetero"]:
+        return fail("未检测到真实大小核 cpu_capacity")
+    if topo["ids"] and any(cid not in topo["ids"] for cid in want):
+        return fail("包含当前进程不可用的 CPU")
+    exe = shutil.which("taskset")
+    if not exe:
+        return fail("未找到 util-linux 版 taskset")
+    try:
+        probe = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=2)
+        out = ((probe.stdout or "") + "\n" + (probe.stderr or "")).lower()
+        if probe.returncode != 0 or "util-linux" not in out:
+            return fail("未找到 util-linux 版 taskset")
+    except Exception:  # noqa: BLE001
+        return fail("未找到 util-linux 版 taskset")
+    return raw
 
 
 def _effective_cpu_count() -> int:
@@ -163,14 +204,14 @@ def _effective_cpu_count() -> int:
 
 def _plan_fast_workers(frame_count: int) -> dict:
     """低配友好分档：2C/2G 单 ffmpeg 进程、x264 2 线程；按可用内存与帧数再限流。"""
-    topo = _cpu_topology()
     cores = _effective_cpu_count()
     mem_mb = _available_memory_mb()
     try:
         env_w = float(os.environ.get("QQM_VIDEO_WORKERS") or 0)
     except ValueError:
         env_w = 0.0
-    if env_w >= 1:
+    env_workers_set = env_w >= 1
+    if env_workers_set:
         workers = max(1, int(math.floor(env_w + 0.5)))
     elif cores <= 2:
         workers = 1
@@ -182,22 +223,28 @@ def _plan_fast_workers(frame_count: int) -> dict:
         workers = min(12, max(2, cores // 2))
     frame_cap = max(1, max(1, int(frame_count)) // 60)
     workers = min(workers, frame_cap, max(1, int(frame_count)))
-    mem_workers = max(1, int(math.floor((mem_mb - 450) / 800))) if mem_mb else 1
-    workers = max(1, min(workers, mem_workers))
-    # 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
-    # 手机大小核：Linux EAS 调度倾向先把线程集中到大核，线程数少于大核数时小核完全空闲。
-    # 大小核机型保证每个 worker 的任务数足以让总线程超过大核并发数，调度器才会把溢出任务放到小核。
-    cores_per_worker = cores / max(1, workers)
-    if topo["hetero"]:
-        ft_default = max(1, min(4, int(math.ceil(cores_per_worker))))
+    reserve_mb = _env_int("QQM_VIDEO_MEM_RESERVE_MB", 450, 0, 65536)
+    worker_mem_mb = _env_int("QQM_VIDEO_WORKER_MEM_MB", 800, 64, 65536)
+    mem_workers = max(1, int(math.floor((mem_mb - reserve_mb) / worker_mem_mb))) if mem_mb else 1
+    if env_workers_set:
+        if workers > mem_workers:
+            logger.warning(
+                "QQM_VIDEO_WORKERS=%s 超出按可用内存估算的并发 %s（mem=%sMB），已按显式设置执行",
+                workers, mem_workers, mem_mb if mem_mb is not None else "?",
+            )
     else:
-        ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
+        workers = max(1, min(workers, mem_workers))
+    # 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
+    # 每个 worker 至少能分到 3 核时，把滤镜线程提高到 4 以内（2 核机型保持 1，避免反向抢线程）。
+    cores_per_worker = cores / max(1, workers)
+    ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
     try:
         ft_env = int(os.environ.get("QQM_VIDEO_FILTER_THREADS") or 0)
     except ValueError:
         ft_env = 0
     ft = ft_env if 1 <= ft_env <= 4 else ft_default
-    return {"workers": workers, "ft": ft, "x264Threads": 2, "cores": cores, "memMb": mem_mb}
+    x264_threads = _env_int("QQM_VIDEO_X264_THREADS", 2, 1, 16)
+    return {"workers": workers, "ft": ft, "x264Threads": x264_threads, "cores": cores, "memMb": mem_mb}
 
 
 
@@ -357,11 +404,32 @@ def _find_vaapi_device() -> str:
     return ""
 
 
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or str(raw).strip() == "":
+        return default
+    try:
+        value = int(round(float(str(raw).strip())))
+    except (TypeError, ValueError):
+        return default
+    return value if lo <= value <= hi else default
+
+
+def _video_preset() -> str:
+    raw = str(os.environ.get("QQM_VIDEO_PRESET") or "").strip().lower()
+    allowed = {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}
+    return raw if raw in allowed else "veryfast"
+
+
+def _video_crf() -> int:
+    return _env_int("QQM_VIDEO_CRF", 20, 0, 51)
+
+
 def _video_encoder_spec(name: str) -> dict | None:
     if name == "libx264":
         return {
             "id": name, "hardware": False, "pre_input": [], "filter_suffix": "",
-            "base_args": ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"],
+            "base_args": ["-c:v", "libx264", "-preset", _video_preset(), "-pix_fmt", "yuv420p"],
             "rate": lambda crf: ["-crf", str(crf)],
         }
     if name == "h264_nvenc":
@@ -561,7 +629,7 @@ async def _start_encoder(encoder: str, fps: int, target: Path, audio=None):
         ]
     args += [
         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-        *_video_encode_args(_video_encoder_spec("libx264"), 20, threads=2),
+        *_video_encode_args(_video_encoder_spec("libx264"), _video_crf(), threads=2),
     ]
     if duration:
         args += ["-t", f"{duration:.3f}"]
@@ -1152,7 +1220,7 @@ def _build_fast_segment_filter(
         "-sws_flags", "fast_bilinear",
         filter_script_option, filter_file,
         "-map", "[vout]", "-r", str(fps), "-frames:v", str(n_frames),
-        *_video_encode_args(spec, 20, threads=x264_threads, lookahead=True),
+        *_video_encode_args(spec, _video_crf(), threads=x264_threads, lookahead=True),
         "-movflags", "+faststart", f"seg-{w_idx:02d}.mp4",
     ]
 
@@ -1356,12 +1424,19 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             env_w = 0.0
         hw_cap = int(tier["workers"]) if env_w >= 1 else int(video_spec.get("max_workers") or tier["workers"])
         active = min(int(tier["workers"]), hw_cap, frames)
+        video_cpus = _resolve_video_cpus()
+        nb_logger.info(
+            f"[qqmusic] 视频渲染参数: cores={tier['cores']} workers={active} ft={tier['ft']} x264Threads={tier['x264Threads']} "
+            f"memMb={tier.get('memMb') if tier.get('memMb') is not None else '?'} encoder={video_spec['id']} "
+            f"preset={'-' if video_spec.get('hardware') else _video_preset()} crf={_video_crf()} cpus={video_cpus or '-'}"
+        )
         seg_paths: list[Path] = []
         seg_tasks: list[asyncio.Task] = []
 
         async def render_segment(seg_args, seg_path: Path):
+            spawn_args = ["taskset", "-c", video_cpus, encoder, *seg_args] if video_cpus else [encoder, *seg_args]
             proc = await asyncio.create_subprocess_exec(
-                encoder, *seg_args, cwd=str(work),
+                *spawn_args, cwd=str(work),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
             )
