@@ -77,6 +77,49 @@ def _available_memory_mb():
     return None
 
 
+def _cpu_topology() -> dict:
+    """Linux/Android CPU 拓扑：尽量读取允许 CPU 的 cpu_capacity / cpufreq，判断大小核机型。"""
+    result = {"allowed": 0, "hetero": False}
+    forced = str(os.environ.get("QQM_CPU_HETEROGENEOUS") or "").strip().lower()
+    if forced in ("1", "true"):
+        result["hetero"] = True
+    elif forced in ("0", "false"):
+        result["hetero"] = False
+    try:
+        if not (sys.platform.startswith("linux") or sys.platform == "android"):
+            return result
+        try:
+            ids = sorted(os.sched_getaffinity(0))
+        except Exception:  # noqa: BLE001
+            ids = list(range(os.cpu_count() or 0))
+        result["allowed"] = len(ids)
+        if forced not in ("1", "true", "0", "false"):
+            caps = []
+            for cid in ids:
+                for path in (f"/sys/devices/system/cpu/cpu{cid}/cpu_capacity", f"/sys/devices/system/cpu/cpu{cid}/cpufreq/cpuinfo_max_freq"):
+                    try:
+                        v = int(Path(path).read_text(encoding="utf-8").strip())
+                        if v > 0:
+                            caps.append(v)
+                            break
+                    except Exception:  # noqa: BLE001
+                        pass
+            if ids and len(caps) == len(ids):
+                if max(caps) >= min(caps) * 1.5:
+                    result["hetero"] = True
+            else:
+                # 部分 Termux/容器里 sysfs 不可读：内核 release 含 android 或 Termux PREFIX 时按大小核处理
+                try:
+                    rel = os.uname().release.lower()
+                except Exception:  # noqa: BLE001
+                    rel = ""
+                if sys.platform == "android" or "android" in rel or "termux" in str(os.environ.get("PREFIX") or "").lower():
+                    result["hetero"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    return result
+
+
 def _effective_cpu_count() -> int:
     """有效 CPU 核数：优先取调度亲和性（sched_getaffinity / Windows 亲和掩码）与 cgroup CPU 配额。"""
     cores = None
@@ -120,6 +163,7 @@ def _effective_cpu_count() -> int:
 
 def _plan_fast_workers(frame_count: int) -> dict:
     """低配友好分档：2C/2G 单 ffmpeg 进程、x264 2 线程；按可用内存与帧数再限流。"""
+    topo = _cpu_topology()
     cores = _effective_cpu_count()
     mem_mb = _available_memory_mb()
     try:
@@ -141,9 +185,13 @@ def _plan_fast_workers(frame_count: int) -> dict:
     mem_workers = max(1, int(math.floor((mem_mb - 450) / 800))) if mem_mb else 1
     workers = max(1, min(workers, mem_workers))
     # 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
-    # 每个 worker 至少能分到 3 核时，把滤镜线程提高到 4 以内（2 核机型保持 1，避免反向抢线程）。
+    # 手机大小核：Linux EAS 调度倾向先把线程集中到大核，线程数少于大核数时小核完全空闲。
+    # 大小核机型保证每个 worker 的任务数足以让总线程超过大核并发数，调度器才会把溢出任务放到小核。
     cores_per_worker = cores / max(1, workers)
-    ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
+    if topo["hetero"]:
+        ft_default = max(1, min(4, int(math.ceil(cores_per_worker))))
+    else:
+        ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
     try:
         ft_env = int(os.environ.get("QQM_VIDEO_FILTER_THREADS") or 0)
     except ValueError:

@@ -2,6 +2,10 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.11
+
+- 适配手机大小核 CPU 调度：Linux/Android 上读取允许 CPU 列表与 `cpu_capacity`/`cpufreq` 拓扑（Termux 或 sysfs 不可读时按 Android 内核识别，可用 `QQM_CPU_HETEROGENEOUS=1/0` 强制覆盖），避免 Node 低估手机可用核数；大小核机型即使 worker 较少，也把每个 worker 的滤镜线程补到 `ceil(核数/worker)`（最多 4 个），让总线程数超过大核并发数，促使调度器把任务同时铺到大核和小核；普通 x86 机器保持原线程策略。
+
 ## v2.2.10
 
 - 修复低内存多核机器视频渲染 CPU 利用率过低的问题：当内存限制使并行 worker 降为 1 而 CPU 核数仍较多时，自动把单个 FFmpeg 的滤镜线程数提升到最多 4 个（2 核机型保持 1 线程）；4 核 2GB 限制实测 Main CD 65.4s、NoneBot CD 75.4s（此前单 worker 单线程约 80–90s），峰值内存 1.45–1.60GB。
