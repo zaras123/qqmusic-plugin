@@ -786,7 +786,7 @@ def _round6(v) -> str:
     return f"{f:.6f}"
 
 
-def _line_geq_fac_expr(plan: dict, seg_start: float) -> str:
+def _line_geq_fac_expr(plan: dict, seg_start: float, f0: int = 0, f1: int = 10**12) -> str:
     runs = plan["runs"]
     ox0 = plan["OX0"]
     fps = float(plan["fps"])
@@ -800,7 +800,7 @@ def _line_geq_fac_expr(plan: dict, seg_start: float) -> str:
     acc = "0"
     for ri in range(len(runs) - 1, -1, -1):
         a, b, act = runs[ri]
-        if b / fps <= seg_start + 1e-9:
+        if b <= f0 or a >= f1:
             continue
         cond = f"lt({tg},{_round6(b / fps)})"
         sub = "0"
@@ -880,23 +880,27 @@ def _build_fast_segment_filter(
     write_concat(f"states-{w_idx}.txt", st_items)
     write_concat(f"active-{w_idx}.txt", act_items)
 
-    intro_items = []
-    for f in range(int(plan["introFrames"])):
-        aa, bb = max(f, f0), min(f + 1, f1)
-        if bb > aa:
-            intro_items.append((aa, bb, f"e_intro_{f:03d}.png"))
-    if not intro_items:
-        intro_items.append((f0, f0 + 1, "e_intro_000.png"))
-    write_concat(f"intro-{w_idx}.txt", intro_items)
+    has_intro = f0 < int(plan["introFrames"])
+    if has_intro:
+        intro_items = []
+        for f in range(int(plan["introFrames"])):
+            aa, bb = max(f, f0), min(f + 1, f1)
+            if bb > aa:
+                intro_items.append((aa, bb, f"e_intro_{f:03d}.png"))
+        if not intro_items:
+            intro_items.append((f0, f0 + 1, "e_intro_000.png"))
+        write_concat(f"intro-{w_idx}.txt", intro_items)
 
     input_args = [
         "-filter_threads", str(ft), "-filter_complex_threads", str(ft),
         "-framerate", str(fps), "-i", "assets/flow_big.png",
         "-f", "concat", "-safe", "0", "-i", f"states-{w_idx}.txt",
         "-f", "concat", "-safe", "0", "-i", f"active-{w_idx}.txt",
-        "-f", "concat", "-safe", "0", "-i", f"intro-{w_idx}.txt",
     ]
-    next_input = [4]
+    next_input = [3]
+    if has_intro:
+        input_args.extend(["-f", "concat", "-safe", "0", "-i", f"intro-{w_idx}.txt"])
+        next_input = [4]
 
     def loop_in(file):
         input_args.extend(["-framerate", str(fps), "-i", f"assets/{file}"])
@@ -920,7 +924,7 @@ def _build_fast_segment_filter(
 
     fb = plan["flowBig"]
     parts.append(
-        f"[0:v]loop=loop=-1:size=1,fps={fps},crop={width}:{height}:"
+        f"[0:v]format=yuv420p,loop=loop=-1:size=1,fps={fps},crop={width}:{height}:"
         f"x='{_num(fb['mx'])}+{_round6(fb['ax'])}*sin({ta}*{_round6(0.9 * tempo)})':"
         f"y='{_num(fb['my'])}+{_round6(fb['ay'])}*cos({ta}*{_round6(0.7 * tempo)})'[bg]"
     )
@@ -962,16 +966,17 @@ def _build_fast_segment_filter(
         ov_sheet("p_chips.png", ch, f"mod({nf},{ch['n']})", ch["cw"] + 2, ch["ch"] + 2)
 
     ev_map = plan["ev"]
-    ov_static("e_tb.png", ev_map["tb"])
     ratio_t = clamp01(f"({sg})/{_round6(total)}")
     ratio_tg = clamp01(f"({sg_t})/{_round6(total)}")
     tf_in = loop_in("e_tf.png")
     tf_l, tf_out = tag("tf"), tag("v")
+    tf_src, tf_mask, tf_a = tag("tfs"), tag("tfm"), tag("tfa")
+    parts.append(f"{tf_in}loop=loop=-1:size=1,fps={fps},format=rgba,split[{tf_src}][{tf_a}]")
     parts.append(
-        f"{tf_in}loop=loop=-1:size=1,fps={fps},format=rgba,"
-        f"geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':"
-        f"a='if(lt(X-{_num(ev_map.get('tfDx') or 0)},({ratio_tg})*{_num(ev_map['tfW'])}),alpha(X,Y),0)'[{tf_l}]"
+        f"[{tf_a}]alphaextract,geq=lum='if(lt(X-{_num(ev_map.get('tfDx') or 0)},"
+        f"({ratio_tg})*{_num(ev_map['tfW'])}),lum(X,Y),0)'[{tf_mask}]"
     )
+    parts.append(f"[{tf_src}][{tf_mask}]alphamerge[{tf_l}]")
     parts.append(f"[{state['last']}][{tf_l}]overlay={_num(ev_map['tf'][0])}:{_num(ev_map['tf'][1])}:format=yuv420[{tf_out}]")
     state["last"] = tf_out
     th_in = loop_in("track_thumb.png")
@@ -983,7 +988,8 @@ def _build_fast_segment_filter(
         f"y={_num(trk['thumbY'])}:format=yuv420[{th_out}]"
     )
     state["last"] = th_out
-    ov_static("e_hp.png", ev_map["hp"])
+    if ev_map.get("hp"):
+        ov_static("e_hp.png", ev_map["hp"])
 
     ci = plan["clock"]
     sec_expr = f"min({ci['maxSec']},floor(({sg})+0.000001))"
@@ -1006,7 +1012,7 @@ def _build_fast_segment_filter(
         psi = f"min({pl['count'] - 1},max(0,floor(({pulse}-0.97)/0.001+0.5)))"
         ov_sheet("p_play.png", pl, psi, pl["cw"] + 2, pl["ch"] + 2)
 
-    alpha_expr = _line_geq_fac_expr(plan, seg_start)
+    alpha_expr = _line_geq_fac_expr(plan, seg_start, f0, f1)
     or_in, wf_in = loop_in("one_row.png"), loop_in("white_fill.png")
     parts.append(f"[2:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},setpts=N/({fps}*TB),format=rgba,alphaextract[act_a]")
     parts.append(f"{or_in}loop=loop=-1:size=1,fps={fps},format=gray,geq=lum='255*({alpha_expr})'[fac1]")
@@ -1023,12 +1029,13 @@ def _build_fast_segment_filter(
     parts.append(f"[{state['last']}][actl]overlay=x={_num(plan['OX0'])}:y='{oy_expr}':format=yuv420[vact]")
     state["last"] = "vact"
 
-    parts.append(f"[3:v]tpad=stop_mode=clone:stop_duration={seg_dur + 2:.2f},fps={fps}[introl]")
-    parts.append(
-        f"[{state['last']}][introl]overlay={_num(ev_map['intro'][0])}:{_num(ev_map['intro'][1])}:"
-        f"enable='lt({ta},{_round6(intro_d)})':format=yuv420[d0]"
-    )
-    state["last"] = "d0"
+    if has_intro:
+        parts.append(f"[3:v]tpad=stop_mode=clone:stop_duration={seg_dur + 2:.2f},fps={fps}[introl]")
+        parts.append(
+            f"[{state['last']}][introl]overlay={_num(ev_map['intro'][0])}:{_num(ev_map['intro'][1])}:"
+            f"enable='lt({ta},{_round6(intro_d)})':format=yuv420[d0]"
+        )
+        state["last"] = "d0"
     gte = f"gte({ta},{_round6(intro_d)})"
 
     style = plan.get("style")
@@ -1038,15 +1045,10 @@ def _build_fast_segment_filter(
         turn = f"(if(lt({el},0.12),{el}*{el}/0.24,{el}-0.06)/0.47)"
         spin = f"(360*{turn})"
         groove = f"(12+9*sin(2*PI*{turn}))"
-        ov_static("e_dp.png", ev_map["dp"], gte)
         sc = plan["vinyl"]["conic"]
         ov_sheet("p_conic.png", sc, f"min({sc['count'] - 1},max(0,floor(({groove}-3)/0.25+0.5)))", sc["cw"] + 2, sc["ch"] + 2, gte)
-        ov_static("e_vo.png", ev_map["vo"], gte)
-        ov_static("e_ar.png", ev_map["ar"], gte)
         sa = plan["vinyl"]["art"]
         ov_sheet("p_art.png", sa, f"mod(floor(({spin})/0.5+0.5),{sa['count']})", sa["cw"] + 2, sa["ch"] + 2, gte)
-        ov_static("e_sp.png", ev_map["sp"], gte)
-        ov_static("e_ab.png", ev_map["ab"], gte)
         sa2 = plan["vinyl"]["arm"]
         settle_a = min_ease(f"({ta}-{_round6(intro_d)})/0.35")
         uu = f"({ta}/{_round6(dur)})"
@@ -1205,36 +1207,50 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         except Exception:  # noqa: BLE001
             pass
         await page.evaluate(prebake_js)
+        # 内存充足时一次性整表预烘焙（无分批开销）；低内存才走分批以压低 Chromium 峰值内存。
+        high_memory = (_available_memory_mb() or 0) >= 6144 and _effective_cpu_count() >= 6
         begin_info = await page.evaluate("(opts) => window.qqmPrebakeBegin(opts)", {
             **timeline, "duration": duration, "frames": frames, "fps": fps,
+            "highMemory": high_memory,
         })
         for job in (begin_info.get("jobs") or []):
-            if time.monotonic() > deadline:
-                raise RuntimeError("预烘焙超时")
-            spec = await page.evaluate("(id) => window.qqmPrebakePrepareJob(id)", job["id"])
-            nv = spec["needViewport"]
-            vw = max(2, int(math.floor(float(nv["width"]) + 0.5)))
-            vh = max(2, int(math.floor(float(nv["height"]) + 0.5)))
-            await session.send("Emulation.setDeviceMetricsOverride", {
-                "width": vw, "height": vh, "deviceScaleFactor": 1, "mobile": False,
-            })
-            await page.evaluate("() => window.qqmPrebakeFlush()")
-            cl = spec["clip"]
-            shot = await session.send("Page.captureScreenshot", {
-                "format": "png", "fromSurface": True, "captureBeyondViewport": False,
-                # 预烘焙截图只是中间素材（后续仍经 canvas 合成 PNG），开启快速编码省约 1.3s，像素无损
-                "optimizeForSpeed": True,
-                "clip": {
-                    "x": math.floor(float(cl["x"])), "y": math.floor(float(cl["y"])),
-                    "width": math.ceil(float(cl["width"])), "height": math.ceil(float(cl["height"])),
-                    "scale": 1,
-                },
-            })
-            (asset_dir / job["file"]).write_bytes(base64.b64decode(shot["data"]))
+            chunk = 0
+            chunks = 1
+            while chunk < chunks:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("预烘焙超时")
+                spec = await page.evaluate(
+                    "([id, index]) => window.qqmPrebakePrepareJob(id, index)", [job["id"], chunk]
+                )
+                chunks = max(1, int(spec.get("chunks") or 1))
+                nv = spec["needViewport"]
+                vw = max(2, int(math.floor(float(nv["width"]) + 0.5)))
+                vh = max(2, int(math.floor(float(nv["height"]) + 0.5)))
+                await session.send("Emulation.setDeviceMetricsOverride", {
+                    "width": vw, "height": vh, "deviceScaleFactor": 1, "mobile": False,
+                })
+                cl = spec["clip"]
+                shot = await session.send("Page.captureScreenshot", {
+                    "format": "png", "fromSurface": True, "captureBeyondViewport": False,
+                    # 预烘焙截图只是中间素材（后续仍经 canvas 合成 PNG），开启快速编码省约 1.3s，像素无损
+                    "optimizeForSpeed": True,
+                    "clip": {
+                        "x": math.floor(float(cl["x"])), "y": math.floor(float(cl["y"])),
+                        "width": math.ceil(float(cl["width"])), "height": math.ceil(float(cl["height"])),
+                        "scale": 1,
+                    },
+                })
+                file_name = (
+                    f"chunk_{chunk:02d}__{job['file']}" if chunks > 1 else job["file"]
+                )
+                (asset_dir / file_name).write_bytes(base64.b64decode(shot["data"]))
+                chunk += 1
 
         canvas_inputs = {}
         for f in asset_dir.iterdir():
-            if f.name.startswith("raw_") or f.name in ("bg_base.png", "lyric_sheet.png", "overlay.png"):
+            if f.name.startswith("raw_") or f.name in (
+                "bg_base.png", "lyric_sheet.png", "overlay.png", "p_conic.png", "p_arm.png"
+            ) or f.name.startswith("chunk_"):
                 canvas_inputs[f.name] = base64.b64encode(f.read_bytes()).decode("ascii")
         plan = await page.evaluate("(m) => window.qqmPrebakePhase2(m)", canvas_inputs)
         if not isinstance(plan, dict) or not plan.get("ok"):
@@ -1311,16 +1327,32 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             if code != 0 or not seg_path.is_file():
                 raise RuntimeError(f"分段编码失败 ({code}): {stderr[-400:]}")
 
+        ranges: list[tuple[int, int]] = []
         for w in range(active):
             f0, f1 = frames * w // active, frames * (w + 1) // active
             if f1 <= f0:
                 continue
+            intro_end = min(f1, int(plan.get("introFrames") or 0))
+            if f0 == 0 and 0 < intro_end < f1:
+                ranges.append((0, intro_end))
+                ranges.append((intro_end, f1))
+            else:
+                ranges.append((f0, f1))
+        seg_paths = [work / f"seg-{i:02d}.mp4" for i in range(len(ranges))]
+
+        async def start_segment(i: int, f0: int, f1: int):
             args = _build_fast_segment_filter(
-                plan, {"w": w, "f0": f0, "f1": f1}, work, int(tier["ft"]), int(tier["x264Threads"]),
+                plan, {"w": i, "f0": f0, "f1": f1}, work, int(tier["ft"]), int(tier["x264Threads"]),
                 filter_script_option, video_spec,
             )
-            seg_paths.append(work / f"seg-{w:02d}.mp4")
-            seg_tasks.append(asyncio.create_task(render_segment(args, seg_paths[-1])))
+            await render_segment(args, seg_paths[i])
+
+        if active == 1 and len(ranges) > 1:
+            # 2C/2G 低配：单进程顺序编码，开场小段与主体分段隔离，主体段不再携带 intro overlay
+            for i, (f0, f1) in enumerate(ranges):
+                await start_segment(i, f0, f1)
+        else:
+            seg_tasks = [asyncio.create_task(start_segment(i, f0, f1)) for i, (f0, f1) in enumerate(ranges)]
         try:
             await asyncio.gather(*seg_tasks)
         except BaseException:

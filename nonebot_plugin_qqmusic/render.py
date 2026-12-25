@@ -389,6 +389,34 @@ _CHROME_ARGS = [
     "--hide-scrollbars",
 ]
 
+
+def _low_resource_browser() -> bool:
+    """画质优先：仅可用内存 <3GB 时关闭 GPU 合成以降低 Chromium 峰值内存；
+    内存未知时退回 <=4 核兜底。cgroup/容器内存由 _available_memory_mb 统一处理。"""
+    try:
+        from .motion_photo import _available_memory_mb, _effective_cpu_count
+
+        mem_mb = _available_memory_mb()
+        if mem_mb is not None and mem_mb > 0:
+            return mem_mb < 3072
+        return _effective_cpu_count() <= 4
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _chrome_args() -> list[str]:
+    args = list(_CHROME_ARGS)
+    forced = str(os.environ.get("QQM_CHROME_DISABLE_GPU") or "").strip().lower()
+    if forced in ("1", "true"):
+        disable = True
+    elif forced in ("0", "false"):
+        disable = False
+    else:
+        disable = _low_resource_browser()
+    if disable and "--disable-gpu" not in args:
+        args.append("--disable-gpu")
+    return args
+
 _THEME_ALIASES = {
     "经典": "classic",
     "classic": "classic",
@@ -628,7 +656,7 @@ class _BrowserHost:
                 for kwargs in self._launch_options():
                     try:
                         browser = await playwright.chromium.launch(
-                            headless=True, args=_CHROME_ARGS, **kwargs
+                            headless=True, args=_chrome_args(), **kwargs
                         )
                     except Exception as exc:  # noqa: BLE001
                         last_error = exc
@@ -665,7 +693,7 @@ class _BrowserHost:
             return None
         try:
             return await self._playwright.chromium.launch(
-                headless=True, args=_CHROME_ARGS, **self._launch_kwargs
+                headless=True, args=_chrome_args(), **self._launch_kwargs
             )
         except Exception:  # noqa: BLE001
             return None
@@ -758,6 +786,7 @@ class Renderer:
         self._host = _BrowserHost()
         self._fallback_logged = False
         self._text_cache = _TextCache()
+        self._video_lock = asyncio.Semaphore(1)
 
     async def render(self, kind, data, target, cfg) -> Path:
         async with self._limit:
@@ -1002,15 +1031,16 @@ class Renderer:
                         "_launchWorker": self._host.new_browser,
                         "_colorScheme": "dark" if theme.dark else "light",
                     }
-                    await asyncio.wait_for(
-                        record(
-                            page,
-                            Path(video_target),
-                            data if player else None,
-                            video_extra if player else None,
-                        ),
-                        timeout=900 if player else 30,
-                    )
+                    async with self._video_lock:
+                        await asyncio.wait_for(
+                            record(
+                                page,
+                                Path(video_target),
+                                data if player else None,
+                                video_extra if player else None,
+                            ),
+                            timeout=900 if player else 30,
+                        )
                     if not Path(video_target).is_file():
                         raise RuntimeError("未产出视频文件")
                 except Exception as exc:
