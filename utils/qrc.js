@@ -5,8 +5,11 @@
  * 效果相当于 NeriPlayer 的「歌词自带逐字时间」路径；拿不到时再由 lyric-align.js
  * 用音频起音对齐兜底。
  */
+import fs from 'node:fs'
+import path from 'node:path'
 import zlib from 'node:zlib'
 import { des, DesType } from './qrc-des.js'
+import { yunzaiPath } from './path.js'
 
 const QRC_KEYS = [
   Buffer.from('!@#)(NHLiuy*$%^&'),
@@ -148,20 +151,72 @@ export function parseTransLrc(input) {
 
 const cache = new Map()
 const CACHE_LIMIT = 24
+// 放框架 temp 而不是插件目录：避免缓存随插件打包/上传/同步泄露，
+// 与 utils/background.js 的 temp/qqmusic-bg 口径一致；temp 被 .gitignore 忽略。
+const DISK_CACHE_DIR = path.join(yunzaiPath, 'temp', 'qqmusic-qrc')
+const DISK_CACHE_LIMIT = 200
+const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+function cacheTtlMs() {
+  const n = Number(process.env.QQM_QRC_CACHE_TTL_MS)
+  return Number.isFinite(n) && n >= 0 ? n : DEFAULT_TTL_MS
+}
 
 function remember(songmid, value) {
   if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value)
   cache.set(songmid, value)
 }
 
-/**
- * 从 QQ 音乐公开接口获取 QRC 逐字歌词（无需登录 Cookie）。
- * 失败/超时/无版权时返回 null，由调用方回退到普通 LRC + 声学对齐。
- */
-export async function fetchQrc(songmid, { timeout = 2600 } = {}) {
-  const mid = String(songmid || '').trim()
-  if (!/^[0-9A-Za-z]{8,}$/.test(mid)) return null
-  if (cache.has(mid)) return cache.get(mid)
+function diskCacheFile(mid) {
+  return path.join(DISK_CACHE_DIR, `${mid}.json`)
+}
+
+/** 读落盘缓存；allowStale 时过期缓存也可作网络失败兜底 */
+function readDiskCache(mid, { allowStale = false } = {}) {
+  try {
+    const file = diskCacheFile(mid)
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (!raw || raw.v !== 1 || !Array.isArray(raw.rows) || !raw.rows.length) return null
+    const age = Date.now() - Number(raw.at || 0)
+    const ttl = cacheTtlMs()
+    if (age > ttl && !allowStale) return null
+    const value = {
+      rows: raw.rows,
+      enhanced: true,
+      transRows: Array.isArray(raw.transRows) ? raw.transRows : null,
+      stale: age > ttl,
+    }
+    if (!value.stale) remember(mid, value)
+    return value
+  } catch {
+    return null
+  }
+}
+
+/** 原子写落盘缓存，并限制文件数，避免长期运行后无限膨胀 */
+function writeDiskCache(mid, value) {
+  try {
+    fs.mkdirSync(DISK_CACHE_DIR, { recursive: true })
+    const file = diskCacheFile(mid)
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, at: Date.now(), rows: value.rows, transRows: value.transRows || null }), 'utf8')
+    fs.renameSync(tmp, file)
+    const entries = fs.readdirSync(DISK_CACHE_DIR)
+      .filter((n) => n.endsWith('.json'))
+      .map((n) => {
+        try { return { n, at: fs.statSync(path.join(DISK_CACHE_DIR, n)).mtimeMs } } catch { return null }
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.at - b.at)
+    for (const e of entries.slice(0, Math.max(0, entries.length - DISK_CACHE_LIMIT))) {
+      try { fs.unlinkSync(path.join(DISK_CACHE_DIR, e.n)) } catch { /* ignore */ }
+    }
+  } catch {
+    /* 缓存写失败不影响主流程 */
+  }
+}
+
+async function requestQrc(mid, timeout) {
   const payload = {
     comm: { ct: 11, cv: 1003006, v: 1003006, uin: '0' },
     req: {
@@ -170,43 +225,77 @@ export async function fetchQrc(songmid, { timeout = 2600 } = {}) {
       param: { songMID: mid, songID: 0, ct: 11, cv: 1003006, qrc: 1, trans: 1, roma: 0, crypto: 1 },
     },
   }
-  try {
-    const res = await fetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Referer: 'https://y.qq.com/',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36',
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeout),
-    })
-    if (!res.ok) return null
-    const json = await res.json()
-    const data = json?.req?.data || {}
-    let raw = String(data.lyric || '')
-    if (!raw) return null
-    if (HEX.test(raw) && raw.length % 2 === 0) raw = decryptQrc(raw)
-    if (!/LyricContent|\[\d+,\d+\]/.test(raw)) return null
-    const parsed = parseQrc(raw)
-    if (!parsed.rows.length) return null
-    // 外语歌的中文翻译：base64 编码的行级 LRC，少数情况下也可能是加密 QRC
-    let transRows = parseTransLrc(data.trans)
-    if (!transRows && HEX.test(String(data.trans || '')) && String(data.trans).length % 2 === 0) {
-      try {
-        const trans = parseQrc(decryptQrc(String(data.trans)))
-        if (trans.rows.length) transRows = trans.rows
-      } catch {
-        transRows = null
-      }
+  const res = await fetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Referer: 'https://y.qq.com/',
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124 Safari/537.36',
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(timeout),
+  })
+  if (!res.ok) return null
+  const json = await res.json()
+  const data = json?.req?.data || {}
+  let raw = String(data.lyric || '')
+  if (!raw) return null
+  if (HEX.test(raw) && raw.length % 2 === 0) raw = decryptQrc(raw)
+  if (!/LyricContent|\[\d+,\d+\]/.test(raw)) return null
+  const parsed = parseQrc(raw)
+  if (!parsed.rows.length) return null
+  // 外语歌的中文翻译：base64 编码的行级 LRC，少数情况下也可能是加密 QRC
+  let transRows = parseTransLrc(data.trans)
+  if (!transRows && HEX.test(String(data.trans || '')) && String(data.trans).length % 2 === 0) {
+    try {
+      const trans = parseQrc(decryptQrc(String(data.trans)))
+      if (trans.rows.length) transRows = trans.rows
+    } catch {
+      transRows = null
     }
-    remember(mid, { ...parsed, transRows })
-    return { ...parsed, transRows }
-  } catch {
-    return null
   }
+  return { ...parsed, transRows }
 }
 
-export function clearQrcCache() {
+/**
+ * 从 QQ 音乐公开接口获取 QRC 逐字歌词（无需登录 Cookie）。
+ * 优先内存 → 落盘缓存（默认 7 天）→ 网络（失败重试一次）→ 过期缓存兜底。
+ * 全部失败返回 null，由调用方回退到其它字级歌词源或行级时间轴。
+ */
+export async function fetchQrc(songmid, { timeout = 2600, retries = 1, diskCache = true } = {}) {
+  const mid = String(songmid || '').trim()
+  if (!/^[0-9A-Za-z]{8,}$/.test(mid)) return null
+  if (cache.has(mid)) return cache.get(mid)
+  let stale = null
+  if (diskCache) {
+    const fresh = readDiskCache(mid)
+    if (fresh) return fresh
+    stale = readDiskCache(mid, { allowStale: true })
+  }
+  const attempts = Math.max(1, Math.min(3, 1 + (Number(retries) || 0)))
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const value = await requestQrc(mid, i === 0 ? timeout : Math.min(timeout, 1800))
+      if (value) {
+        remember(mid, value)
+        if (diskCache) writeDiskCache(mid, value)
+        return value
+      }
+    } catch {
+      /* 超时或网络失败后重试 */
+    }
+  }
+  return stale
+}
+
+export function clearQrcCache({ disk = false } = {}) {
   cache.clear()
+  if (!disk) return
+  try {
+    for (const n of fs.readdirSync(DISK_CACHE_DIR)) {
+      if (n.endsWith('.json')) fs.unlinkSync(path.join(DISK_CACHE_DIR, n))
+    }
+  } catch {
+    /* ignore */
+  }
 }

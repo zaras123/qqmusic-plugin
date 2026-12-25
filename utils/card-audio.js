@@ -19,6 +19,7 @@ import {
   detectChorus,
 } from './lyric-align.js'
 import { fetchQrc } from './qrc.js'
+import { parseWordLevelLyric } from './lyric-sources.js'
 
 function withTimeout(promise, ms, label) {
   let timer
@@ -72,6 +73,20 @@ function rowsToWords(rows) {
   }))
 }
 
+/** 纯起音逐字的可信度上限：默认低于前端 0.55 门槛，低可信行回退整行高亮 */
+export function acousticConfidenceCap() {
+  const capRaw = Number(process.env.QQM_ACOUSTIC_WORD_CONF ?? 0.5)
+  return Number.isFinite(capRaw) ? Math.max(0, Math.min(1, capRaw)) : 0.5
+}
+
+export function applyAcousticConfidence(words, { enhanced = false } = {}) {
+  const cap = acousticConfidenceCap()
+  return words.map((row) => ({
+    ...row,
+    confidence: enhanced ? 1 : Math.min(Number(row.confidence) || 0, cap),
+  }))
+}
+
 /** 只依赖歌词的快速部分：QRC 逐字时间 + 纯歌词情绪（不碰网络音频） */
 export async function prepareLyricMeta({ songmid, rawLyric = '' }) {
   let qrc = null
@@ -90,7 +105,14 @@ export async function prepareLyricMeta({ songmid, rawLyric = '' }) {
     timingMode = 'qrc'
     wordScope = 'song'
   } else {
-    parsed = parseEnhancedLrc(rawLyric)
+    // QRC 不可用时优先解析自带字级时间的歌词源（TTML / YRC / 增强 LRC），
+    // 避免明明有逐字时间却退化成整行高亮；纯 LRC 仍走行级时间轴。
+    parsed = parseWordLevelLyric(rawLyric)
+    if (parsed.enhanced) {
+      words = rowsToWords(parsed.rows)
+      timingMode = parsed.source
+      wordScope = 'song'
+    }
   }
   const text = parsed.rows.map((r) => r.text).join('\n') || String(rawLyric || '')
   const mood = classifyMood({ text })
@@ -229,13 +251,17 @@ export async function prepareVideoAudio({
   let { words, timingMode, wordScope } = meta
   if (!words && meta.rows.length && (onsets.length || meta.enhanced)) {
     try {
-      words = buildWordTimings({
+      const acoustic = buildWordTimings({
         rows: meta.rows,
         onsets,
         start: Math.max(0, Number(start) || 0),
         duration,
         enhanced: meta.enhanced,
       })
+      // 纯起音启发式没有音素证据，自评置信度会虚高（实测字级中位误差 ~400ms 仍打出 0.9）；
+      // 默认把声学逐字的可信度封顶在 0.5（低于前端 0.55 门槛），让低可信行回退整行高亮。
+      // 显式字级歌词源（QRC / TTML / YRC / 增强 LRC）不经过这里，保持 confidence=1。
+      words = applyAcousticConfidence(acoustic, { enhanced: meta.enhanced })
       timingMode = meta.enhanced ? 'enhanced' : onsets.length ? 'acoustic' : 'estimated'
       wordScope = 'page'
     } catch (err) {

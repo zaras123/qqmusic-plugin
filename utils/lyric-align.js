@@ -659,14 +659,23 @@ function lineConfidence(row, onsets, relStart, relEnd, aligned) {
   const chars = aligned.filter((c) => isSyllable(c.text))
   const n = chars.length
   if (!n) return 0
-  const peers = onsets.filter((o) => o.t >= Math.max(0, relStart - 0.35) && o.t <= relEnd + 0.02)
+  const lower = Math.max(0, relStart - 0.35)
+  const peers = onsets.filter((o) => o.t >= lower && o.t <= relEnd + 0.02)
   if (!peers.length) return 0
   const hit = (t) => peers.some((o) => Math.abs(o.t - t) <= 0.11)
-  const matched = chars.filter((c) => hit(c.time - 0)).length // aligned 时间已是相对窗口
-  const alignRatio = matched / n
-  // 起音数量与字数相差过大，说明这段可能是伴奏/间奏或歌词与录音不符
+  const alignRatio = chars.filter((c) => hit(c.time)).length / n
+  // 起音数量与音节数相差过大，说明这段多半是鼓点/伴奏而非逐字起音
   const densityRatio = Math.min(1, peers.length / n, n / Math.max(1, peers.length))
-  return Math.round(clamp01(0.72 * alignRatio + 0.28 * densityRatio) * 100) / 100
+  // alignLineChars 会把字时间贴到最近 onset，命中率高会自证；
+  // 再对照「按行时长均分」的基线，只有明显偏离均分才算拿到了有效声学证据
+  const span = Math.max(0.2, relEnd - Math.max(0, relStart))
+  const gain = chars.reduce((sum, c, k) => sum + Math.abs(c.time - (relStart + span * (k + 0.5) / n)), 0) / n
+  const gainScore = clamp01(gain / 0.12)
+  // 中文字间隔落在 0.10~0.60s 才符合正常演唱节奏
+  const gaps = chars.slice(1).map((c, k) => c.time - chars[k].time).sort((a, b) => a - b)
+  const medGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 0
+  const gapScore = medGap >= 0.10 && medGap <= 0.60 ? 1 : 0.25
+  return Math.round(clamp01(0.25 * alignRatio + 0.30 * densityRatio + 0.30 * gainScore + 0.15 * gapScore) * 100) / 100
 }
 
 /** 从歌词行 + 音频构造逐字时间轴（绝对歌曲秒数）；每行附 confidence */
