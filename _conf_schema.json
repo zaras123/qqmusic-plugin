@@ -43,7 +43,7 @@
   },
   "primaryProvider": {
     "type": "string",
-    "description": "全局主提供商（主人设置，私聊/群聊/MCP默认点歌与排行榜共用）",
+    "description": "全局主音源（无平台前缀的点歌、播放与榜单默认使用）",
     "default": "",
     "options": [
       "",
@@ -58,11 +58,11 @@
       "apple",
       "subsonic"
     ],
-    "hint": "#qqm源：主人设置全局主音源（QQ/网易云/酷狗等直接可用，无需开启隐藏开关）；其他音源与排行榜以 API 支持为准。"
+    "hint": "主音源直接可用，无需开启隐藏开关；QQ / 网易云 / 酷狗等均可设为默认，补全用哪些平台在下方 enabledSources 勾选。"
   },
   "extraSources": {
     "type": "bool",
-    "description": "点歌列表允许补充其他启用的音源",
+    "description": "允许用勾选的平台补全点歌列表",
     "default": true
   },
   "quality": {
@@ -354,9 +354,9 @@
   },
   "enabledSources": {
     "type": "list",
-    "description": "跨源补充曲与 MCP 显式调用的第三方音源白名单（主音源点歌不受此列表限制）",
+    "description": "跨源补全与扩展命令启用的第三方音源",
     "default": [],
-    "hint": "可选：netease、kuwo、bilibili、kugou、qishui、migu、youtube、apple、subsonic。填入后立即生效，无需开启隐藏开关。"
+    "hint": "勾选后用于补全点歌列表与扩展平台命令；主音源本身不受此列表限制。"
   },
   "defaultPickSong": {
     "type": "bool",

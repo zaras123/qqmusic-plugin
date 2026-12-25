@@ -2,6 +2,12 @@
 
 这里只记录 AstrBot 分支的版本；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.8
+
+- 修复主音源切到网易云/酷狗等外部音源后无法点歌、点歌卡片丢失本地曲库结果的问题；多音源点歌、跨源补全和卡片来源展示按 QQ 音乐同等体验对齐，`？？？` 仅保留为界面/主题彩蛋开关。
+- 视频卡片渲染适配 FFmpeg 9.x/n9.1（以 `-/filter_complex` 替代已移除的 `-filter_complex_script`），自动兼容旧版 FFmpeg。
+- 新增硬件 H.264 编码按平台自动适配：Windows 依次尝试 NVENC/QSV/AMF，macOS 使用 VideoToolbox，Linux 依次尝试 NVENC/QSV/VAAPI；探测失败自动回退 libx264，可用 `QQM_VIDEO_ENCODER` 强制指定，Linux VAAPI 可用 `QQM_VAAPI_DEVICE` 指定设备。
+
 ## v2.2.7
 
 - 修复审核问题：`motion_photo.py` 的日志记录器改为从 `astrbot.api` 导入（`from astrbot.api import logger`），不再使用 Python 内置 logging 自行创建 logger。
