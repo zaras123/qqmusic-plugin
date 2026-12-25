@@ -415,14 +415,72 @@ def _env_int(name: str, default: int, lo: int, hi: int) -> int:
     return value if lo <= value <= hi else default
 
 
+def _effective_video_profile() -> str:
+    """低配档：2C/2G 及手机端自动启用省资源参数，避免 CPU 被抢占时整首渲染失败。"""
+    raw = str(os.environ.get("QQM_VIDEO_PROFILE") or "auto").strip().lower()
+    if raw in ("quality", "balanced", "fast", "eco"):
+        return raw
+    cores = _effective_cpu_count()
+    mem = _available_memory_mb()
+    return "eco" if cores <= 2 or (mem is not None and mem <= 2048) else "quality"
+
+
 def _video_preset() -> str:
     raw = str(os.environ.get("QQM_VIDEO_PRESET") or "").strip().lower()
     allowed = {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}
-    return raw if raw in allowed else "veryfast"
+    if raw in allowed:
+        return raw
+    return "superfast" if _effective_video_profile() == "eco" else "veryfast"
 
 
 def _video_crf() -> int:
-    return _env_int("QQM_VIDEO_CRF", 20, 0, 51)
+    return _env_int("QQM_VIDEO_CRF", 22 if _effective_video_profile() == "eco" else 20, 0, 51)
+
+
+def _video_fps() -> int:
+    try:
+        env_fps = int(os.environ.get("QQM_VIDEO_FPS") or 0)
+    except ValueError:
+        env_fps = 0
+    if 10 <= env_fps <= 30:
+        return env_fps
+    return 12 if _effective_video_profile() == "eco" else LYRIC_FPS
+
+
+def _plan_fast_chunks(frames: int, intro_frames: int = 0, chunk_frames: int = 600) -> list[tuple[int, int]]:
+    """分段计划：开场段单独隔离，其余按固定步长切块，保证连续且完整覆盖 [0, frames)。"""
+    total = max(1, int(round(frames)))
+    step = max(60, int(round(chunk_frames)))
+    intro = max(0, min(total, int(round(intro_frames))))
+    cuts = {0, total}
+    if 0 < intro < total:
+        cuts.add(intro)
+    for f in range(step, total, step):
+        if abs(f - intro) >= min(60, step / 2):
+            cuts.add(f)
+    ordered = sorted(cuts)
+    return [(ordered[i], ordered[i + 1]) for i in range(len(ordered) - 1)]
+
+
+def _resolve_nice_level():
+    """Linux/Termux 下给 ffmpeg 降调度优先级，让前台/抢 CPU 的任务优先。"""
+    if sys.platform != "linux":
+        return None
+    try:
+        r = subprocess.run(["nice", "-n", "10", "true"], capture_output=True, timeout=1.5, check=False)
+        return "10" if r.returncode == 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _cpu_under_pressure(cores: int) -> bool:
+    """CPU 已被其他任务占满时主动收窄并发，避免多线程互相抢核导致整首失败。"""
+    if sys.platform != "linux":
+        return False
+    try:
+        return os.getloadavg()[0] > cores * 1.5
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _video_encoder_spec(name: str) -> dict | None:
@@ -466,6 +524,13 @@ def _video_encoder_spec(name: str) -> dict | None:
             "filter_suffix": "format=nv12,hwupload",
             "base_args": ["-c:v", "h264_vaapi"],
             "rate": lambda crf: ["-qp", str(crf)],
+        }
+    if name == "h264_mediacodec":
+        # Termux / Android：有 MediaCodec 时把编码卸载到手机硬编，避免纯 CPU 软编被系统抢占
+        return {
+            "id": name, "hardware": True, "max_workers": 1, "pre_input": [], "filter_suffix": "",
+            "base_args": ["-c:v", "h264_mediacodec", "-pix_fmt", "yuv420p"],
+            "rate": lambda crf: ["-b:v", f"{round(2600 * (22 / max(10, int(crf) or 22)) ** 1.6)}k"],
         }
     return None
 
@@ -532,7 +597,8 @@ def _hardware_encoder_candidates() -> list[str]:
     if sys.platform == "darwin":
         return ["h264_videotoolbox"]
     if sys.platform.startswith("linux"):
-        return ["h264_nvenc", "h264_qsv", "h264_vaapi"]
+        android = bool(os.environ.get("ANDROID_ROOT")) or Path("/system/build.prop").exists()
+        return (["h264_mediacodec"] if android else []) + ["h264_nvenc", "h264_qsv", "h264_vaapi"]
     return ["h264_nvenc", "h264_vaapi"]
 
 
@@ -549,6 +615,7 @@ async def _video_encoder(encoder: str, *, auto_hardware: bool = True) -> dict:
         "off": "libx264", "none": "libx264", "0": "libx264", "false": "libx264",
         "nvenc": "h264_nvenc", "qsv": "h264_qsv", "amf": "h264_amf",
         "videotoolbox": "h264_videotoolbox", "vt": "h264_videotoolbox", "vaapi": "h264_vaapi",
+        "mediacodec": "h264_mediacodec", "android": "h264_mediacodec",
     }
     requested = "" if is_auto else aliases.get(raw, raw)
     chosen = _video_encoder_spec("libx264")
@@ -961,6 +1028,7 @@ def _build_fast_segment_filter(
     plan: dict, seg: dict, work: Path, ft: int, x264_threads: int,
     filter_script_option: str = "-filter_complex_script",
     video_encoder_spec: dict | None = None,
+    preset_override: str | None = None,
 ) -> list[str]:
     """Build ffmpeg filter_complex for one segment from prebaked sprite assets (no Pillow)."""
     f0, f1 = seg["f0"], seg["f1"]
@@ -1257,6 +1325,12 @@ def _build_fast_segment_filter(
             state["last"] = out
 
     spec = video_encoder_spec or _video_encoder_spec("libx264")
+    if preset_override and not spec.get("hardware"):
+        base_args = list(spec["base_args"])
+        for i in range(1, len(base_args)):
+            if base_args[i - 1] == "-preset":
+                base_args[i] = preset_override
+        spec = {**spec, "base_args": base_args}
     filter_suffix = f",{spec['filter_suffix']}" if spec["filter_suffix"] else ""
     parts.append(f"[{state['last']}]format=yuv420p,setpts=N/({fps}*TB){filter_suffix}[vout]")
     filter_file = f"fc-{w_idx}.txt"
@@ -1270,7 +1344,7 @@ def _build_fast_segment_filter(
         filter_script_option, filter_file,
         "-map", "[vout]", "-r", str(fps), "-frames:v", str(n_frames),
         *_video_encode_args(spec, _video_crf(), threads=x264_threads, lookahead=True),
-        "-movflags", "+faststart", f"seg-{w_idx:02d}.mp4",
+        f"seg-{w_idx:02d}.mp4",
     ]
 
 
@@ -1281,14 +1355,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
     # QQM_FAST_LEGACY=1 回退旧 st_/geq 路径；QQM_FAST_EXACT_STATE=1 恢复逐 run 精确透明度
     fast_v2 = os.environ.get("QQM_FAST_LEGACY") != "1"
     fast_v2_fixed = fast_v2 and os.environ.get("QQM_FAST_EXACT_STATE") != "1"
-    try:
-        env_fps = int(os.environ.get("QQM_VIDEO_FPS") or 0)
-    except ValueError:
-        env_fps = 0
-    timeline = (
-        build_lyric_timeline(data, fps=env_fps) if 10 <= env_fps <= 30
-        else build_lyric_timeline(data)
-    )
+    timeline = build_lyric_timeline(data, fps=_video_fps())
     encoder = await find_encoder()
     audio_info = extra.get("_videoAudio") if isinstance(extra.get("_videoAudio"), dict) else {}
     audio_task = audio_info.get("task")
@@ -1480,17 +1547,28 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             env_w = 0.0
         hw_cap = int(tier["workers"]) if env_w >= 1 else int(video_spec.get("max_workers") or tier["workers"])
         active = min(int(tier["workers"]), hw_cap, frames)
+        profile = _effective_video_profile()
+        if active > 1 and _cpu_under_pressure(int(tier["cores"])) and env_w < 1:
+            active = 1
         video_cpus = _resolve_video_cpus()
+        nice_level = _resolve_nice_level()
+        default_chunk_frames = max(120, math.ceil(frames / (active if active > 2 else 4)))
+        chunk_frames = _env_int("QQM_VIDEO_CHUNK_FRAMES", default_chunk_frames, 60, 3000)
+        chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
         nb_logger.info(
-            f"[qqmusic] 视频渲染参数: cores={tier['cores']} workers={active} ft={tier['ft']} x264Threads={tier['x264Threads']} "
+            f"[qqmusic] 视频渲染参数: profile={profile} cores={tier['cores']} workers={active} "
+            f"chunks={len(chunks)}({chunk_frames}f) ft={tier['ft']} x264Threads={tier['x264Threads']} "
             f"memMb={tier.get('memMb') if tier.get('memMb') is not None else '?'} encoder={video_spec['id']} "
-            f"preset={'-' if video_spec.get('hardware') else _video_preset()} crf={_video_crf()} cpus={video_cpus or '-'}"
+            f"preset={'-' if video_spec.get('hardware') else _video_preset()} crf={_video_crf()} "
+            f"fps={int(plan['fps'])} cpus={video_cpus or '-'} nice={nice_level or '-'}"
         )
         seg_paths: list[Path] = []
         seg_tasks: list[asyncio.Task] = []
 
-        async def render_segment(seg_args, seg_path: Path):
+        async def render_segment(seg_args, seg_path: Path, f0: int, f1: int):
             spawn_args = ["taskset", "-c", video_cpus, encoder, *seg_args] if video_cpus else [encoder, *seg_args]
+            if nice_level:
+                spawn_args = ["nice", "-n", str(nice_level), *spawn_args]
             proc = await asyncio.create_subprocess_exec(
                 *spawn_args, cwd=str(work),
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
@@ -1498,9 +1576,10 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             )
             seg_procs.add(proc)
             stderr_task = asyncio.create_task(proc.stderr.read())
+            chunk_limit = min(deadline, time.monotonic() + max(30.0, ((f1 - f0) / float(plan["fps"])) * 6.0))
             try:
                 code = await asyncio.wait_for(
-                    proc.wait(), timeout=max(5.0, deadline - time.monotonic())
+                    proc.wait(), timeout=max(5.0, chunk_limit - time.monotonic())
                 )
             except BaseException:
                 if proc.returncode is None:
@@ -1517,34 +1596,53 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             if code != 0 or not seg_path.is_file():
                 raise RuntimeError(f"分段编码失败 ({code}): {stderr[-400:]}")
 
-        ranges: list[tuple[int, int]] = []
-        for w in range(active):
-            f0, f1 = frames * w // active, frames * (w + 1) // active
-            if f1 <= f0:
-                continue
-            intro_end = min(f1, int(plan.get("introFrames") or 0))
-            if f0 == 0 and 0 < intro_end < f1:
-                ranges.append((0, intro_end))
-                ranges.append((intro_end, f1))
-            else:
-                ranges.append((f0, f1))
-        seg_paths = [work / f"seg-{i:02d}.mp4" for i in range(len(ranges))]
+        seg_paths = [work / f"seg-{i:02d}.mp4" for i in range(len(chunks))]
+        next_chunk = 0
+        pool_size = active
+        retries = 0
 
-        async def start_segment(i: int, f0: int, f1: int):
-            args = _build_fast_segment_filter(
-                plan, {"w": i, "f0": f0, "f1": f1}, work, int(tier["ft"]), int(tier["x264Threads"]),
-                filter_script_option, video_spec,
-            )
-            await render_segment(args, seg_paths[i])
+        async def worker_loop(worker_id: int):
+            nonlocal next_chunk, pool_size, retries
+            while worker_id < pool_size and next_chunk < len(chunks):
+                i = next_chunk
+                next_chunk += 1
+                f0, f1 = chunks[i]
+                last_err = None
+                for attempt in range(3):
+                    if attempt == 0:
+                        opts = {}
+                    elif attempt == 1:
+                        opts = {
+                            "ft": 1, "x264_threads": max(1, int(tier["x264Threads"]) // 2),
+                            "preset_override": "superfast",
+                        }
+                    else:
+                        opts = {"ft": 1, "x264_threads": 1, "preset_override": "ultrafast"}
+                    args = _build_fast_segment_filter(
+                        plan, {"w": i, "f0": f0, "f1": f1}, work,
+                        int(opts.get("ft", tier["ft"])), int(opts.get("x264_threads", tier["x264Threads"])),
+                        filter_script_option, video_spec, preset_override=opts.get("preset_override"),
+                    )
+                    try:
+                        await render_segment(args, seg_paths[i], f0, f1)
+                        last_err = None
+                        break
+                    except BaseException as exc:  # noqa: BLE001
+                        last_err = exc
+                        retries += 1
+                        if time.monotonic() > deadline:
+                            break
+                        if pool_size > 1:
+                            pool_size -= 1
+                        logger.warning("分段 %s（%s-%s）第 %s 次失败：%s；降档重试", i, f0, f1, attempt + 1, exc)
+                if last_err is not None:
+                    raise last_err
 
-        if active == 1 and len(ranges) > 1:
-            # 2C/2G 低配：单进程顺序编码，开场小段与主体分段隔离，主体段不再携带 intro overlay
-            for i, (f0, f1) in enumerate(ranges):
-                await start_segment(i, f0, f1)
-        else:
-            seg_tasks = [asyncio.create_task(start_segment(i, f0, f1)) for i, (f0, f1) in enumerate(ranges)]
+        seg_tasks = [asyncio.create_task(worker_loop(w)) for w in range(active)]
         try:
             await asyncio.gather(*seg_tasks)
+            if retries:
+                logger.warning("分段降档重试 %s 次", retries)
         except BaseException:
             for task in seg_tasks:
                 task.cancel()
