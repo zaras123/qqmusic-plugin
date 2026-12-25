@@ -4,7 +4,7 @@
  */
 import { pluginPath } from './path.js'
 import fs from 'node:fs'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import os from 'node:os'
@@ -120,11 +120,28 @@ function findVaapiDevice() {
   return ''
 }
 
+function envInt(name, fallback, min, max) {
+  const raw = Number(process.env[name])
+  if (!Number.isFinite(raw)) return fallback
+  const value = Math.round(raw)
+  return value >= min && value <= max ? value : fallback
+}
+
+function videoPreset() {
+  const raw = String(process.env.QQM_VIDEO_PRESET || '').trim().toLowerCase()
+  const allowed = new Set(['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow', 'placebo'])
+  return allowed.has(raw) ? raw : 'veryfast'
+}
+
+function videoCrf() {
+  return envInt('QQM_VIDEO_CRF', 20, 0, 51)
+}
+
 function videoEncoderSpec(id) {
   if (id === 'libx264') {
     return {
       id, hardware: false, preInputArgs: [], filterSuffix: '',
-      baseArgs: ['-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p'],
+      baseArgs: ['-c:v', 'libx264', '-preset', videoPreset(), '-pix_fmt', 'yuv420p'],
       rateArgs: (crf) => ['-crf', String(crf)],
     }
   }
@@ -507,7 +524,7 @@ function startLyricEncoder(encoder, fps, duration, audio, target) {
     '-f', 'image2pipe', '-vcodec', 'mjpeg', '-framerate', String(fps), '-i', 'pipe:0',
     ...audio.args,
     '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-    ...videoEncoderOutputArgs(defaultVideoEncoder, 20, { threads: 2 }), '-t', String(duration),
+    ...videoEncoderOutputArgs(defaultVideoEncoder, videoCrf(), { threads: 2 }), '-t', String(duration),
     '-movflags', '+faststart', target,
   ]
   const proc = spawn(encoder, args, { windowsHide: true })
@@ -610,12 +627,9 @@ function parseCpuList(raw) {
   return ids
 }
 
-/** Linux/Android CPU 拓扑：读取允许的 CPU 列表与大小核容量比，避免 Node 在手机上低估可用核数。 */
+/** Linux CPU 拓扑：读取允许 CPU 列表；只有全部 CPU 的 cpu_capacity 可读时才认定异构大小核。 */
 function cpuTopology() {
-  const result = { allowed: 0, hetero: false }
-  const forced = String(process.env.QQM_CPU_HETEROGENEOUS ?? '').trim().toLowerCase()
-  if (forced === '1' || forced === 'true') result.hetero = true
-  if (forced === '0' || forced === 'false') result.hetero = false
+  const result = { allowed: 0, ids: [], capacityVerified: false, hetero: false }
   try {
     if (process.platform !== 'linux') return result
     let ids = []
@@ -625,27 +639,18 @@ function cpuTopology() {
       if (m) ids = parseCpuList(m[1])
     } catch { /* ignore */ }
     result.allowed = ids.length
-    if (!['1', 'true', '0', 'false'].includes(forced)) {
-      const caps = []
-      for (const id of ids) {
-        for (const file of [`/sys/devices/system/cpu/cpu${id}/cpu_capacity`, `/sys/devices/system/cpu/cpu${id}/cpufreq/cpuinfo_max_freq`]) {
-          try {
-            const v = Number(fs.readFileSync(file, 'utf8').trim())
-            if (v > 0) { caps.push(v); break }
-          } catch { /* try next */ }
-        }
-      }
-      if (caps.length === ids.length && ids.length > 0) {
-        const mx = Math.max(...caps), mn = Math.min(...caps)
-        if (mx >= mn * 1.5) result.hetero = true
-      } else {
-        // 部分 Termux/容器里 sysfs 不可读：内核 release 含 android 或 Termux PREFIX 时按大小核处理
-        try {
-          const rel = String(os.release?.() || '').toLowerCase()
-          const termux = String(process.env.PREFIX || '').toLowerCase().includes('termux')
-          if (rel.includes('android') || termux || process.platform === 'android') result.hetero = true
-        } catch { /* ignore */ }
-      }
+    result.ids = ids
+    if (!ids.length) return result
+    const caps = []
+    for (const id of ids) {
+      try {
+        const v = Number(fs.readFileSync(`/sys/devices/system/cpu/cpu${id}/cpu_capacity`, 'utf8').trim())
+        if (v > 0) caps.push(v)
+      } catch { /* ignore */ }
+    }
+    if (caps.length === ids.length) {
+      result.capacityVerified = true
+      result.hetero = Math.max(...caps) >= Math.min(...caps) * 1.5
     }
   } catch { /* ignore */ }
   return result
@@ -681,17 +686,45 @@ function effectiveCpuCount() {
 }
 
 /**
+ * 可选：Linux 真实大小核机器通过 QQM_VIDEO_CPUS 指定 FFmpeg 的 CPU 列表（例如 4-7），
+ * 用 util-linux 的 taskset 绑定；任何条件不满足都返回 null，按原样 spawn(encoder,args)。
+ */
+function resolveVideoCpus() {
+  const raw = String(process.env.QQM_VIDEO_CPUS || '').trim()
+  if (!raw) return null
+  const fail = (why) => {
+    console.warn(`[qqmusic] QQM_VIDEO_CPUS=${raw} 未启用: ${why}`)
+    return null
+  }
+  if (process.platform !== 'linux') return fail('仅支持 Linux')
+  if (!/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(raw)) return fail('CPU 列表格式无效')
+  const topo = cpuTopology()
+  if (!topo.capacityVerified || !topo.hetero) return fail('未检测到真实大小核 cpu_capacity')
+  const want = parseCpuList(raw)
+  if (!want.length) return fail('CPU 列表为空')
+  if (topo.ids.length && want.some((id) => !topo.ids.includes(id))) return fail('包含当前进程不可用的 CPU')
+  try {
+    const probe = spawnSync('taskset', ['--version'], { encoding: 'utf8', timeout: 2000, windowsHide: true })
+    const out = `${probe.stdout || ''}\n${probe.stderr || ''}`.toLowerCase()
+    if (probe.status !== 0 || !out.includes('util-linux')) return fail('未找到 util-linux 版 taskset')
+  } catch {
+    return fail('未找到 util-linux 版 taskset')
+  }
+  return raw
+}
+
+/**
  * 低配友好分档：2C/2G 单 ffmpeg 进程、x264 2 线程；4C 2 进程；更高配 2~4 进程。
  * 每进程峰值 RSS 约 0.7~0.8GB，按可用内存预留 450MB 给宿主进程与系统，避免 OOM。
  */
 function planFastWorkers(frameCount) {
-  const topo = cpuTopology()
   const cores = effectiveCpuCount()
   const memMb = availableMemoryMb()
   const frameCap = Math.max(1, Math.floor(Math.max(1, frameCount) / 60))
   const envW = Number(process.env.QQM_VIDEO_WORKERS)
+  const envWorkersSet = Number.isFinite(envW) && envW >= 1
   let workers
-  if (Number.isFinite(envW) && envW >= 1) {
+  if (envWorkersSet) {
     workers = Math.round(envW)
   } else if (cores <= 2) {
     workers = 1
@@ -703,19 +736,24 @@ function planFastWorkers(frameCount) {
     workers = Math.min(12, Math.max(2, Math.floor(cores / 2)))
   }
   workers = Math.min(workers, frameCap, framesMin(frameCount))
-  const memWorkers = memMb ? Math.max(1, Math.floor((memMb - 450) / 800)) : 1
-  workers = Math.max(1, Math.min(workers, memWorkers))
+  const memReserveMb = envInt('QQM_VIDEO_MEM_RESERVE_MB', 450, 0, 65536)
+  const workerMemMb = envInt('QQM_VIDEO_WORKER_MEM_MB', 800, 64, 65536)
+  const memWorkers = memMb ? Math.max(1, Math.floor((memMb - memReserveMb) / workerMemMb)) : 1
+  if (envWorkersSet) {
+    if (workers > memWorkers) {
+      console.warn(`[qqmusic] QQM_VIDEO_WORKERS=${workers} 超出按可用内存估算的并发 ${memWorkers}（mem=${memMb ?? '?'}MB），已按显式设置执行`)
+    }
+  } else {
+    workers = Math.max(1, Math.min(workers, memWorkers))
+  }
   const ftEnv = Number(process.env.QQM_VIDEO_FILTER_THREADS)
   // 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
-  // 手机大小核：Linux EAS 调度倾向先把线程集中到大核，线程数少于大核数时小核完全空闲。
-  // 大小核机型保证每个 worker 的任务数足以让总线程超过大核并发数，调度器才会把溢出任务放到小核。
+  // 每个 worker 至少能分到 3 核时，把滤镜线程提高到 4 以内（2 核机型保持 1，避免反向抢线程）。
   const coresPerWorker = cores / Math.max(1, workers)
-  const ftDefault = topo.hetero
-    ? Math.max(1, Math.min(4, Math.ceil(coresPerWorker)))
-    : (coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1)
+  const ftDefault = coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1
   const ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault
-  const x264Threads = 2
-  return { workers, ft, x264Threads, cores, memMb }
+  const x264Threads = envInt('QQM_VIDEO_X264_THREADS', 2, 1, 16)
+  return { workers, ft, x264Threads, cores, memMb, memReserveMb, workerMemMb }
 }
 
 function framesMin(frames) {
@@ -1067,7 +1105,7 @@ function buildFastSegmentFilter(plan, seg, opts) {
     '-sws_flags', 'fast_bilinear',
     opts.filterScriptOption || '-filter_complex_script', filterFile,
     '-map', '[vout]', '-r', String(FPS), '-frames:v', String(nFrames),
-    ...videoEncoderOutputArgs(venc, 20, { threads: opts.x264Threads, lookahead: true }),
+    ...videoEncoderOutputArgs(venc, videoCrf(), { threads: opts.x264Threads, lookahead: true }),
     '-movflags', '+faststart', `seg-${String(seg.w).padStart(2, '0')}.mp4`,
   ]
   return args
@@ -1231,6 +1269,8 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     const videoEncoder = await selectVideoEncoder(encoder, { autoHardware: tier.cores <= 4 })
     const hardwareCap = Number(process.env.QQM_VIDEO_WORKERS) > 0 ? tier.workers : (videoEncoder.maxWorkers || tier.workers)
     const active = Math.min(tier.workers, hardwareCap, frames)
+    const videoCpus = resolveVideoCpus()
+    console.log(`[qqmusic] 视频渲染参数: cores=${tier.cores} workers=${active} ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} cpus=${videoCpus || '-'}`)
     onStage?.('tier', { ...tier, workers: active, videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware })
     const tasks = []
     const ranges = []
@@ -1249,7 +1289,9 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     const segments = ranges.map((_, i) => path.join(workDir, `seg-${String(i).padStart(2, '0')}.mp4`))
     const runSeg = async (w, f0, f1) => {
       const args = buildFastSegmentFilter(plan, { w, f0, f1, workDir }, { ...tier, filterScriptOption, videoEncoder })
-      const proc = spawn(encoder, args, { cwd: workDir, windowsHide: true })
+      const proc = videoCpus
+        ? spawn('taskset', ['-c', videoCpus, encoder, ...args], { cwd: workDir, windowsHide: true })
+        : spawn(encoder, args, { cwd: workDir, windowsHide: true })
       segProcs.add(proc)
       let stderr = ''
       proc.stderr.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000) })
