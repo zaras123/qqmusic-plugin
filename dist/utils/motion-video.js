@@ -636,11 +636,82 @@ function finishLyricVideo(encoder, segments, workDir, target, duration, audioPat
         });
     });
 }
+function parseCpuList(raw) {
+    const ids = [];
+    for (const part of String(raw || '').trim().split(',')) {
+        const m = part.match(/^(\d+)(?:-(\d+))?$/);
+        if (!m)
+            continue;
+        const a = Number(m[1]);
+        const b = m[2] === undefined ? a : Number(m[2]);
+        if (b >= a)
+            for (let i = a; i <= b; i++)
+                ids.push(i);
+    }
+    return ids;
+}
+/** Linux/Android CPU 拓扑：读取允许的 CPU 列表与大小核容量比，避免 Node 在手机上低估可用核数。 */
+function cpuTopology() {
+    const result = { allowed: 0, hetero: false };
+    const forced = String(process.env.QQM_CPU_HETEROGENEOUS ?? '').trim().toLowerCase();
+    if (forced === '1' || forced === 'true')
+        result.hetero = true;
+    if (forced === '0' || forced === 'false')
+        result.hetero = false;
+    try {
+        if (process.platform !== 'linux')
+            return result;
+        let ids = [];
+        try {
+            const status = fs.readFileSync('/proc/self/status', 'utf8');
+            const m = status.match(/^Cpus_allowed_list:\s*(.+)$/m);
+            if (m)
+                ids = parseCpuList(m[1]);
+        }
+        catch { /* ignore */ }
+        result.allowed = ids.length;
+        if (!['1', 'true', '0', 'false'].includes(forced)) {
+            const caps = [];
+            for (const id of ids) {
+                for (const file of [`/sys/devices/system/cpu/cpu${id}/cpu_capacity`, `/sys/devices/system/cpu/cpu${id}/cpufreq/cpuinfo_max_freq`]) {
+                    try {
+                        const v = Number(fs.readFileSync(file, 'utf8').trim());
+                        if (v > 0) {
+                            caps.push(v);
+                            break;
+                        }
+                    }
+                    catch { /* try next */ }
+                }
+            }
+            if (caps.length === ids.length && ids.length > 0) {
+                const mx = Math.max(...caps), mn = Math.min(...caps);
+                if (mx >= mn * 1.5)
+                    result.hetero = true;
+            }
+            else {
+                // 部分 Termux/容器里 sysfs 不可读：内核 release 含 android 或 Termux PREFIX 时按大小核处理
+                try {
+                    const rel = String(os.release?.() || '').toLowerCase();
+                    const termux = String(process.env.PREFIX || '').toLowerCase().includes('termux');
+                    if (rel.includes('android') || termux || process.platform === 'android')
+                        result.hetero = true;
+                }
+                catch { /* ignore */ }
+            }
+        }
+    }
+    catch { /* ignore */ }
+    return result;
+}
 /** 有效 CPU 核数：考虑 Docker/cgroup v2 配额（别人 2h2g 容器里 os.cpus() 往往是宿主机核数）。 */
 function effectiveCpuCount() {
+    const topo = cpuTopology();
     let cores = typeof os.availableParallelism === 'function'
         ? os.availableParallelism()
         : (os.cpus()?.length || 4);
+    if (topo.allowed > cores)
+        cores = topo.allowed;
     try {
         if (process.platform === 'linux') {
             try {
@@ -672,6 +743,7 @@ function effectiveCpuCount() {
  * 每进程峰值 RSS 约 0.7~0.8GB，按可用内存预留 450MB 给宿主进程与系统，避免 OOM。
  */
 function planFastWorkers(frameCount) {
+    const topo = cpuTopology();
     const cores = effectiveCpuCount();
     const memMb = availableMemoryMb();
     const frameCap = Math.max(1, Math.floor(Math.max(1, frameCount) / 60));
@@ -696,9 +768,12 @@ function planFastWorkers(frameCount) {
     workers = Math.max(1, Math.min(workers, memWorkers));
     const ftEnv = Number(process.env.QQM_VIDEO_FILTER_THREADS);
     // 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
-    // 每个 worker 至少能分到 3 核时，把滤镜线程提高到 4 以内（2 核机型保持 1，避免反向抢线程）。
+    // 手机大小核：Linux EAS 调度倾向先把线程集中到大核，线程数少于大核数时小核完全空闲。
+    // 大小核机型保证每个 worker 的任务数足以让总线程超过大核并发数，调度器才会把溢出任务放到小核。
     const coresPerWorker = cores / Math.max(1, workers);
-    const ftDefault = coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1;
+    const ftDefault = topo.hetero
+        ? Math.max(1, Math.min(4, Math.ceil(coresPerWorker)))
+        : (coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1);
     const ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault;
     const x264Threads = 2;
     return { workers, ft, x264Threads, cores, memMb };
