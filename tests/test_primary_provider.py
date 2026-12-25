@@ -90,12 +90,42 @@ class PrimaryProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['status'], 'response')
         self.assertEqual([c for c in self.calls if c[1] == '/top'][-1][2].get('source'), 'netease')
 
-    async def test_disabled_primary_does_not_request_qq_as_fallback(self):
+    async def test_primary_netease_works_without_unlock_v2_and_never_falls_back_to_qq(self):
         self.config.update(primaryProvider='netease', unlockV2=False, enabledSources=[])
         event = f.FakeEvent('#qqm排行')
         await self.star.chart(event)
-        self.assertFalse([c for c in self.calls if c[1].startswith('/top')])
-        self.assertIn('未启用', event.text)
+        top_calls = [c for c in self.calls if c[1].startswith('/top')]
+        self.assertTrue(top_calls)
+        self.assertTrue(all(c[2].get('source') == 'netease' for c in top_calls))
+
+    async def test_primary_pick_netease_without_unlock_v2_merges_local_over_legacy_api(self):
+        async def fake_request(path, params=None, method='get', user_key='', **kw):
+            if path == '/library/list':
+                return {'result': 100, 'data': {'items': [
+                    {'id': 'lib_local1', 'songmid': 'ne_dup', 'title': '本地同名曲', 'artist': '本地歌手',
+                     'quality': '320k', 'duration': 180, 'filePresent': True, 'file': 'a.mp3'},
+                ]}}
+            if path == '/search':
+                return {'result': 100, 'data': {'list': [
+                    {'songmid': 'ne_dup', 'songName': '在线同名曲', 'source': 'netease', 'external': True},
+                    {'songmid': 'ne_9', 'songName': '网易在线二', 'source': 'netease', 'external': True},
+                ]}}
+            return {'result': 100, 'data': {}}
+
+        self.config.update(primaryProvider='netease', unlockV2=False, enabledSources=[],
+                           localLibrary=True, renderListCard=False, extraSources=True)
+        event = f.FakeEvent('#qqm点歌 致爱丽丝')
+        with patch.object(f.main.qqapi, 'request', side_effect=fake_request):
+            await self.star.pick_song(event)
+        session = await self.star._session_get(event)
+        rows = session['data']
+        self.assertTrue(rows[0]['local'])
+        self.assertEqual(rows[0]['libraryId'], 'lib_local1')
+        self.assertEqual([r['songmid'] for r in rows], ['ne_dup', 'ne_9'])
+        self.assertEqual(rows[1]['channelKind'], 'platform')
+        tag = f.main.cardlib.build_list_card_data('致爱丽丝', rows, cfg=self.config)['songs'][1]['sourceTag']
+        self.assertIn('网易云', tag)
+        self.assertNotIn('填充', tag)
 
     async def test_old_search_reference_retains_platform_after_global_switch(self):
         self.config.update(primaryProvider='netease', unlockV2=True, enabledSources=['netease'], mcpEnable=True)

@@ -274,20 +274,17 @@ class FeatureCommands:
     async def _search(self, event, keyword, size=10, source="", fill=False):
         cfg = self._cfg()
         uid = self._user_key(event)
+        # 主音源与显式平台点歌不再依赖隐藏开关 unlockV2；enabledSources 仅用于跨源补充曲白名单。
         chosen = source or (await self._source_for(event) if cfg.get("unlockV2") or cfg.get("primaryProvider") else "")
-        if chosen and chosen != "qq" and not cfg.get("unlockV2"):
-            raise api.ApiError("请先在 NoneBot 配置开启多平台音源")
         enabled = self._enabled_sources()
-        if chosen and chosen != "qq" and chosen not in enabled:
-            raise api.ApiError("该音源未启用")
         if chosen == "qq" and not cfg.get("qqEnabled", True):
             raise api.ApiError("QQ 音源已关闭")
         if not chosen and not cfg.get("qqEnabled", True):
-            return await self._api.search_songs(keyword, page_size=size, user_key=uid, sources=enabled) if enabled else []
+            return await self._api.search_songs(keyword, page_size=size, user_key=uid, sources=enabled, local=True) if enabled else []
         supplement = fill and not source and enabled and cfg.get("extraSources", True)
         primary = self._api.search_songs(
             keyword, page_size=size, user_key=uid, source=chosen if chosen != "qq" else "",
-            fill=bool(supplement and chosen in ("", "qq", None)),
+            fill=bool(supplement and chosen in ("", "qq", None)), local=True,
         )
         others = [p for p in enabled if p != chosen] if supplement and chosen and chosen != "qq" else []
 
@@ -302,11 +299,13 @@ class FeatureCommands:
                 return []
 
         songs, extra = await asyncio.gather(primary, extra_rows())
-        rows = [s for s in songs if s.get("local") or not s.get("source") or s["source"] == "qq" or s["source"] in enabled]
-        if not rows:
-            return []
-        seen = {s.get("songmid") for s in rows}
-        for row in extra[:5]:
+        # 显式选中的主音源在线结果必须保留，不能被 enabledSources 过滤掉；本地曲永远保留。
+        rows = [s for s in songs if s.get("local") or not s.get("source") or s["source"] == "qq"
+                or s["source"] == chosen or s["source"] in enabled]
+        seen = {s.get("songmid") for s in rows if s.get("songmid")}
+        for row in extra:
+            if len(rows) >= max(1, int(size or 10)):
+                break
             mid = row.get("songmid")
             if mid and mid not in seen and not row.get("local") and row.get("source") in others:
                 rows.append(dict(row, index=len(rows) + 1))
@@ -316,7 +315,7 @@ class FeatureCommands:
     def _enabled_sources(self):
         cfg = self._cfg()
         configured = cfg.get("enabledSources") or []
-        return [p for p in PLATFORMS if p != "qq" and cfg.get("unlockV2") and p in configured]
+        return [p for p in PLATFORMS if p != "qq" and p in configured]
 
     async def _source_command(self, event, text):
         if text.startswith("源"):
@@ -372,7 +371,7 @@ class FeatureCommands:
         uid = self._user_key(event)
         if not event.is_private_chat():
             return await self._reply(event, "凭据和扫码仅在私聊使用。")
-        if source not in self._enabled_sources():
+        if source not in {"netease", "kugou"} and source not in self._enabled_sources():
             return await self._reply(event, "此音源未启用；QQ 音乐请使用 #qqm登录。")
         if source == "apple" and verb in ("登录", "登陆"):
             status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=uid))

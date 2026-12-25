@@ -350,14 +350,106 @@ async def refresh_login(user_key: str = ""):
 # ──────────── 搜索 ────────────
 
 
+_PLATFORM_LABELS = {
+    "netease": "网易云", "kugou": "酷狗", "kuwo": "酷我", "bilibili": "B站",
+    "qishui": "汽水", "migu": "咪咕", "youtube": "YouTube", "apple": "Apple Music",
+    "subsonic": "自建音乐",
+}
+
+
+def _normalize_local_item(item, idx=0):
+    if not isinstance(item, dict):
+        return None
+    library_id = str(item.get("id") or item.get("libraryId") or "")
+    status = str(item.get("status") or "")
+    if not library_id or item.get("filePresent") is False or status in {"missing", "quarantined"}:
+        return None
+    if not library_id.startswith("lib_") and item.get("filePresent") is None and not item.get("file"):
+        return None
+    source = str(item.get("source") or "library")
+    if source.lower() in {"apple", "subsonic"}:
+        return None
+    raw_dur = float(item.get("interval") or item.get("duration") or 0)
+    interval = int(round(raw_dur / 1000)) if raw_dur > 3600 else int(round(raw_dur))
+    duration = f"{interval // 60:02d}:{interval % 60:02d}" if interval > 0 else ""
+    songmid = item.get("songmid") or item.get("mid") or library_id
+    return {
+        "index": idx + 1, "songmid": songmid, "songid": item.get("songid") or 0,
+        "source": source, "sourceLabel": "本地曲库", "quality": item.get("quality") or "",
+        "external": False, "local": True, "libraryId": library_id,
+        "channelKind": "local", "channelLabel": "本地音乐库",
+        "media_mid": songmid, "songName": item.get("title") or item.get("songName") or item.get("songname") or "未知歌曲",
+        "singerName": item.get("artist") or item.get("singerName") or item.get("singername") or "",
+        "albumName": item.get("album") or item.get("albumName") or item.get("albumname") or "",
+        "albummid": item.get("albummid") or "", "cover": item.get("cover") or "",
+        "duration": duration, "interval": interval, "payplay": 0, "raw": item,
+    }
+
+
+async def search_local_library(keyword: str, *, page_size: int = 5, user_key: str = "") -> list:
+    """插件侧主动查询本地曲库（兼容未合入本地混排的旧热更 API）。"""
+    limit = max(1, min(int(page_size or 5), 20))
+    try:
+        body = await request("/library/list", {"q": keyword, "limit": limit, "offset": 0}, "get", user_key)
+        items = ((body or {}).get("data") or {}).get("items")
+        if not isinstance(items, list):
+            return []
+        return [s for i, it in enumerate(items) if (s := _normalize_local_item(it, i))]
+    except Exception:
+        pass
+    try:
+        body = await request("/search", {"key": keyword, "t": 0, "pageNo": 1, "pageSize": max(limit, 10), "local": 1},
+                             "get", user_key)
+        raw_list = (((body or {}).get("data") or {}).get("list")) or []
+        return [s for i, it in enumerate(raw_list) if (s := _normalize_search_item(it, i)) and s.get("local")]
+    except Exception:
+        return []
+
+
+def _merge_local_online(rows, local_rows, *, size, local, label="", tag_platform=True):
+    size = max(1, int(size or 10))
+    local_cap = min(5, size)
+    merged_local, keys, local_mids = [], set(), set()
+    extra = list(local_rows or []) + [s for s in rows if s.get("local")]
+    for row in extra:
+        if not local:
+            break
+        key = row.get("libraryId") or row.get("songmid")
+        if not key or key in keys:
+            continue
+        keys.add(key)
+        if row.get("songmid"):
+            local_mids.add(str(row["songmid"]))
+        merged_local.append({**row, "local": True, "channelKind": "local"})
+        if len(merged_local) >= local_cap:
+            break
+    online, seen = [], set(local_mids)
+    for row in rows:
+        if row.get("local"):
+            continue
+        mid = str(row.get("songmid") or "")
+        if mid and mid in seen:
+            continue
+        if mid:
+            seen.add(mid)
+        if tag_platform:
+            online.append({**row, "channelKind": "platform",
+                           "channelLabel": label or row.get("channelLabel") or _PLATFORM_LABELS.get(row.get("source"), row.get("source") or ""),
+                           "sourceLabel": label or row.get("sourceLabel") or _PLATFORM_LABELS.get(row.get("source"), row.get("source") or "")})
+        else:
+            online.append(row)
+    return [{**s, "index": i + 1} for i, s in enumerate((merged_local + online)[:size])]
+
+
 async def search_songs(
     keyword: str, *, page_no: int = 1, page_size: int = 10, user_key: str = "",
     source: str = "", sources: list[str] | None = None, fill: bool = False, local: bool = True,
 ) -> list:
-    params = {"key": keyword, "t": 0, "pageNo": page_no, "pageSize": page_size,
-              "local": int(local and _cfg().get("localLibrary", True))}
+    want_local = bool(local and _cfg().get("localLibrary", True))
+    size = max(1, min(int(page_size or 10), 20))
+    params = {"key": keyword, "t": 0, "pageNo": page_no, "pageSize": size, "local": int(want_local)}
     if source or sources:
-        params.update({"source" if source else "sources": source or ",".join(sources or ()), "limit": page_size})
+        params.update({"source" if source else "sources": source or ",".join(sources or ()), "limit": size})
     if fill:
         params.update(fill=1, fillLimit=5)
     body = await request(
@@ -380,6 +472,13 @@ async def search_songs(
         for s in out
     ):
         raise ApiError("API返回了不匹配的自建来源")
+    if source and source != "qq" and source != "subsonic":
+        extra_local = await search_local_library(keyword, page_size=min(5, size), user_key=user_key) if want_local else []
+        label = next((s.get("sourceLabel") for s in out if not s.get("local") and s.get("sourceLabel")), "") or _PLATFORM_LABELS.get(source, source)
+        out = _merge_local_online(out, extra_local, size=size, local=want_local, label=label, tag_platform=True)
+    elif sources and not source:
+        extra_local = await search_local_library(keyword, page_size=min(5, size), user_key=user_key) if want_local else []
+        out = _merge_local_online(out, extra_local, size=size, local=want_local, tag_platform=False)
     return out
 
 
@@ -410,6 +509,10 @@ def _normalize_search_item(item: dict, idx: int = 0) -> dict | None:
         "songmid": raw.get("songmid") or raw.get("mid") or "",
         "songid": raw.get("songid") or raw.get("id") or 0,
         "source": raw.get("source") or "",
+        "sourceLabel": raw.get("sourceLabel") or "",
+        "channelKind": raw.get("channelKind") or "",
+        "channelLabel": raw.get("channelLabel") or "",
+        "quality": raw.get("quality") or "",
         "external": bool(raw.get("external")),
         "libraryId": raw.get("libraryId") or "",
         "local": raw.get("local") is True or bool(raw.get("libraryId")),

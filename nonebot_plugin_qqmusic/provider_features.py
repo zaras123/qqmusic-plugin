@@ -51,7 +51,7 @@ async def command(plugin, event):
             source = selection_session.get("source")
     if source not in {"netease", "kugou", "bilibili"}:
         return False
-    if source not in plugin._enabled_sources():
+    if source not in {"netease", "kugou"} and source not in plugin._enabled_sources():
         await plugin._reply(event, "该音源未启用，请检查多平台音源配置")
         event.stop_event()
         return True

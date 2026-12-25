@@ -344,15 +344,18 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             await self._reply(event, "用法：#qqm点歌 关键词")
             return
         try:
+            cur_source = await self._source_for(event)
+            list_title = ("QQ音乐点歌结果" if cur_source in ("", "qq")
+                          else f"{primary_provider.LABELS.get(cur_source, '当前音源')} 点歌结果")
             await self._reply(event, f"正在搜索：{keyword}")
             page_size = min(int(cfg.get("maxList") or 10), 20)
             lst = await self._search(event, keyword, size=page_size, fill=True)
             if not lst:
                 await self._reply(event, "没有搜到相关歌曲")
                 return
-            # 批量查各曲是否带 MV（一次 /song/info），列表打 🎬 徽标 + 支持 #qqmMV 播放 序号
+            # 批量查各曲是否带 MV（一次 /song/info），只查 QQ 官方曲，不拿外源/本地 ID 白打请求
             try:
-                mids = [s["songmid"] for s in lst if s.get("songmid")]
+                mids = [s["songmid"] for s in lst if s.get("songmid") and not s.get("external") and not s.get("local") and (s.get("source") or "qq") == "qq"]
                 infos = await self._api.song_info_batch(
                     mids, user_key=self._user_key(event)
                 )
@@ -377,10 +380,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                     event,
                     tpl_name="qqmusic-list",
                     data=data,
-                    format_text=lambda d: cardlib.format_list_text(lst),
+                    format_text=lambda d: cardlib.format_list_text(lst, title=list_title),
                 ):
                     return
-            await self._reply_list(event, cardlib.format_list_text(lst))
+            await self._reply_list(event, cardlib.format_list_text(lst, title=list_title))
         except Exception as err:
             self._log_warn(f"点歌失败: {err}")
             await self._reply(event, f"点歌失败：{err}")

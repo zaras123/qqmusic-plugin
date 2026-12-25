@@ -42,7 +42,9 @@ def configured(cfg):
 def validate(plugin, source, *, charts=False):
     if source not in LABELS:
         raise api.ApiError("不支持该主音源")
-    if source != "qq" and source not in plugin._enabled_sources():
+    # 主音源直接面向 API 能力开放，不再被隐藏的 unlockV2 或补充曲白名单拦截。
+    # 自建音乐（私有源）仍需显式加入 enabledSources。
+    if source == "subsonic" and source not in plugin._enabled_sources():
         raise api.ApiError(f"{LABELS[source]}未启用，请先配置多平台音源")
     if source == "qq" and plugin._cfg().get("qqEnabled", True) is False:
         raise api.ApiError("QQ音乐主音源未启用")
