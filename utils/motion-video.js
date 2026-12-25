@@ -650,7 +650,11 @@ function planFastWorkers(frameCount) {
   const memWorkers = memMb ? Math.max(1, Math.floor((memMb - 450) / 800)) : 1
   workers = Math.max(1, Math.min(workers, memWorkers))
   const ftEnv = Number(process.env.QQM_VIDEO_FILTER_THREADS)
-  const ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : 1
+  // 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
+  // 每个 worker 至少能分到 3 核时，把滤镜线程提高到 4 以内（2 核机型保持 1，避免反向抢线程）。
+  const coresPerWorker = cores / Math.max(1, workers)
+  const ftDefault = coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1
+  const ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault
   const x264Threads = 2
   return { workers, ft, x264Threads, cores, memMb }
 }
@@ -1068,8 +1072,14 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
       return true
     })
     await page.evaluate(prebakeScript)
-    // 内存充足时一次性整表预烘焙（无分批开销）；低内存才走分批以压低 Chromium 峰值内存。
-    const prebakeHighMemory = (availableMemoryMb() ?? 0) >= 6144 && effectiveCpuCount() >= 6
+    // 可用内存充足时一次性整表预烘焙（无分批/拼表开销）；低内存才分批以压低 Chromium 峰值内存。
+    // QQM_PREBAKE_HIGH_MEMORY=1/0 可强制覆盖（容器/宿主内存读数不准确时使用）。
+    const hmForced = String(process.env.QQM_PREBAKE_HIGH_MEMORY ?? '').trim().toLowerCase()
+    const prebakeHighMemory = hmForced === '1' || hmForced === 'true'
+      ? true
+      : hmForced === '0' || hmForced === 'false'
+        ? false
+        : (availableMemoryMb() ?? 0) >= 6144
     const beginInfo = await page.evaluate((opts) => window.qqmPrebakeBegin(opts), {
       ...timeline,
       highMemory: prebakeHighMemory,
