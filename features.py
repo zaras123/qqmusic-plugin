@@ -528,11 +528,19 @@ class FeatureCommands:
         cfg = self._cfg()
         play = await self._resolve_play(song, cfg, self._user_key(event))
         detail = await self._send_detail_card(event, song, play, source=reason, mv_vid=play.get("mvVid") or "")
+        # 歌词视频渲染与音频投递并行（发送顺序仍排在语音/文件之后）
+        player = self._start_player(event, song) if detail else None
         if play.get("url"):
-            await deliver_song(self, event, song, play, cfg=cfg, plugin_dir=str(self._data_dir),
-                               options={"skipTextInfo": True})
-        if detail:
-            await self._send_player(event, song)
+            try:
+                await deliver_song(self, event, song, play, cfg=cfg, plugin_dir=str(self._data_dir),
+                                   options={"skipTextInfo": True})
+            except BaseException:
+                if player:
+                    player[1].set()
+                raise
+        if player:
+            player[1].set()
+            await player[0]
 
     async def _song_arg(self, event, arg):
         if not arg or re.fullmatch(r"[1-9]\d?", arg):
