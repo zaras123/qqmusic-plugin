@@ -11,7 +11,7 @@ import { loadPluginBase } from '../utils/plugin-base.js'
 await loadPluginBase()
 
 import Config from '../components/Config.js'
-import { request, pullLoginMeta, refreshLogin, loginRenewHint } from '../utils/api.js'
+import { request, pullLoginMeta, refreshLogin, loginRenewHint, loginScopeUserKey } from '../utils/api.js'
 import { getTempDir } from '../utils/send.js'
 import { buildQQMusicStatusData } from '../utils/status-card.js'
 import { renderStatusCard, formatStatusText } from '../utils/render.js'
@@ -447,6 +447,9 @@ export class qqmusicLogin extends (await loadPluginBase()) {
     }
 
     const userKey = String(e.user_id || '')
+    // 主人 + API 支持共享登录 → 不传 userKey，让 API 把凭据写进「全站共享」那份（data/<平台>.json）；
+    // 其他人（或老 API）仍写自己那份。任务管理/轮询状态仍按本人 userKey 记录。
+    const scopeKey = await loginScopeUserKey(userKey, e.isMaster === true)
     this.stopPoll(userKey) // 同一人重复发命令：先掐掉上一轮
     const task = { stopped: false, timer: null }
     activeLogins.set(userKey, task)
@@ -455,7 +458,7 @@ export class qqmusicLogin extends (await loadPluginBase()) {
     let data
     let body = null
     try {
-      body = await request(spec.start, {}, 'get', userKey)
+      body = await request(spec.start, {}, 'get', scopeKey)
       if (task.stopped) return true
       data = body?.data || body
     } catch (err) {
@@ -526,7 +529,7 @@ export class qqmusicLogin extends (await loadPluginBase()) {
       let scopeText = ''
       try {
         // eslint-disable-next-line no-await-in-loop
-        const body = await request(spec.poll(key), {}, 'get', userKey)
+        const body = await request(spec.poll(key), {}, 'get', scopeKey)
         if (task.stopped) return true
         transientErrors = 0
         const d = body?.data || body || {}
@@ -599,8 +602,8 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         await e.reply(
           [
             `✅ ${p.label} 登录成功${scopeText ? `：凭据已写入${scopeText}` : ''}`,
-            `换号：再发一次 ${qr.command}${ck ? `；清掉自己那份：${ck.clearCommand}` : ''}`,
-            e.isMaster ? '想让全站都用这一份：开「一律走主人账号」（锅巴 ① 基础设置）' : '',
+            `换号：再发一次 ${qr.command}${ck ? `；${e.isMaster && scopeText ? '清掉共享那份' : '清掉自己那份'}：${ck.clearCommand}` : ''}`,
+            e.isMaster && !scopeText ? '提示：当前 API 未声明共享登录能力，这份凭据只写入了你自己的槽位；升级并重启 API 后重发本命令即可写入全站共享' : '',
           ].join('\n')
         )
         return true
@@ -710,18 +713,25 @@ export class qqmusicLogin extends (await loadPluginBase()) {
 
     try {
       // 路径 / 字段名都从注册表来（Apple 的字段叫 cookies、别家叫 cookie）
-      const body = await request(ck.post, { [ck.field]: cookie }, 'post', String(e.user_id || ''), p.id === 'apple' ? { timeout: 70000 } : {})
+      const userKey = String(e.user_id || '')
+      // Apple 是每人一个号一个 cookie（不走共享）；其它外源平台：主人写全站共享那份，成员写自己那份
+      const scopeKey = p.id === 'apple' ? userKey : await loginScopeUserKey(userKey, e.isMaster === true)
+      const body = await request(ck.post, { [ck.field]: cookie }, 'post', scopeKey, p.id === 'apple' ? { timeout: 70000 } : {})
       const d = body?.data || body || {}
       if (p.id === 'apple') {
         await e.reply(d.subscription === true ? 'Apple Music 登录成功，订阅已验证。'
           : 'Apple Music 订阅未验证通过，请先查看 #qqm苹果状态，检查订阅和凭据有效期。')
         return true
       }
+      const scopeText = String(d.scopeText || '')
+      const savedScope = d.scope === 'shared' || scopeText
+        ? (scopeText || '共享（全站可用）')
+        : '你自己那份（只对你自己生效）'
       await e.reply(
         [
-          `✅ ${p.label} 凭据已保存（你自己那份，只对你自己生效）`,
+          `✅ ${p.label} 凭据已保存：${savedScope}`,
           d.note ? String(d.note) : '',
-          e.isMaster ? '想让全站都用这一份：开「一律走主人账号」（锅巴 ① 基础设置）' : '',
+          e.isMaster && !d.scope ? '提示：当前 API 未声明共享登录能力，这份凭据只写入了你自己的槽位；升级并重启 API 后重发本命令即可写入全站共享' : '',
           `换号：再发一次 ${ck.command}；清掉：${ck.clearCommand}`,
         ]
           .filter(Boolean)
@@ -765,18 +775,22 @@ export class qqmusicLogin extends (await loadPluginBase()) {
     }
 
     try {
-      const body = await request(ck.clear.path, {}, ck.clear.method, String(e.user_id || ''))
+      const userKey = String(e.user_id || '')
+      // 与写入保持同一作用域：主人清的是全站共享那份，成员清自己那份，Apple 各清各的
+      const scopeKey = p.id === 'apple' ? userKey : await loginScopeUserKey(userKey, e.isMaster === true)
+      const body = await request(ck.clear.path, {}, ck.clear.method, scopeKey)
       const d = body?.data || body || {}
       if (p.id === 'apple') {
         await e.reply(d.subscription === true ? 'Apple Music 登录成功，订阅已验证。'
           : 'Apple Music 订阅未验证通过，请先查看 #qqm苹果状态，检查订阅和凭据有效期。')
         return true
       }
+      const scopeText = String(d.scopeText || '')
       await e.reply(
         [
-          `✅ 已清掉你自己那份 ${p.label} 凭据`,
-          d.note ? String(d.note) : '（共享那份与别人的都不受影响）',
-        ].join('\n')
+          `✅ 已清掉 ${p.label} 凭据${scopeText ? `：${scopeText}` : '（你自己那份）'}`,
+          d.note ? String(d.note) : (scopeText ? '' : '（共享那份与别人的都不受影响）'),
+        ].filter(Boolean).join('\n')
       )
     } catch (err) {
       await e.reply(`清除 ${p.label} 凭据失败：${err.message}`)

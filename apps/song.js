@@ -508,7 +508,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
           res.error
             ? `${p.label} 搜索没成功：${res.error}\n可以稍后重试，或发送 #qqm源 QQ 切回 QQ 音乐。`
             : res.unavailable
-              ? `${p.label} 暂时搜不了：${res.unavailable}${p.id === 'kugou' ? '\n酷狗搜索需要登录凭据，可先私聊发送 #qqm酷狗登录 扫码登录。' : ''}`
+              ? `${p.label} 暂时搜不了：${res.unavailable}${p.id === 'kugou' ? '\n酷狗搜索需要登录凭据：请主人私聊发送 #qqm酷狗登录 扫码（登录后全站可用）；成员也可私聊发送 #qqm酷狗ck 配置自己那份。' : ''}`
               : `在${p.label}${extra.length ? '及勾选的补全音源里' : ''}都没找到「${keyword}」，换个关键词试试吧`
         )
         return true
