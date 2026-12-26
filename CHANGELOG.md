@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.14
+
+- 低配/手机端视频渲染加固：新增 `QQM_VIDEO_PROFILE=auto|quality|balanced|fast|eco`（`auto` 在 ≤2 核或 ≤2GB 可用内存时自动 `eco`：12fps / `superfast` / crf22），整首编码改为约 4 段 + 动态 worker 池 + 单段独立超时与降档重试，CPU 被抢占时只重试失败小段；215s 整曲单进程模拟 2C 实测 45.63s→33.35s（−27%），高配 11 并发基本无回退。
+- 有效 CPU 核数修正与吞吐自适应：读取 Windows 进程亲和性掩码并修正亲和性限流条件，渲染日志输出 `affinity=`；多进程前先跑 120 帧单进程吞吐探针，并行收益不足 1.3× 时自动降为单并发（覆盖亲和性/Job 配额/杀软等不可见限制）；快速管线回退逐帧管线时默认打印告警；Linux/Termux 下 ffmpeg 以 `nice -n 10` 降优先级，Android 可选探测 `h264_mediacodec` 硬编。
+- 新增 `QQM_VIDEO_CHUNK_FRAMES` 调节分段长度，`QQM_VIDEO_ENCODER` 支持 `h264_mediacodec`。
+
 ## v2.2.13
 
 - 歌词视频默认 fast v2 管线：静态底图 `static_base.png` + 非活动行固定中值透明度 + 预烘焙「时间×列」亮度表 `mask_lut.png`（替代巨型 `geq` 嵌套 if 与 `blend=multiply`）+ 黑胶封面 1° 步进；预烘焙素材体积减半（42.84→21.35MB），预烘焙约快 20%，整曲渲染 22 核 28.1→26.4s、8 核 39.2→35.6s，峰值内存下降 6.6%~17%，画质 PSNR 33.5dB / SSIM 0.990。
