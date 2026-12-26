@@ -1,4 +1,5 @@
 """Source-scoped browsing through the enhanced API's existing vendor adapters."""
+import asyncio
 import re
 from . import api
 from .primary_provider import ALIAS, PREFIX, LABELS
@@ -17,14 +18,90 @@ COMMAND = rf"(?i)^#?qqm\s*(?:({PREFIX})\s*)?({VERBS})\s*(.*)$"
 HELP = "点歌 / 播放 / 歌词 / 音质 / 登录 / 状态 / 登出 / 排行榜 / 热搜 / 新歌 / 日推 / 电台 / 推荐歌单 / 歌单 关键词 / 歌单详情 ID / 专辑 关键词 / 专辑详情 ID / 歌手 关键词 / 歌手详情 ID / 我的歌单 UID / 收藏 UID / 评论 关键词或序号 / MV 关键词 / MV播放 序号 / MV下载 序号"
 
 
-async def query(plugin, event, source, action, arg=""):
-    params = {"source": source, "action": action, "limit": min(30, int(plugin._cfg().get("maxList") or 10))}
+async def query(plugin, event, source, action, arg="", limit=None):
+    cap = min(30, int(limit or plugin._cfg().get("maxList") or 10))
+    params = {"source": source, "action": action, "limit": cap}
     params["id" if action in {"playlist", "album", "artist", "user_playlists", "favorites", "comments", "mv_url", "radio"} else "keyword"] = arg
     result = api.unwrap_data(await plugin._api.request("/music-platform", params, user_key=plugin._user_key(event),
         shared=action not in {"daily", "radio", "user_playlists", "favorites"}))
     if result.get("source") != source:
         raise api.ApiError("API 未返回匹配的音源标记，请更新配套 API")
     return result
+
+
+def _platform_enabled(cfg, sid):
+    p = (cfg.get("platforms") or {}).get(sid)
+    if p is False:
+        return False
+    return True if not p else p.get("enabled", True) is not False
+
+
+async def all_daily(plugin, event):
+    """合并 QQ音乐 / 网易云 / 酷狗 的每日推荐，各源独立结算，按 songmid 去重并保留来源。"""
+    cfg = plugin._cfg()
+    user_key = plugin._user_key(event)
+    sources = []
+    if cfg.get("qqEnabled", True):
+        sources.append("qq")
+    for sid in ("netease", "kugou"):
+        if _platform_enabled(cfg, sid):
+            sources.append(sid)
+    if not sources:
+        await plugin._reply(event, "没有可用的日推音源，请在配置面板开启音源")
+        return
+    await plugin._reply(event, "正在获取 " + " / ".join(LABELS.get(s, s) for s in sources) + " 的每日推荐...")
+
+    async def fetch(source):
+        if source == "qq":
+            res = await plugin._api.daily_recommend(song_num=30, user_key=user_key)
+            return [({**s, "source": "qq"} if not s.get("source") else s) for s in (res.get("songs") or [])]
+        data = await query(plugin, event, source, "daily", "", limit=30)
+        rows = []
+        for i, s in enumerate(data.get("songs") or []):
+            norm = api._normalize_search_item(s, i)
+            if norm:
+                rows.append(norm)
+        return rows
+
+    results = await asyncio.gather(*(fetch(s) for s in sources), return_exceptions=True)
+    merged, seen, summary = [], set(), []
+    for source, res in zip(sources, results):
+        label = LABELS.get(source, source)
+        if isinstance(res, BaseException):
+            summary.append(label + "失败")
+            plugin._log_warn(f"全源日推 {label} 失败: {res}")
+            continue
+        added = 0
+        for s in res:
+            mid = str(s.get("songmid") or "")
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            merged.append(s)
+            added += 1
+        summary.append(f"{label} {added}首")
+    if not merged:
+        await plugin._reply(event, "📭 全源日推均为空（" + " / ".join(summary)
+            + "）\nQQ音乐需 #qqm登录；网易云/酷狗需对应平台登录并更新配套 API 后重试")
+        return
+    title = "全源日推（" + " / ".join(summary) + "）"
+    await plugin._session_set(event, {"type": "daily", "data": merged})
+    lines = ["♫ " + title]
+    for i, s in enumerate(merged, 1):
+        tag = LABELS.get(s.get("source") or "qq", s.get("source") or "QQ音乐")
+        dur = f" ({s['duration']})" if s.get("duration") else ""
+        lines.append(f"{i}. [{tag}] {s.get('songName') or s.get('title') or '未知'} - "
+            f"{s.get('singerName') or s.get('singer') or '未知'}{dur}")
+    lines.append(f"\n发送 #qqm听序号 播放（共{len(merged)}首）")
+    if cfg.get("renderListCard", True):
+        try:
+            from . import cards as cardlib
+            payload = await cardlib.render_list_card_data(title, merged, cfg=cfg)
+            if payload and await plugin._reply_card(event, payload):
+                return
+        except Exception as err:  # noqa: BLE001
+            plugin._log_warn(f"全源日推卡片渲染失败: {err}")
+    await plugin._reply_list(event, "\n".join(lines))
 
 
 async def command(plugin, event):
