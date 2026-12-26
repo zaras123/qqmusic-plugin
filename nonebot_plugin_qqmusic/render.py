@@ -757,11 +757,15 @@ class _TextCache:
 
 
 def card_video_mode(kind, cfg):
-    """Return "video" (standalone MP4) for animated music cards or "" for still images."""
+    """Return "video" (standalone MP4) for animated music cards or "" for still images.
+
+    Only the detail card (about 3s media motion) and the lyric player card render as
+    MP4; the song list / parse card always stays a still image (or live photo).
+    """
     cfg = cfg or {}
     if (
         str(cfg.get("renderEngine", "html")).strip().lower() == "pillow"
-        or kind.removeprefix("qqmusic-") not in ("list", "detail", "player")
+        or kind.removeprefix("qqmusic-") not in ("detail", "player")
     ):
         return ""
     mode = cfg.get("cardOutputMode")
