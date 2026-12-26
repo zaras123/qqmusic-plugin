@@ -503,8 +503,17 @@ export async function downloadAudio(url, saveDir, filename = 'song', timeout = 9
 
   const candidates = buildDownloadCandidates(url)
   let lastErr = null
+  // 多 CDN 候选逐个重试时，总耗时不能是「候选数 × timeout」（慢网/坏节点会拖到几分钟）。
+  // 给整次下载一个总 deadline，后续候选只用剩余时间；单候选快路径行为不变。
+  const deadline = Date.now() + Math.max(1000, Number(timeout) || 90000)
 
   for (const tryUrl of candidates) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 500) {
+      lastErr = lastErr || new Error('下载超时')
+      logWarn(`下载超时：候选过多或网络过慢，已用尽 ${Math.round((Number(timeout) || 90000) / 1000)}s 总预算`)
+      break
+    }
     try {
       const host = new URL(tryUrl).hostname
       const origin = /(^|\.)music\.126\.net$/i.test(host) ? 'https://music.163.com'
@@ -515,7 +524,7 @@ export async function downloadAudio(url, saveDir, filename = 'song', timeout = 9
       const isSelfApi = Boolean(Object.keys(selfHeaders).length)
       const res = await axios.get(tryUrl, {
         responseType: 'arraybuffer',
-        timeout,
+        timeout: remaining,
         maxRedirects: 5,
         // 本机/局域网 API 地址不走系统 HTTP_PROXY，避免被代理拦截成 403；外源 CDN 不带 Origin 减少防盗链误判
         ...(isDirectApiAddress(tryUrl) ? { proxy: false } : {}),
@@ -1016,6 +1025,9 @@ function publishMcpDelivery(e, result) {
 }
 
 export async function deliverSong(e, song, play, options = {}) {
+  const tAll = Date.now()
+  const stages = []
+  const lap = (name) => stages.push(`${name}=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
   play = { ...(play?.raw?.url ? play.raw : {}), ...play }
   const cfg = getCfg()
   const adapter = detectAdapter(e)
@@ -1262,6 +1274,7 @@ export async function deliverSong(e, song, play, options = {}) {
       { asciiOnly: false, includeQuality: false }
     )
     logInfo(`已下载 ${path.basename(localPath)} → 展示名 ${displayName} ${formatSize(size)} [${adapter.kind}]`)
+    lap('download')
     logInfo(`音源诊断: channel=${play.playChannel || (localPlayback ? 'library' : 'official')}；encrypted=${play.encrypted === true}；detectedEncrypted=${Boolean(encryptedAudioFile(play))}；via=${/\/(?:song\/(?:file|relay)|library\/(?:fallback\/)?file)(?:[?#]|$)/.test(dl.url || '') ? 'API' : 'direct'}；decrypted=${dl.decrypted || 'none'}；container=${dl.ext}；bytes=${dl.size}；sha256=${dl.sha256}；apiAudio=${play.audioRevision || 'unknown'}；fileHint=${String(play.file || '').split(/[?#]/)[0].split(/[\\/]/).pop()?.replace(/[^a-z0-9_.-]/gi, '_').slice(0,96) || 'unknown'}`)
   } catch (err) {
     logWarn(`下载失败: ${err.message}`)
@@ -1316,6 +1329,7 @@ export async function deliverSong(e, song, play, options = {}) {
     }
     try {
       vocalPath = await prepareVocalFile(localPath, prepareOptions)
+      lap('vocal')
     } catch (firstError) {
       vocalError = firstError
       if (localPlayback && !repairState) {
@@ -1419,6 +1433,7 @@ export async function deliverSong(e, song, play, options = {}) {
       logWarn(`语音最终失败: ${err.message}`)
     }
     voiceDelivered = Boolean(ok)
+    lap('voice')
     if (!ok) logWarn('语音发送失败，保留本地校验结果，不发送未经本次校验的远程URL')
   }
 
@@ -1469,6 +1484,7 @@ export async function deliverSong(e, song, play, options = {}) {
     }
 
     fileDelivered = Boolean(up)
+    lap('file')
     if (!up && e.group_id) {
       await e.reply(
         `群文件上传失败（${adapter.name || adapter.kind}；大文件可能触发 Highway 限制）。语音已尝试发送，可稍后再试或改用较低音质`
@@ -1505,6 +1521,8 @@ export async function deliverSong(e, song, play, options = {}) {
       }, delay)
     }
   }
+
+  logInfo(`[qqmusic-plugin] 歌曲投递耗时: ${stages.join(' ')} total=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
 
   if (vocalError) {
     return publishMcpDelivery(e, { ok: false, reason: 'vocal_prepare_fail', error: vocalError.message, adapter: adapter.kind })

@@ -275,7 +275,18 @@ export class qqmusicChart extends (await loadPluginBase()) {
       }
 
       await setSession(scope, { type: 'daily', data: songs, user_id: e.user_id, title: title || '每日推荐' })
-      await replyWithButtons(e, formatSongList(songs, title || '每日推荐'), songs.length)
+      const cardTitle = title || '每日推荐'
+      if (cfg.renderListCard !== false) {
+        const ok = await replyListCardOrText(e, {
+          title: cardTitle,
+          list: songs,
+          options: { title: cardTitle, tip: '播放每日推荐中的指定歌曲' },
+          formatText: () => formatSongList(songs, cardTitle),
+          tag: '日推卡片',
+        })
+        if (ok) return true
+      }
+      await replyWithButtons(e, formatSongList(songs, cardTitle), songs.length)
     } catch (err) {
       logError(`日推失败: ${err.message}`)
       if (err.message?.includes('登录') || err.message?.includes('login') || err.code === -1) {
@@ -307,7 +318,20 @@ export class qqmusicChart extends (await loadPluginBase()) {
         return { source, songs: (songs || []).map(s => ({ ...s, source: s.source || 'qq' })) }
       }
       const data = await platformQuery(source, 'daily', '', userKey, { ...cfg, maxList: 30 })
-      return { source, songs: (data.songs || []).map(normalizeSearchItem).filter(Boolean) }
+      const label = PROVIDER_LABELS[source] || source
+      return {
+        source,
+        songs: (data.songs || [])
+          .map(normalizeSearchItem)
+          .filter(Boolean)
+          .map(s => ({
+            ...s,
+            source: s.source || source,
+            // 日推里的外源曲是主来源而不是「点歌补全」，列表卡按平台标注（避免显示成“补全 · 网易云”）
+            channelKind: 'platform',
+            sourceLabel: s.sourceLabel || label,
+          })),
+      }
     }))
 
     const merged = []
@@ -346,6 +370,16 @@ export class qqmusicChart extends (await loadPluginBase()) {
       lines.push(`${i + 1}. [${tag}] ${s.songName || s.title || s.name || '未知'} - ${s.singerName || s.singer || '未知'}${dur}`)
     }
     lines.push(`\n发送 #qqm听序号 播放（共${merged.length}首）`)
+    if (cfg.renderListCard !== false) {
+      const ok = await replyListCardOrText(e, {
+        title: '全源日推',
+        list: merged,
+        options: { title: '全源日推', sourceLabel: summary.join(' / '), tip: '播放全源日推中的指定歌曲' },
+        formatText: () => lines.join('\n'),
+        tag: '全源日推卡片',
+      })
+      if (ok) return true
+    }
     await replyWithButtons(e, lines.join('\n'), merged.length)
     return true
   }

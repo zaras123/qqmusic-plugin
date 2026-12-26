@@ -39,6 +39,8 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const cfg = {
   enable: true, apiBase: 'http://127.0.0.1:' + server.address().port,
   maxList: 10, platforms: {}, primaryProvider: 'qq', tempDir: path.join(root, 'temp/all-daily-tests'),
+  // 本用例断言纯文本兜底（图片卡渲染需 Chromium）；卡片数据另用 buildListCardData 单独断言
+  renderListCard: false,
 }
 Config.getConfig = () => cfg
 const replies = []
@@ -59,6 +61,17 @@ try {
   assert.match(text, /QQ音乐 1首 \/ 网易云音乐 1首 \/ 酷狗音乐失败/)
   assert.match(text, /\[QQ音乐\] QQ日推歌/)
   assert.match(text, /\[网易云音乐\] 网易日推歌/)
+  // 列表卡数据：外源日推曲按平台标注（不是“补全”），来源计数与来源标签正确
+  const { buildListCardData } = await imp('utils/card-data.js')
+  const card = buildListCardData('全源日推', session.data, {
+    title: '全源日推', sourceLabel: 'QQ音乐 1首 / 网易云音乐 1首 / 酷狗音乐失败',
+  })
+  assert.equal(card.keyword, '全源日推')
+  assert.equal(card.sourceLabel, 'QQ音乐 1首 / 网易云音乐 1首 / 酷狗音乐失败')
+  assert.equal(card.songs[0].sourceTag, 'QQ音乐官方')
+  assert.match(card.songs[1].sourceTag, /^网易云音乐/)
+  const neChip = card.sourceCounts.find((c) => c.id === 'netease')
+  assert.ok(neChip && neChip.n === 1 && neChip.label === '网易云音乐')
   assert.ok(calls.some((u) => u.pathname === '/recommend/daily'))
   assert.ok(calls.some((u) => u.pathname === '/music-platform' && u.searchParams.get('source') === 'netease' && u.searchParams.get('action') === 'daily'))
   assert.ok(calls.some((u) => u.pathname === '/music-platform' && u.searchParams.get('source') === 'kugou' && u.searchParams.get('action') === 'daily'))
@@ -71,10 +84,19 @@ try {
   assert.ok(!calls.slice(before).some((u) => u.searchParams.get('source') === 'kugou'))
   cfg.platforms = {}
 
+  // QQ 日推：走统一列表卡数据（此处 renderListCard=false 验证文本兜底）并写入 daily 会话
+  cfg.primaryProvider = 'qq'
+  assert.equal(await qqmusicChart.prototype.daily.call(chart, e), true)
+  const dailySession = (await pickSession('all-daily-g', 'caller')).session
+  assert.equal(dailySession.type, 'daily')
+  assert.match(replies.at(-1), /每日推荐/)
+  assert.match(replies.at(-1), /QQ日推歌/)
+  const afterDaily = calls.length
+
   // 主音源为网易云时 #qqm日推 让位给多源功能入口
   cfg.primaryProvider = 'netease'
   assert.equal(await qqmusicChart.prototype.daily.call(chart, e), false)
-  assert.equal(calls.length, before + 2)
+  assert.equal(calls.length, afterDaily)
 } finally {
   server.closeAllConnections?.()
   server.close()

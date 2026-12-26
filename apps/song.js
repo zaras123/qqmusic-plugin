@@ -34,7 +34,7 @@ import { buildHelpCardData, buildGuideCardData, formatGuideText, RE_CATEGORY_HEL
 import { renderHelpCard, renderGuideCard, renderPlatformsCard, renderPlatformCard } from '../utils/render.js'
 import { buildPlatformsCardData, formatPlatformsText, buildPlatformCardData, formatPlatformCardText } from '../utils/card-data.js'
 import { getCfg, replyCardOrText, replyListCardOrText, replyWithButtons } from '../utils/common.js'
-import { logError, logWarn } from '../utils/log.js'
+import { logError, logInfo, logWarn } from '../utils/log.js'
 import { channelTagOf } from '../utils/library-compat.js'
 import { platformOf, platformOfMid, platformShort, platformCanQrLogin, platformAliasPattern } from '../utils/platforms.js'
 // ⚠️ 命令解析放 utils（见 utils/command.js 顶部注释）：apps 里多导出一个函数，
@@ -329,6 +329,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
   }
 
   async pickSong(e) {
+    const tAll = Date.now()
     const cfg = this.cfg()
     if (!cfg.enable || cfg.enableSongRequest === false) return false
 
@@ -376,6 +377,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
         fillSources: fillCandidatesFor(cfg),
         local: cfg.localLibrary !== false,
       })
+      const searchMs = Date.now() - tAll
       if (!list.length) {
         // QQ 一条没有时，外部平台还能顶上列表
         if (!cfg.primaryProvider && standaloneSourceIds(cfg).length) {
@@ -385,7 +387,9 @@ export class qqmusicSong extends (await loadPluginBase()) {
         return true
       }
 
-      return await this.presentList(e, { keyword, list, cfg })
+      const done = await this.presentList(e, { keyword, list, cfg })
+      logInfo(`[qqmusic-plugin] 点歌列表耗时: search=${(searchMs / 1000).toFixed(1)}s total=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
+      return done
     } catch (err) {
       if (cfg.primaryProvider) {
         await e.reply(`当前主音源搜索出了点问题：${err.message}\n也可以用 #qqm网易云点歌 关键词 或 #qqm酷狗点歌 关键词 指定平台点歌。`)
@@ -635,6 +639,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
    * 三件事必须一致，否则「#qqm听1」在两个入口下的行为会不一样）。
    */
   async presentList(e, { keyword, list, cfg, title, sourceLabel = '' }) {
+    const tList = Date.now()
     const userKey = String(e.user_id || '')
     const scope = e.group_id || e.user_id
 
@@ -666,7 +671,10 @@ export class qqmusicSong extends (await loadPluginBase()) {
         formatText: () => formatListText(list, { title: title || 'QQ音乐点歌结果' }),
         tag: '列表卡片',
       })
-      if (ok) return true
+      if (ok) {
+        logInfo(`[qqmusic-plugin] 列表卡片耗时: ${((Date.now() - tList) / 1000).toFixed(1)}s`)
+        return true
+      }
     }
 
     await replyWithButtons(e, formatListText(list, { title: title || 'QQ音乐点歌结果' }), list.length)
@@ -674,6 +682,9 @@ export class qqmusicSong extends (await loadPluginBase()) {
   }
 
   async chooseSong(e) {
+    const tAll = Date.now()
+    const stages = []
+    const lap = (name) => stages.push(`${name}=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
     const cfg = this.cfg()
     if (!cfg.enable || cfg.enableSongRequest === false) return false
 
@@ -705,6 +716,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
 
     // 先获取播放链接信息（songUrlBest 已带出歌曲 MV vid，无需额外请求）
     const play = await resolvePlay(song, cfg, userKey, session.preferLocal === true)
+    lap('resolve')
     const mvVid = play.mvVid || ''
 
     // 记住本曲 MV，支持「#qqmMV 播放/下载」（不带参数）直接操作该曲 MV
@@ -728,8 +740,10 @@ export class qqmusicSong extends (await loadPluginBase()) {
         cfg,
       })
       const img = await renderDetailCard(e, cardData)
+      lap('detail')
       if (img) {
         await e.reply(img)
+        lap('detailSend')
         detailSent = true
       } else {
         // 纯文本兜底
@@ -760,13 +774,16 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     const receipt = await deliverSong(e, song, play, { skipTextInfo: true })
+    lap('deliver')
     if (receipt?.reason === 'send_fail') await e.reply('音频发送失败，请检查适配器日志和文件大小限制。')
     if (detailSent && cfg.renderPlayerCard !== false) {
       try {
         const { sendLyricPlayer } = await import('../utils/lyric-player.js')
         await sendLyricPlayer(e, song, cfg)
+        lap('player')
       } catch { /* 附加卡失败不影响已发送的音频 */ }
     }
+    logInfo(`[qqmusic-plugin] 点歌全链路耗时: ${stages.join(' ')} total=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
     return true
   }
 
@@ -849,7 +866,11 @@ export class qqmusicSong extends (await loadPluginBase()) {
    * 就得复制一遍 —— 那种复制一改就分叉（一处改了降级提示、另一处还是旧的）。
    */
   async playOne(e, { song, cfg, userKey }) {
+    const tAll = Date.now()
+    const stages = []
+    const lap = (name) => stages.push(`${name}=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
     const play = await resolvePlay(song, cfg, userKey)
+    lap('resolve')
 
     // 记住本曲 MV，支持「#qqmMV 播放/下载」（不带参数）直接操作
     // 与已有会话合并写入，避免把刚点出来的列表顶掉
@@ -875,8 +896,10 @@ export class qqmusicSong extends (await loadPluginBase()) {
         cfg,
       })
       const img = await renderDetailCard(e, cardData)
+      lap('detail')
       if (img) {
         await e.reply(img)
+        lap('detailSend')
         detailSent = true
       } else {
         const { formatDetailText } = await import('../utils/card-data.js')
@@ -906,13 +929,16 @@ export class qqmusicSong extends (await loadPluginBase()) {
       return true
     }
     const receipt = await deliverSong(e, song, play, { skipTextInfo: true })
+    lap('deliver')
     if (receipt?.reason === 'send_fail') await e.reply('音频发送失败，请检查适配器日志和文件大小限制。')
     if (detailSent && cfg.renderPlayerCard !== false) {
       try {
         const { sendLyricPlayer } = await import('../utils/lyric-player.js')
         await sendLyricPlayer(e, song, cfg)
+        lap('player')
       } catch { /* 附加卡失败不影响已发送的音频 */ }
     }
+    logInfo(`[qqmusic-plugin] 点歌全链路耗时: ${stages.join(' ')} total=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
     return true
   }
 
