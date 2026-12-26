@@ -468,6 +468,9 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
     stage = "download"
     reason = ""
     download_error = ""
+    import time as _time
+    _t0 = _time.monotonic()
+    _stages = []
     try:
         async def fetch_audio(candidate, quality):
             if rendered_path is not None:
@@ -532,6 +535,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             if dl is None:
                 download_error = str(last_dl_exc or exc)
                 raise last_dl_exc or exc
+        _stages.append(f"download={_time.monotonic() - _t0:.1f}s")
         stage = "validate"
         path = dl["filePath"]
         files.add(path)
@@ -575,6 +579,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
             stage = "transcode"
             voice = await _ffmpeg_mp3(path, onebot_voice=platform == "aiocqhttp")
             files.add(voice)
+            _stages.append(f"transcode={_time.monotonic() - _t0:.1f}s")
             stage = "send_voice"
             if platform == "aiocqhttp" and text:
                 await plugin._reply(event, text)
@@ -606,6 +611,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                 reason = "transcode_failed" if stage == "transcode" else "voice_send_failed"
                 plugin._log_warn(f"音频投递失败 stage={stage} reason={reason} error={type(exc).__name__}")
 
+        _stages.append(f"voice={_time.monotonic() - _t0:.1f}s")
         if want_file:
             stage = "send_file"
             async def send_file_once(fp: str) -> None:
@@ -659,6 +665,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
                         log_rejection("transcode_compact", path, fallback_exc)
             if file_sent:
                 sent = True
+        _stages.append(f"file={_time.monotonic() - _t0:.1f}s")
     except Exception as exc:
         if not download_error:
             download_error = str(exc)
@@ -667,6 +674,7 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
     finally:
         for path in files:
             _schedule_cleanup(path, int(cfg.get("keepFileSec", 60)))
+        plugin._log_info(f"歌曲投递耗时: {' '.join(_stages)} total={_time.monotonic() - _t0:.1f}s")
     if sent and not preview and rendered_path is None:
         try:
             await plugin._runtime_record(event, song)

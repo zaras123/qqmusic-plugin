@@ -56,10 +56,15 @@ async def all_daily(plugin, event):
             res = await plugin._api.daily_recommend(song_num=30, user_key=user_key)
             return [({**s, "source": "qq"} if not s.get("source") else s) for s in (res.get("songs") or [])]
         data = await query(plugin, event, source, "daily", "", limit=30)
+        label = LABELS.get(source, source)
         rows = []
         for i, s in enumerate(data.get("songs") or []):
             norm = api._normalize_search_item(s, i)
             if norm:
+                norm["source"] = norm.get("source") or source
+                # 日推里的外源曲是主来源而不是「点歌补全」，列表卡按平台标注（避免显示成“补全 · 网易云”）
+                norm["channelKind"] = "platform"
+                norm["sourceLabel"] = norm.get("sourceLabel") or label
                 rows.append(norm)
         return rows
 
@@ -85,7 +90,7 @@ async def all_daily(plugin, event):
             + "）\nQQ音乐需 #qqm登录；网易云/酷狗需对应平台登录并更新配套 API 后重试")
         return
     title = "全源日推（" + " / ".join(summary) + "）"
-    await plugin._session_set(event, {"type": "daily", "data": merged})
+    await plugin._session_set(event, {"type": "daily", "data": merged, "title": title})
     lines = ["♫ " + title]
     for i, s in enumerate(merged, 1):
         tag = LABELS.get(s.get("source") or "qq", s.get("source") or "QQ音乐")
@@ -96,8 +101,18 @@ async def all_daily(plugin, event):
     if cfg.get("renderListCard", True):
         try:
             from . import cards as cardlib
-            payload = await cardlib.render_list_card_data(title, merged, cfg=cfg)
-            if payload and await plugin._reply_card(event, payload):
+            data = cardlib.build_list_card_data(
+                "全源日推",
+                merged,
+                {"title": "全源日推", "sourceLabel": " / ".join(summary), "tip": "播放全源日推中的指定歌曲"},
+                cfg=cfg,
+            )
+            if await plugin._reply_card_or_text(
+                event,
+                tpl_name="qqmusic-list",
+                data=data,
+                format_text=lambda d: "\n".join(lines),
+            ):
                 return
         except Exception as err:  # noqa: BLE001
             plugin._log_warn(f"全源日推卡片渲染失败: {err}")
