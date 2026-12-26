@@ -240,7 +240,12 @@ function windowOf(page, start = page?.pageStart || 0) {
     const from = Number.isFinite(Number(start)) ? Number(start) : Number(page.pageStart || 0);
     return Math.min(8, Math.max(3, Number(page.pageEnd || 0) - from));
 }
-export async function sendLyricPlayer(e, song, cfg) {
+/**
+ * 歌词播放器卡：整首歌词视频。
+ * sendGate：可选 Promise，渲染可与语音/文件投递并行，但 e.reply 等它 resolve 后再发，
+ * 保证群里消息顺序仍是「详情卡 → 语音/文件 → 歌词视频」。
+ */
+export async function sendLyricPlayer(e, song, cfg, { sendGate = null } = {}) {
     if (cfg.renderPlayerCard === false || e.qqmusicMcpCapture || e.qqmusicMcpFallback)
         return;
     const tAll = Date.now();
@@ -311,6 +316,8 @@ export async function sendLyricPlayer(e, song, cfg) {
                 const image = await renderCard(e, page, 'qqmusic-player');
                 lap('render');
                 if (image) {
+                    if (sendGate)
+                        await sendGate;
                     await e.reply(image);
                     lap('send');
                 }

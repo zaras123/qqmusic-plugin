@@ -67,6 +67,22 @@ const RE_SOURCE = new RegExp(`^#?(?:qq|QQ)m\\s*源(?:音源)?\\s*(?<arg>.+)?$`, 
 /** `#qqm帮助 全部` —— 展开完整清单（默认版每段只列 8 条，免得卡片长到看不清） */
 const RE_HELP_FULL = /^#?(?:qq|QQ)m?\s*(?:帮助|help)\s*(?:全部|完整|all|full)$|^#?(?:qq|QQ)m帮助全部$/i;
 /**
+ * 歌词播放器卡（整首视频）与音频投递并行：视频渲染先启动，发送由 sendGate 拦住，
+ * 等 deliverSong 发完语音/文件后再放行（省掉投递那几秒的串行等待，消息顺序不变）。
+ * 返回 null 表示本次不渲染播放器卡。
+ */
+function startPlayerCardJob(e, song, cfg, detailSent) {
+    if (!(detailSent && cfg.renderPlayerCard !== false))
+        return null;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const job = import('../utils/lyric-player.js')
+        .then(({ sendLyricPlayer }) => sendLyricPlayer(e, song, cfg, { sendGate: gate }))
+        .catch(() => { })
+        .finally(() => release());
+    return { job, release };
+}
+/**
  * 纯文本列表（图片卡失败时的兜底；也是没有 puppeteer 的环境里的唯一形态）
  * 来源说明按**列表里实际出现的来源**拼，不再写死「[网易云]/[酷我]/[B站]」
  * （2.0 之后来源可能有九家，写死会漏）。
@@ -759,17 +775,23 @@ export class qqmusicSong extends (await loadPluginBase()) {
             }
             return true;
         }
-        const receipt = await deliverSong(e, song, play, { skipTextInfo: true });
+        // 歌词视频渲染与音频投递并行（发送顺序仍排在语音/文件之后）
+        const playerJob = startPlayerCardJob(e, song, cfg, detailSent);
+        let receipt;
+        try {
+            receipt = await deliverSong(e, song, play, { skipTextInfo: true });
+        }
+        catch (err) {
+            playerJob?.release();
+            throw err;
+        }
         lap('deliver');
         if (receipt?.reason === 'send_fail')
             await e.reply('音频发送失败，请检查适配器日志和文件大小限制。');
-        if (detailSent && cfg.renderPlayerCard !== false) {
-            try {
-                const { sendLyricPlayer } = await import('../utils/lyric-player.js');
-                await sendLyricPlayer(e, song, cfg);
-                lap('player');
-            }
-            catch { /* 附加卡失败不影响已发送的音频 */ }
+        if (playerJob) {
+            playerJob.release();
+            await playerJob.job;
+            lap('player');
         }
         // 音质菜单（QQBot 官方按钮；其它适配器静默跳过）：点一下就用该档重播这首歌。
         // `/song/quality` 只问一次曲目详情、零 vkey，菜单失败不影响已发出的音频。
@@ -924,17 +946,23 @@ export class qqmusicSong extends (await loadPluginBase()) {
             }
             return true;
         }
-        const receipt = await deliverSong(e, song, play, { skipTextInfo: true });
+        // 歌词视频渲染与音频投递并行（发送顺序仍排在语音/文件之后）
+        const playerJob = startPlayerCardJob(e, song, cfg, detailSent);
+        let receipt;
+        try {
+            receipt = await deliverSong(e, song, play, { skipTextInfo: true });
+        }
+        catch (err) {
+            playerJob?.release();
+            throw err;
+        }
         lap('deliver');
         if (receipt?.reason === 'send_fail')
             await e.reply('音频发送失败，请检查适配器日志和文件大小限制。');
-        if (detailSent && cfg.renderPlayerCard !== false) {
-            try {
-                const { sendLyricPlayer } = await import('../utils/lyric-player.js');
-                await sendLyricPlayer(e, song, cfg);
-                lap('player');
-            }
-            catch { /* 附加卡失败不影响已发送的音频 */ }
+        if (playerJob) {
+            playerJob.release();
+            await playerJob.job;
+            lap('player');
         }
         logInfo(`[qqmusic-plugin] 点歌全链路耗时: ${stages.join(' ')} total=${((Date.now() - tAll) / 1000).toFixed(1)}s`);
         return true;

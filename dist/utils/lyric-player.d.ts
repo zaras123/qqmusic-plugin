@@ -24,4 +24,11 @@ export declare function attachTranslations(pages: any, transRows: any): void;
 export declare function addTimelineBounds(pages: any, total: any): any;
 /** 视频窗口起点：跳过开头的「歌名 - 歌手」标题行与作词/作曲/编曲等制作信息，从该页第一句真正唱的歌词开始 */
 export declare function videoWindowStart(page: any, song?: {}): number;
-export declare function sendLyricPlayer(e: any, song: any, cfg: any): Promise<void>;
+/**
+ * 歌词播放器卡：整首歌词视频。
+ * sendGate：可选 Promise，渲染可与语音/文件投递并行，但 e.reply 等它 resolve 后再发，
+ * 保证群里消息顺序仍是「详情卡 → 语音/文件 → 歌词视频」。
+ */
+export declare function sendLyricPlayer(e: any, song: any, cfg: any, { sendGate }?: {
+    sendGate?: Promise<unknown> | null;
+}): Promise<void>;
