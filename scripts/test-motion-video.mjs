@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pathToFileURL } from 'node:url'
@@ -9,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, effectiveVideoProfile } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -373,5 +375,22 @@ assert.equal(skippedIntro.frames, 80)
   if (prev !== undefined) process.env.QQM_VIDEO_PROFILE = prev
 }
 
-console.log('PASS card output mode, real-time timeline, word alignment, mood recognition, translations and low-end chunk plan')
+// 媒体动效卡：base.png(0) + %d.png(1) + 音频(2)，音频 map 必须指向第 3 路输入
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqm-audio-map-'))
+  const mp3 = path.join(dir, 'test.mp3')
+  fs.writeFileSync(mp3, 'dummy')
+  try {
+    const single = audioInputArgs({ file: mp3, start: 0 }, 3)
+    assert.ok(single.args.includes('1:a:0'), 'single audio input maps 1:a:0')
+    const motion = audioInputArgs({ file: mp3, start: 0 }, 3, '[vout]', 2)
+    assert.ok(motion.args.includes('[vout]'))
+    assert.ok(motion.args.includes('2:a:0'), 'motion card audio is third input')
+    assert.deepEqual(audioInputArgs({ file: path.join(dir, 'missing.mp3') }, 3).args, ['-an'])
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+console.log('PASS card output mode, real-time timeline, word alignment, mood recognition, translations, low-end chunk plan and audio map')
 process.exit(0)

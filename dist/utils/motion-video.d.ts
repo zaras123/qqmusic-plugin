@@ -31,6 +31,10 @@ export declare function buildLyricTimeline(data: any, { fps, maxSeconds, minSeco
     fps: number;
     frames: number;
 };
+export declare function audioInputArgs(audio: any, duration: any, videoMap?: string, audioIndex?: number): {
+    args: any[];
+    duration: any;
+};
 /** 有效 CPU 核数：考虑进程亲和性与 Docker/cgroup v2 配额（容器/Win 亲和性下 os.cpus() 往往是宿主机核数）。 */
 export declare function effectiveCpuCount(): number;
 /** 分段计划：开场段单独隔离，其余按固定步长切块，保证连续且完整覆盖 [0, frames)。 */
