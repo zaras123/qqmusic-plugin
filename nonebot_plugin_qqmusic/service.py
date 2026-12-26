@@ -433,8 +433,12 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             event.stop_event()
             return
         song = session["data"][n - 1]
+        _t_all = time.monotonic()
+        _stages = []
+        _lap = lambda name: _stages.append(f"{name}={time.monotonic() - _t_all:.1f}s")
         user_key = self._user_key(event)
         play = await self._resolve_play(song, cfg, user_key)
+        _lap("resolve")
         # 记住本曲 MV，支持「#qqmMV 播放/下载」（不带参数）直接操作该曲 MV
         mv_vid = play.get("mvVid") or ""
         if mv_vid and session.get("data"):
@@ -443,6 +447,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                 {**session, "lastMvVid": mv_vid},
             )
         detail = await self._send_detail_card(event, song, play, source="点歌", mv_vid=mv_vid)
+        _lap("detail")
         if not play.get("url"):
             if (cfg.get("sendNativeCard") and song.get("songid")
                     and (song.get("source") or "qq") == "qq"
@@ -459,8 +464,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             plugin_dir=PLUGIN_DIR,
             options=_SKIP_TEXT,
         )
+        _lap("deliver")
         if detail:
             await self._send_player(event, song)
+            _lap("player")
+        self._log_info(f"点歌全链路耗时: {' '.join(_stages)} total={time.monotonic() - _t_all:.1f}s")
         event.stop_event()
 
     async def _expand_recommend(self, event: Session, session: dict, n: int):
@@ -620,6 +628,9 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
     async def _send_player(self, event, song):
         if not self._cfg().get("renderPlayerCard", True) or getattr(event, "qqmusic_mcp", False):
             return
+        _t_all = time.monotonic()
+        _stages = []
+        _lap = lambda name: _stages.append(f"{name}={time.monotonic() - _t_all:.1f}s")
         try:
             raw = song.get("lyric") or ""
             if not raw and song.get("songmid") and not song.get("local"):
@@ -629,6 +640,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                 except Exception:
                     pass  # 无歌词时仍展示封面与播放信息
             pages = list(player_pages(song, raw))
+            _lap("lyric")
             cfg = self._cfg()
             video = card_video_mode("qqmusic-player", cfg) == "video" and bool(pages)
             audio_task = None
@@ -691,11 +703,14 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                         "start": page.get("videoStart", 0.0),
                         "analysisStart": video_window_start(page, song),
                     }
+            _lap("audio")
             try:
                 for page in pages:
                     path = await self._render_card(event, page, "qqmusic-player")
+                    _lap("render")
                     if path:
                         await self._send_card_media(event, path)
+                        _lap("send")
             finally:
                 if audio_task is not None:
                     audio_path = None
@@ -706,6 +721,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                     if audio_path:
                         from .delivery import _schedule_cleanup
                         _schedule_cleanup(str(audio_path), 30)
+            self._log_info(f"歌词播放器卡耗时: pages={len(pages)} {' '.join(_stages)} total={time.monotonic() - _t_all:.1f}s")
         except Exception as exc:
             self._log_warn(f"歌词播放器卡片不可用（{type(exc).__name__}），继续音频投递")
 

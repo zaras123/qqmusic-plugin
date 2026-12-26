@@ -1390,6 +1390,8 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
     seg_procs: set = set()
     audio_job = None
     deadline = time.monotonic() + 880.0
+    t_video_start = time.monotonic()
+    t_prebake_end = 0.0
 
     def save_asset(name, b64):
         safe = os.path.basename(str(name))
@@ -1506,6 +1508,8 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         if not isinstance(plan, dict) or not plan.get("ok"):
             raise RuntimeError("预烘焙未生成合成计划")
         (work / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        t_prebake_end = time.monotonic()
+        logger.info("[qqmusic] 歌词视频阶段耗时: prebake=%.1fs", t_prebake_end - t_video_start)
 
         # 素材已全部落盘：恢复背景设置并切到空白页释放预烘焙 DOM / canvas，给 ffmpeg 留出内存
         try:
@@ -1708,6 +1712,10 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             except Exception:  # noqa: BLE001
                 audio_path = None
         await _finish_video(encoder, ordered_segs, work, target, duration, audio_path)
+        logger.info(
+            "[qqmusic] 歌词视频阶段耗时: prebake=%.1fs synth=%.1fs total=%.1fs",
+            t_prebake_end - t_video_start, time.monotonic() - t_prebake_end, time.monotonic() - t_video_start,
+        )
         if not target.is_file() or target.stat().st_size == 0:
             raise RuntimeError("FFmpeg 未产出视频")
         return target
