@@ -455,18 +455,26 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                 await send_native_music_card(event, "qq", song["songid"])
             event.stop_event()
             return
-        await deliver_song(
-            self,
-            event,
-            song,
-            play,
-            cfg=self._cfg(),
-            plugin_dir=PLUGIN_DIR,
-            options=_SKIP_TEXT,
-        )
+        # 歌词视频渲染与音频投递并行（发送顺序仍排在语音/文件之后）
+        player = self._start_player(event, song) if detail else None
+        try:
+            await deliver_song(
+                self,
+                event,
+                song,
+                play,
+                cfg=self._cfg(),
+                plugin_dir=PLUGIN_DIR,
+                options=_SKIP_TEXT,
+            )
+        except BaseException:
+            if player:
+                player[1].set()
+            raise
         _lap("deliver")
-        if detail:
-            await self._send_player(event, song)
+        if player:
+            player[1].set()
+            await player[0]
             _lap("player")
         self._log_info(f"点歌全链路耗时: {' '.join(_stages)} total={time.monotonic() - _t_all:.1f}s")
         event.stop_event()
@@ -568,17 +576,25 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                     await send_native_music_card(event, "qq", song["songid"])
                 event.stop_event()
                 return
-            await deliver_song(
-                self,
-                event,
-                song,
-                play,
-                cfg=self._cfg(),
-                plugin_dir=PLUGIN_DIR,
-                options=_SKIP_TEXT,
-            )
-            if detail:
-                await self._send_player(event, song)
+            # 歌词视频渲染与音频投递并行（发送顺序仍排在语音/文件之后）
+            player = self._start_player(event, song) if detail else None
+            try:
+                await deliver_song(
+                    self,
+                    event,
+                    song,
+                    play,
+                    cfg=self._cfg(),
+                    plugin_dir=PLUGIN_DIR,
+                    options=_SKIP_TEXT,
+                )
+            except BaseException:
+                if player:
+                    player[1].set()
+                raise
+            if player:
+                player[1].set()
+                await player[0]
         except Exception as err:
             await self._reply(event, f"播放失败：{err}")
         event.stop_event()
@@ -625,7 +641,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             self._log_warn(f"视频卡片音频准备失败，按无声视频生成（{type(exc).__name__}）")
             return None
 
-    async def _send_player(self, event, song):
+    async def _send_player(self, event, song, send_gate=None):
         if not self._cfg().get("renderPlayerCard", True) or getattr(event, "qqmusic_mcp", False):
             return
         _t_all = time.monotonic()
@@ -709,6 +725,9 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                     path = await self._render_card(event, page, "qqmusic-player")
                     _lap("render")
                     if path:
+                        # 渲染可与音频投递并行，但发送等 gate 放行，保持「详情卡 → 语音/文件 → 歌词视频」顺序
+                        if send_gate is not None:
+                            await send_gate.wait()
                         await self._send_card_media(event, path)
                         _lap("send")
             finally:
@@ -724,6 +743,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             self._log_info(f"歌词播放器卡耗时: pages={len(pages)} {' '.join(_stages)} total={time.monotonic() - _t_all:.1f}s")
         except Exception as exc:
             self._log_warn(f"歌词播放器卡片不可用（{type(exc).__name__}），继续音频投递")
+
+    def _start_player(self, event, song):
+        """歌词播放器卡与音频投递并行：先起渲染任务，发送由 gate 拦住，投递完成后再放行。"""
+        gate = asyncio.Event()
+        return asyncio.create_task(self._send_player(event, song, send_gate=gate)), gate
 
     async def _send_detail_card(
         self,
@@ -2061,17 +2085,25 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                 text_block.append(fail_hint)
             await self._reply(event, "\n".join(t for t in text_block if t))
 
-        await deliver_song(
-            self,
-            event,
-            song,
-            play,
-            cfg=self._cfg(),
-            plugin_dir=PLUGIN_DIR,
-            options=_SKIP_ALL,
-        )
-        if url:
-            await self._send_player(event, song)
+        # 歌词视频渲染与音频投递并行（发送顺序仍排在语音/文件之后）
+        player = self._start_player(event, song) if url else None
+        try:
+            await deliver_song(
+                self,
+                event,
+                song,
+                play,
+                cfg=self._cfg(),
+                plugin_dir=PLUGIN_DIR,
+                options=_SKIP_ALL,
+            )
+        except BaseException:
+            if player:
+                player[1].set()
+            raise
+        if player:
+            player[1].set()
+            await player[0]
         return True
 
     async def _card_to_song(self, card: dict, user_key: str = "") -> dict | None:
