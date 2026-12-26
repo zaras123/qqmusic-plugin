@@ -191,16 +191,16 @@ export async function prepareVideoAudio({ songmid, mediaId, userKey = '', start 
     if (!songmid)
         return null;
     const began = Date.now();
-    const meta = await prepareLyricMeta({ songmid, rawLyric });
-    let file = null;
+    // QRC 歌词与音频下载互不依赖，并行省去串行等待（弱网/慢 API 上可省 2~3s）
+    const [meta, file] = await Promise.all([
+        prepareLyricMeta({ songmid, rawLyric }),
+        resolveAudio({ songmid, mediaId, userKey, cfg }).catch((err) => {
+            logWarn(`[qqmusic-plugin] 视频卡片音频准备失败，按无声视频生成: ${err.message}`);
+            return null;
+        }),
+    ]);
     let features = null;
     let onsets = [];
-    try {
-        file = await resolveAudio({ songmid, mediaId, userKey, cfg });
-    }
-    catch (err) {
-        logWarn(`[qqmusic-plugin] 视频卡片音频准备失败，按无声视频生成: ${err.message}`);
-    }
     let intensity = null;
     let highPoints = [];
     if (file) {

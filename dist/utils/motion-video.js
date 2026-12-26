@@ -1957,16 +1957,25 @@ export async function recordMotionVideo(page, target, data = {}) {
 export async function recordLyricVideo(page, target, data = {}, { launchWorker = null } = {}) {
     const engine = String(process.env.QQM_VIDEO_ENGINE || 'auto').toLowerCase();
     const debug = Boolean(process.env.QQM_VIDEO_DEBUG);
+    const t0 = Date.now();
+    const marks = [];
+    const onStage = (stage, info) => {
+        marks.push(`${stage}@${((Date.now() - t0) / 1000).toFixed(1)}s`);
+        if (debug)
+            console.info('[qqmusic] fast lyric video stage', stage, JSON.stringify(info || {}));
+    };
+    const logStages = () => {
+        if (marks.length)
+            console.log(`[qqmusic] 歌词视频阶段耗时: ${marks.join(' ')}`);
+    };
     if (engine !== 'browser') {
         try {
-            return await recordLyricVideoFast(page, target, data, {
-                onStage: (stage, info) => {
-                    if (debug)
-                        console.info('[qqmusic] fast lyric video stage', stage, JSON.stringify(info || {}));
-                },
-            });
+            const out = await recordLyricVideoFast(page, target, data, { onStage });
+            logStages();
+            return out;
         }
         catch (err) {
+            logStages();
             console.warn(`[qqmusic] 快速歌词视频失败，回退浏览器逐帧管线（会慢 3~5 倍）: ${err?.message || err}`);
             if (debug)
                 console.warn('[qqmusic] 快速歌词视频失败详情:', err);
@@ -1976,12 +1985,9 @@ export async function recordLyricVideo(page, target, data = {}, { launchWorker =
             catch { /* ignore */ }
             if (engine === 'skia') {
                 try {
-                    return await recordLyricVideoFast(page, target, data, {
-                        onStage: (stage, info) => {
-                            if (debug)
-                                console.info('[qqmusic] fallback ffmpeg lyric video stage', stage, JSON.stringify(info || {}));
-                        },
-                    });
+                    const out = await recordLyricVideoFast(page, target, data, { onStage });
+                    logStages();
+                    return out;
                 }
                 catch (err2) {
                     if (debug)

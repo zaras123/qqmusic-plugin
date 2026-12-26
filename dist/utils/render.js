@@ -213,7 +213,9 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
         const videoFile = videoMode ? makeVideoPath(theme, card) : '';
         // 单曲详情卡可配真实音频；没有可用音频时自动退回无声视频。
         let audio = null;
+        let audioMs = 0;
         if (videoMode && card === 'qqmusic-detail' && data?.songmid && !data?.videoAudio) {
+            const tAudio = Date.now();
             try {
                 const { prepareVideoAudio } = await import('./card-audio.js');
                 audio = await prepareVideoAudio({
@@ -229,6 +231,7 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
             catch {
                 /* 无声视频兜底 */
             }
+            audioMs = Date.now() - tAudio;
         }
         let buf;
         try {
@@ -237,7 +240,7 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
                 pageBg: pageBgOf(theme),
                 format,
                 motion: motionMode,
-                video: videoMode ? { card, data, target: videoFile } : null,
+                video: videoMode ? { card, data, target: videoFile, audioMs } : null,
             });
         }
         finally {
@@ -580,6 +583,18 @@ function waitFrames(page, n = 2, timeoutMs = 1000) {
     }), n, timeoutMs);
 }
 export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg = '#F2F2F7', format = 'png', quality = IMAGE_QUALITY, video = null, motion = false } = {}) {
+    // 视频卡片默认输出一行阶段耗时，便于定位「CPU 只满载一小会儿、总耗时 2~3 分钟」的等待来源
+    const timing = video ? { t0: Date.now(), marks: [] } : null;
+    if (timing && Number(video.audioMs) > 0)
+        timing.marks.push(`audio=${(Number(video.audioMs) / 1000).toFixed(1)}s`);
+    const mark = (name) => {
+        if (timing)
+            timing.marks.push(`${name}=${((Date.now() - timing.t0) / 1000).toFixed(1)}s`);
+    };
+    const logTiming = (extra = '') => {
+        if (timing?.marks.length)
+            logInfo(`[qqmusic] 视频卡片阶段耗时: ${timing.marks.join(' ')}${extra}`);
+    };
     let puppeteer = loadPuppeteer();
     if (!puppeteer) {
         // 逐宿主根找 puppeteer 的 ESM 入口（pnpm 下裸包名从插件目录不一定解析得到）
@@ -617,6 +632,7 @@ export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg =
             workerPool = createWorkerPool(puppeteer, pathToFileURL(htmlFile).href, extra);
     }
     const browser = await acquireBrowser(puppeteer);
+    mark('browser');
     let page = null;
     try {
         page = await browser.newPage();
@@ -691,6 +707,7 @@ export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg =
         // 字体就绪（上面 evaluate 里等过 document.fonts.ready）后再等两帧，让重排的结果画出来。
         // 这一句以前是 `setTimeout(200)`（见 waitFrames 头部的实测：白等 ~170ms/张）
         await waitFrames(page);
+        mark('page');
         // 截 .page（含浅绿底 + 卡片），整图不透明，避免协议把透明填白
         const el = (await page.$('.page')) || (await page.$('.card')) || (await page.$('body'));
         const box = await el.boundingBox();
@@ -738,37 +755,40 @@ export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg =
                 let timer;
                 try {
                     await Promise.race([
-                        withVideoSlot(() => recordCardVideo(page, video.target, {
-                            card: video.card,
-                            data: video.data,
-                            // 并行渲染歌词视频时每个 worker 用独立浏览器，避免后台标签页被 Chrome 冻结；
-                            // 优先取主页面加载期间已经预热好的 worker
-                            launchWorker: () => {
-                                const queued = workerPool?.next();
-                                if (queued)
-                                    return queued;
-                                return (async () => {
-                                    const workerBrowser = await puppeteer.launch(browserLaunchOptions());
-                                    try {
-                                        const workerPage = await workerBrowser.newPage();
-                                        return {
-                                            page: workerPage,
-                                            close: () => {
-                                                try {
-                                                    workerBrowser.process()?.kill();
-                                                }
-                                                catch { /* ignore */ }
-                                                return Promise.resolve(workerBrowser.close()).catch(() => { });
-                                            },
-                                        };
-                                    }
-                                    catch (err) {
-                                        await Promise.resolve(workerBrowser.close()).catch(() => { });
-                                        throw err;
-                                    }
-                                })();
-                            },
-                        })),
+                        withVideoSlot(async () => {
+                            mark('slot');
+                            return recordCardVideo(page, video.target, {
+                                card: video.card,
+                                data: video.data,
+                                // 并行渲染歌词视频时每个 worker 用独立浏览器，避免后台标签页被 Chrome 冻结；
+                                // 优先取主页面加载期间已经预热好的 worker
+                                launchWorker: () => {
+                                    const queued = workerPool?.next();
+                                    if (queued)
+                                        return queued;
+                                    return (async () => {
+                                        const workerBrowser = await puppeteer.launch(browserLaunchOptions());
+                                        try {
+                                            const workerPage = await workerBrowser.newPage();
+                                            return {
+                                                page: workerPage,
+                                                close: () => {
+                                                    try {
+                                                        workerBrowser.process()?.kill();
+                                                    }
+                                                    catch { /* ignore */ }
+                                                    return Promise.resolve(workerBrowser.close()).catch(() => { });
+                                                },
+                                            };
+                                        }
+                                        catch (err) {
+                                            await Promise.resolve(workerBrowser.close()).catch(() => { });
+                                            throw err;
+                                        }
+                                    })();
+                                },
+                            });
+                        }),
                         new Promise((_, reject) => {
                             timer = setTimeout(() => reject(new Error('视频生成超时')), 900000);
                             timer.unref?.();
@@ -778,6 +798,7 @@ export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg =
                 finally {
                     clearTimeout(timer);
                 }
+                mark('video');
                 if (!fs.existsSync(video.target) || !fs.statSync(video.target).size) {
                     throw new Error('未产出视频文件');
                 }
@@ -819,6 +840,7 @@ export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg =
         }
         workerPool?.closeAll();
         scheduleIdleClose();
+        logTiming();
     }
 }
 /** 关掉共用的 Chrome（预览脚本这类「跑完就退」的场景用；机器人运行时不需要调） */

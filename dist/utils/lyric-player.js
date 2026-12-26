@@ -1,6 +1,6 @@
 import { lyric } from './api.js';
 import { renderCard } from './render.js';
-import { logWarn } from './log.js';
+import { logInfo, logWarn } from './log.js';
 import { cardOutputModeOf } from './theme.js';
 const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 const META = /\[(?:ar|al|ti|by|offset|length|re|ve|ver|id|language|kana|hash|sign|tool|encoding|au|composer|publisher|bpm|total):[^\]]*\]/gi;
@@ -243,6 +243,9 @@ function windowOf(page, start = page?.pageStart || 0) {
 export async function sendLyricPlayer(e, song, cfg) {
     if (cfg.renderPlayerCard === false || e.qqmusicMcpCapture || e.qqmusicMcpFallback)
         return;
+    const tAll = Date.now();
+    const stages = [];
+    const lap = (name) => stages.push(`${name}=${((Date.now() - tAll) / 1000).toFixed(1)}s`);
     let raw = song.lyric || '';
     if (!raw && song.songmid && !song.local) {
         let timer;
@@ -258,6 +261,7 @@ export async function sendLyricPlayer(e, song, cfg) {
             clearTimeout(timer);
         }
     }
+    lap('lyric');
     try {
         const duration = String(song.duration || '').match(/^(\d+):(\d{2})$/);
         const total = Math.max(0, Math.floor(Number(song.interval) || 0)) ||
@@ -288,6 +292,7 @@ export async function sendLyricPlayer(e, song, cfg) {
             if (audio?.transRows)
                 attachTranslations(pages, audio.transRows);
         }
+        lap('audio');
         try {
             for (const page of pages) {
                 if (audio) {
@@ -304,15 +309,20 @@ export async function sendLyricPlayer(e, song, cfg) {
                         page.videoWords = audio.words;
                 }
                 const image = await renderCard(e, page, 'qqmusic-player');
-                if (image)
+                lap('render');
+                if (image) {
                     await e.reply(image);
+                    lap('send');
+                }
             }
         }
         finally {
             await audio?.release?.();
         }
+        logInfo(`[qqmusic-plugin] 歌词播放器卡耗时: pages=${pages.length} ${stages.join(' ')} total=${((Date.now() - tAll) / 1000).toFixed(1)}s`);
     }
     catch {
+        logInfo(`[qqmusic-plugin] 歌词播放器卡耗时(异常): ${stages.join(' ')} total=${((Date.now() - tAll) / 1000).toFixed(1)}s`);
         logWarn('歌词播放器卡片发送失败，继续音频投递');
     }
 }
