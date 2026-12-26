@@ -386,7 +386,7 @@ export function buildLyricTimeline(
   }
 }
 
-function audioInputArgs(audio, duration, videoMap = '0:v:0') {
+export function audioInputArgs(audio, duration, videoMap = '0:v:0', audioIndex = 1) {
   const file = audio?.file
   if (!file || !fs.existsSync(file)) return { args: ['-an'], duration }
   const start = Math.max(0, Number(audio.start) || 0)
@@ -394,7 +394,7 @@ function audioInputArgs(audio, duration, videoMap = '0:v:0') {
   return {
     args: [
       '-ss', String(start), '-t', String(duration), '-i', file,
-      '-map', videoMap, '-map', '1:a:0',
+      '-map', videoMap, '-map', `${audioIndex}:a:0`,
       '-c:a', 'aac', '-b:a', '96k',
       '-af', `apad,afade=t=in:st=0:d=0.12,afade=t=out:st=${fadeOut}:d=0.25`,
     ],
@@ -1835,7 +1835,8 @@ export async function recordMotionVideo(page, target, data = {}) {
       '[0:v]format=yuv420p,loop=loop=-1:size=1:start=0[bg];' +
       `[1:v]untile=${cols}x${rows}[motion];[bg][motion]overlay=${x}:${y}:shortest=1,` +
       `crop=trunc(iw/2)*2:trunc(ih/2)*2${filterSuffix}[vout]`
-    const audio = audioInputArgs(data?.videoAudio, 3, '[vout]')
+    // base.png(0) + %d.png(1) + 音频(2)：音频流索引必须写 2:a:0，否则 ffmpeg 报 "matches no streams"
+    const audio = audioInputArgs(data?.videoAudio, 3, '[vout]', 2)
     await run(
       encoder,
       [
