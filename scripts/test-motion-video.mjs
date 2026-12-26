@@ -10,7 +10,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   ? root
   : path.join(root, 'dist')
 
-const { cardOutputModeOf, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
+const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
 const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
@@ -35,6 +35,13 @@ assert.equal(cardOutputModeOf({ cardOutputMode: false }), 'static')
 assert.equal(cardOutputLabel('static'), '静态图片')
 assert.equal(cardOutputLabel('motion'), '实况照片')
 assert.equal(cardOutputLabel('video'), 'MP4 视频')
+// 点歌列表/解析卡不生成视频（video 档回落静态图）；视频只给歌词播放器卡与单曲详情卡
+assert.equal(cardOutputModeFor('qqmusic-list', { cardOutputMode: 'video' }), 'static')
+assert.equal(cardOutputModeFor('qqmusic-list', { cardOutputMode: 'mp4' }), 'static')
+assert.equal(cardOutputModeFor('qqmusic-list', { cardOutputMode: 'motion' }), 'motion')
+assert.equal(cardOutputModeFor('qqmusic-detail', { cardOutputMode: 'video' }), 'video')
+assert.equal(cardOutputModeFor('qqmusic-player', { cardOutputMode: 'video' }), 'video')
+assert.equal(cardOutputModeFor('qqmusic-player', { cardOutputMode: 'static' }), 'static')
 
 const columns = [
   [

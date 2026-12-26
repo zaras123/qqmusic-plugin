@@ -25,7 +25,7 @@ import {
   // 图片格式与 theme.js 同一处定义（三个常量/归一函数在文件下方转发导出）
   IMAGE_QUALITY,
   imageFormatOf,
-  cardOutputModeOf,
+  cardOutputModeFor,
 } from './theme.js'
 
 const require = createRequire(path.join(yunzaiPath, 'package.json'))
@@ -201,7 +201,7 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
     const vw = card === 'qqmusic-player' ? Math.max(920, Math.min(1760, Number(data.cardWidth) || 920)) : viewportWidthOf(theme, card)
     // 格式跟着配置走（默认 jpeg：实测同样一张卡 4.98s/9.75MB → 0.56s/1.44MB）
     const outputMode = ['qqmusic-list', 'qqmusic-detail', 'qqmusic-player'].includes(card)
-      ? cardOutputModeOf(cfg)
+      ? cardOutputModeFor(card, cfg)
       : 'static'
     const videoMode = outputMode === 'video'
     const motionMode = outputMode === 'motion'
