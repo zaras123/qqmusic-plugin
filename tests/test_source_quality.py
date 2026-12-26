@@ -58,7 +58,8 @@ class SourceQualityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_poll_uses_backoff_and_requires_login(self):
         event = f.FakeEvent(group="", admin=True)
-        replies = [{"qrcode": self.qq_qr, "token": "fixture", "expiresInMs": 299000},
+        replies = [{"sharedLoginScope": True},
+                   {"qrcode": self.qq_qr, "token": "fixture", "expiresInMs": 299000},
                    f.main.qqapi.ApiError("temporary", code=502),
                    {"status": "scanned", "rateLimited": True, "retryAfterMs": 16000},
                    {"status": "success", "loggedIn": False}, {"status": "success", "loggedIn": True}]
@@ -67,7 +68,11 @@ class SourceQualityTests(unittest.IsolatedAsyncioTestCase):
             await self.star._start_provider_qr(event, "qishui", "uid")
             await self.star._active_logins["uid"]["task"]
             self.assertIn(16, [c.args[0] for c in sleep.call_args_list])
-            self.assertEqual(request.await_count, 5)
+            # 管理员 + API 声明 sharedLoginScope → 扫码请求不传 userKey（写全站共享那份）
+            self.assertEqual(request.await_args_list[0].args[0], "/health")
+            self.assertEqual(request.await_args_list[1].args[0], "/qishui/login/qrcode")
+            self.assertEqual(request.await_args_list[1].kwargs.get("user_key"), "")
+            self.assertEqual(request.await_count, 6)
             self.assertEqual(event.text.count("扫码成功"), 1)
             self.assertNotIn("uid", self.star._active_logins)
 

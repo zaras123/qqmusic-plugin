@@ -381,6 +381,9 @@ class FeatureCommands:
         if verb in ("ck", "cookie", "清ck"):
             if source not in cookies or (verb != "清ck" and not 0 < len(arg) < 65536):
                 return await self._reply(event, "该音源不支持此次操作或缺少凭据。")
+            # Apple 是每人一个号一个 cookie；其它外源：管理员写/清全站共享那份，成员写自己那份
+            scope_uid = uid if source == "apple" else await api.login_scope_user_key(uid, event.is_admin())
+            result = {}
             try:
                 if source == "apple" and verb == "清ck":
                     await self._api.request("/apple/cookies", method="delete", user_key=uid)
@@ -391,12 +394,15 @@ class FeatureCommands:
                 else:
                     if verb == "清ck":
                         self._stop_poll(uid)
-                        await self._api.request(f"/{source}/cookies/clear", {}, "post", uid)
+                        result = api.unwrap_data(await self._api.request(f"/{source}/cookies/clear", {}, "post", scope_uid))
                     else:
-                        await self._api.request(f"/{source}/cookies", {"cookie": arg}, "post", uid)
+                        result = api.unwrap_data(await self._api.request(f"/{source}/cookies", {"cookie": arg}, "post", scope_uid))
             except api.ApiError:
                 return await self._reply(event, "更新凭据失败，请在后端检查配置与 API 版本。")
-            return await self._reply(event, "凭据已更新。")
+            scope_text = str(result.get("scopeText") or "")
+            if verb == "清ck":
+                return await self._reply(event, f"已清掉凭据：{scope_text}" if scope_text else "已清掉你自己那份凭据。")
+            return await self._reply(event, f"凭据已更新：{scope_text}" if scope_text else "凭据已更新。")
         if not event.is_admin():
             return await self._reply(event, "扫码登录仅限管理员。")
         if source not in {"netease", "bilibili", "kugou", "qishui"}:
@@ -417,7 +423,10 @@ class FeatureCommands:
         self._register_task(uid, record)
         started = time.monotonic()
         try:
-            data = api.unwrap_data(await self._api.request(f"/{source}/login/qrcode", user_key=uid))
+            # 管理员 + API 支持共享登录 → 不传 userKey，让 API 写进「全站共享」那份（data/<平台>.json）；
+            # 成员/老 API 仍写自己那份。任务与轮询状态始终按本人 uid 记录。
+            scope_uid = await api.login_scope_user_key(uid, event.is_admin())
+            data = api.unwrap_data(await self._api.request(f"/{source}/login/qrcode", user_key=scope_uid))
             image = next((data[k] for k in ("img", "qrcode", "qrcodeBase64", "qrimg", "base64") if data.get(k)), "")
             key = next((data[k] for k in ("token", "qrcodeID", "key", "qrcode_key", "unikey") if data.get(k)), "")
             if not image or not key:
@@ -437,13 +446,14 @@ class FeatureCommands:
             if source == "qishui":
                 await self._reply(event, "请用抖音 App 扫码，在手机上确认登录。")
             if not record.get("stopped"):
-                record["task"] = self._run_login_task(self._poll_provider(event, source, uid, record, key, deadline))
+                record["task"] = self._run_login_task(self._poll_provider(event, source, uid, record, key, deadline, scope_uid))
         finally:
             if "task" not in record:
                 self._pop_task_if_current(uid, record)
 
-    async def _poll_provider(self, event, source, uid, record, key, deadline):
+    async def _poll_provider(self, event, source, uid, record, key, deadline, scope_uid=None):
         soda = source == "qishui"
+        api_user_key = uid if scope_uid is None else scope_uid
         path = "/qishui/login/status" if soda else f"/{source}/login/qrcode/check"
         delay, failures, warned, scanned = (5 if soda else 3), 0, False, False
         try:
@@ -452,7 +462,7 @@ class FeatureCommands:
                 if time.monotonic() >= deadline:
                     break
                 try:
-                    body = await self._api.request(path, {"token" if soda else "key": key}, user_key=uid)
+                    body = await self._api.request(path, {"token" if soda else "key": key}, user_key=api_user_key)
                     failures = 0
                 except api.ApiError as exc:
                     if exc.code == 410:
@@ -473,7 +483,8 @@ class FeatureCommands:
                 # 汽水可能先返回 success，稍后才有登录凭据；以 API 落盘确认为准。
                 if status.get("loggedIn") is True or (not soda and status.get("loggedIn") is not False
                         and (status.get("success") is True or state in ("803", "success"))):
-                    return await self._reply(event, f"{PLATFORMS[source][0]}扫码成功")
+                    scope_text = str(status.get("scopeText") or "")
+                    return await self._reply(event, f"{PLATFORMS[source][0]}扫码成功" + (f"：凭据已写入{scope_text}" if scope_text else ""))
                 delay = max(2, min(20, float(status.get("retryAfterMs") or (5000 if soda else 3000)) / 1000))
                 if status.get("rateLimited") and not warned:
                     warned = True
