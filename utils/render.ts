@@ -26,7 +26,7 @@ import {
   // 图片格式与 theme.js 同一处定义（三个常量/归一函数在文件下方转发导出）
   IMAGE_QUALITY,
   imageFormatOf,
-  cardOutputModeOf,
+  cardOutputModeFor,
 } from './theme.js'
 
 // 以插件自身为解析基准，再按 Karin / 插件根目录逐级尝试。
@@ -231,7 +231,7 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
     // 格式跟着配置走（默认 jpeg：实测同样一张卡 4.98s/9.75MB → 0.56s/1.44MB）
     // 输出方式：static 静态图片 / motion 实况照片 / video 歌词视频（播放器带音频，列表详情无声）
     const outputMode = ['qqmusic-list', 'qqmusic-detail', 'qqmusic-player'].includes(card)
-      ? cardOutputModeOf(cfg)
+      ? cardOutputModeFor(card, cfg)
       : 'static'
     const videoMode = outputMode === 'video'
     const motionMode = outputMode === 'motion'

@@ -1936,12 +1936,15 @@ export async function recordMotionVideo(page, target, data = {}) {
             `crop=trunc(iw/2)*2:trunc(ih/2)*2${filterSuffix}[vout]`;
         // base.png(0) + %d.png(1) + 音频(2)：音频流索引必须写 2:a:0，否则 ffmpeg 报 "matches no streams"
         const audio = audioInputArgs(data?.videoAudio, 3, '[vout]', 2);
+        // 无音频时 audioInputArgs 只给 -an，必须自己把 [vout] 映射到输出，否则 ffmpeg 报
+        // "Filter 'crop:default' has output 0 (vout) unconnected"（列表/详情卡无声视频会直接失败）
+        const mapVideo = audio.args.includes('-map') ? [] : ['-map', '[vout]'];
         await run(encoder, [
             ...videoEncoder.preInputArgs,
             '-nostdin', '-v', 'error', '-filter_complex_threads', '2',
             '-framerate', '20', '-i', 'base.png', '-framerate', '20/' + batch, '-i', '%d.png',
             ...audio.args,
-            '-filter_complex', graph, '-frames:v', '60',
+            '-filter_complex', graph, ...mapVideo, '-frames:v', '60',
             ...videoEncoderOutputArgs(videoEncoder, 16, { threads: 2 }), '-t', '3',
             '-movflags', '+faststart', target,
         ], { cwd, windowsHide: true, timeout: Math.max(1000, deadline - Date.now()) });
