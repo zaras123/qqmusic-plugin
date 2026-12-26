@@ -11,7 +11,7 @@ import { isExternalMid } from '../utils/platforms.js';
 import { loadPluginBase } from '../utils/plugin-base.js';
 // 预加载插件基类（支持 ESM + top-level await）
 await loadPluginBase();
-import { searchSongs, searchPlatformSongs, searchMultiSongs, songUrlBest, libraryItemPlay, lyric, hotKeys, songInfoBatch, platformsStatus, } from '../utils/api.js';
+import { searchSongs, searchPlatformSongs, searchMultiSongs, songUrlBest, songQualityOptions, libraryItemPlay, lyric, hotKeys, songInfoBatch, platformsStatus, } from '../utils/api.js';
 import { pickSession, getUserSession, setSession } from '../utils/session.js';
 import { deliverSong, sendNativeMusicCard } from '../utils/send.js';
 import { songQuality, qualityView, listSongView } from '../utils/source-quality.js';
@@ -19,7 +19,7 @@ import { QUALITY_LABEL } from '../utils/quality.js';
 import { buildHelpCardData, buildGuideCardData, formatGuideText, RE_CATEGORY_HELP, buildCategoryHelpCardData, formatHelpCardText } from '../utils/help-card.js';
 import { renderHelpCard, renderGuideCard, renderPlatformsCard, renderPlatformCard } from '../utils/render.js';
 import { buildPlatformsCardData, formatPlatformsText, buildPlatformCardData, formatPlatformCardText } from '../utils/card-data.js';
-import { getCfg, replyCardOrText, replyListCardOrText, replyWithButtons } from '../utils/common.js';
+import { getCfg, replyCardOrText, replyListCardOrText, replyWithButtons, replyQualityButtons } from '../utils/common.js';
 import { logError, logInfo, logWarn } from '../utils/log.js';
 import { channelTagOf } from '../utils/library-compat.js';
 import { platformOf, platformOfMid, platformShort, platformCanQrLogin } from '../utils/platforms.js';
@@ -44,7 +44,24 @@ import { isV2Unlocked, platformEnabled, platformMaxList, fillCandidatesFor, qqSo
  * ⚠️ 平台名要按**长别名优先**排（platformAliasPattern 已处理）：否则「网易云」
  *    会被切成「网易」+ 关键词"云点歌"。
  */
-const RE_LISTEN = /^#?(?:qq|QQ)m\s*听\s*([1-9][0-9]?)$|^#听\s*([1-9][0-9]?)$/;
+const RE_LISTEN = /^#?(?:qq|QQ)m\s*听\s*([1-9][0-9]?)(?:\s+(\S+))?$|^#听\s*([1-9][0-9]?)(?:\s+(\S+))?$/;
+/** 点歌指令末尾的档位参数（`#qqm听1 母带` / 音质按钮发的 `#qqm听1 master`）→ API 档位 value */
+const QUALITY_ARG_ALIASES = {
+    auto: 'auto', '自动': 'auto', '最高': 'auto',
+    '128': '128', standard: '128', '标准': '128', '标准128': '128',
+    m4a: 'm4a', '较高': 'm4a',
+    '320': '320', exhigh: '320', '320k': '320', '极高': '320',
+    flac: 'flac', lossless: 'flac', '无损': 'flac', '无损flac': 'flac',
+    ape: 'ape',
+    hires: 'hires', 'hi-res': 'hires', hr: 'hires',
+    atmos: 'atmos', '全景声': 'atmos', '臻品全景声': 'atmos',
+    master: 'master', '母带': 'master', '臻品母带': 'master',
+    atmos_master: 'atmos_master', '母带4.0': 'atmos_master', '臻品母带4.0': 'atmos_master',
+};
+function parseQualityChoice(raw) {
+    const k = String(raw || '').trim().toLowerCase().replace(/\s+/g, '');
+    return Object.hasOwn(QUALITY_ARG_ALIASES, k) ? QUALITY_ARG_ALIASES[k] : '';
+}
 /** `#qqm源` / `#qqm源 网易云` —— 查看/切换本群当前音源（2.0） */
 const RE_SOURCE = new RegExp(`^#?(?:qq|QQ)m\\s*源(?:音源)?\\s*(?<arg>.+)?$`, 'i');
 /** `#qqm帮助 全部` —— 展开完整清单（默认版每段只列 8 条，免得卡片长到看不清） */
@@ -154,14 +171,15 @@ function prefScopesToRead(e) {
  *   没设 / 设的平台后来被关掉 → null（就当没设，别拿一个关掉的音源去搜）
  *   只有 2.0 解锁后才看这个偏好 —— 关着时预置无效，与 1.9 完全一致。
  */
-async function resolvePlay(song, cfg, userKey = '', preferLocal = false) {
+async function resolvePlay(song, cfg, userKey = '', preferLocal = false, qualityOverride = '') {
     /**
      * 档位：QQ 本体用全局 `quality`；**外部平台用这家自己的档位**
      * （Karin WebUI → 该平台页签 → 音质档位）。不这样做的话，外源永远只能"按它默认"，
      * 页签里的档位选择器就成了摆设。
+     * 本次点歌显式选了档位（`#qqm听1 母带` / 音质按钮）时优先用它。
      * API 侧还会再核一遍"现在能不能兑现"（要账号/会员的档位会如实回落）。
      */
-    const quality = songQuality(cfg, song);
+    const quality = qualityOverride || songQuality(cfg, song);
     const fallback = cfg.qualityFallback !== false;
     try {
         // 点歌按菜单所选渠道取流；解析产生的会话仍允许优先匹配本地。
@@ -217,7 +235,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
                 },
                 {
                     // #qqm听N 正式指令；#听N 仅在本插件会话存在时响应（不抢其它插件）
-                    reg: '^#?(qq|QQ)m\\s*听\\s*([1-9][0-9]?)$|^#听\\s*([1-9][0-9]?)$',
+                    reg: '^#?(qq|QQ)m\\s*听\\s*([1-9][0-9]?)(?:\\s+(\\S+))?$|^#听\\s*([1-9][0-9]?)(?:\\s+(\\S+))?$',
                     fnc: 'chooseSong',
                 },
                 {
@@ -464,7 +482,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
                 await e.reply(res.error
                     ? `${p.label} 搜索失败：${res.error}`
                     : res.unavailable
-                        ? `${p.label} 音源暂时不可用：${res.unavailable}`
+                        ? `${p.label} 音源暂时不可用：${res.unavailable}${p.id === 'kugou' ? '\n酷狗搜索需要登录凭据：请主人私聊发送 #qqm酷狗登录 扫码（登录后全站可用）；成员也可私聊发送 #qqm酷狗ck 配置自己那份。' : ''}`
                         : `${p.label} 没有搜到「${keyword}」`);
                 return true;
             }
@@ -646,7 +664,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
         if (!cfg.enable || cfg.enableSongRequest === false)
             return false;
         const m = String(e.msg || '').trim().match(RE_LISTEN);
-        const n = Number(m?.[1] || m?.[2] || 0);
+        const n = Number(m?.[1] || m?.[3] || 0);
         const scope = e.group_id || e.user_id;
         const userKey = String(e.user_id || '');
         // 千人群里多人同时点歌：先取自己的列表，自己没点过才退回群里最近一份
@@ -669,8 +687,23 @@ export class qqmusicSong extends (await loadPluginBase()) {
             return true;
         }
         const song = session.data[n - 1];
+        // 可选档位：`#qqm听1 母带`（音质按钮发的就是这条命令）；不写沿用全局/平台偏好
+        const qRaw = String(m?.[2] || m?.[4] || '').trim();
+        let qualityOverride = '';
+        if (qRaw) {
+            const picked = parseQualityChoice(qRaw);
+            if (!picked) {
+                await e.reply(`不认识的音质「${qRaw}」\n可发：#qqm听${n} 母带 / 全景声 / Hi-Res / 无损 / 320 / 128`);
+                return true;
+            }
+            if (song.external || song.local || isExternalMid(song.songmid)) {
+                await e.reply('只有 QQ 曲目支持按档位点歌；这首会按当前音源/全局偏好取流');
+                return true;
+            }
+            qualityOverride = picked;
+        }
         // 先获取播放链接信息（songUrlBest 已带出歌曲 MV vid，无需额外请求）
-        const play = await resolvePlay(song, cfg, userKey, session.preferLocal === true);
+        const play = await resolvePlay(song, cfg, userKey, session.preferLocal === true, qualityOverride);
         lap('resolve');
         const mvVid = play.mvVid || '';
         // 记住本曲 MV，支持「#qqmMV 播放/下载」（不带参数）直接操作该曲 MV
@@ -738,6 +771,15 @@ export class qqmusicSong extends (await loadPluginBase()) {
             }
             catch { /* 附加卡失败不影响已发送的音频 */ }
         }
+        // 音质菜单（QQBot 官方按钮；其它适配器静默跳过）：点一下就用该档重播这首歌。
+        // `/song/quality` 只问一次曲目详情、零 vkey，菜单失败不影响已发出的音频。
+        if (!song.external && !song.local && !isExternalMid(song.songmid) && song.songmid && cfg.renderQualityButtons !== false) {
+            try {
+                const menu = await songQualityOptions(song.songmid, { userKey });
+                await replyQualityButtons(e, { n, options: menu.options, current: play.quality || '' });
+            }
+            catch { /* 菜单只是增强 */ }
+        }
         logInfo(`[qqmusic-plugin] 点歌全链路耗时: ${stages.join(' ')} total=${((Date.now() - tAll) / 1000).toFixed(1)}s`);
         return true;
     }
@@ -802,7 +844,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
                 await e.reply(res.error
                     ? `${p.label} 搜索失败：${res.error}`
                     : res.unavailable
-                        ? `${p.label} 音源暂时不可用：${res.unavailable}`
+                        ? `${p.label} 音源暂时不可用：${res.unavailable}${p.id === 'kugou' ? '\n酷狗搜索需要登录凭据：请主人私聊发送 #qqm酷狗登录 扫码（登录后全站可用）；成员也可私聊发送 #qqm酷狗ck 配置自己那份。' : ''}`
                         : `${p.label} 没有搜到「${keyword}」`);
                 return true;
             }

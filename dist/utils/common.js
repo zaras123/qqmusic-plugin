@@ -31,6 +31,44 @@ export async function replyWithButtons(e, message, count = 0, recommend = false)
     }
     return e.reply(message);
 }
+/**
+ * 点歌后的「音质」键盘：点一下就用该档重播这首歌。
+ *
+ * 按钮命令是 `#qqm听N <value>`（`#听N` 也行）；只列 `available !== false` 的档位
+ * （`/song/quality` 的元数据结论），`auto` 不是具体档位不放按钮。
+ * 非 QQBot 适配器没有官方按钮：静默跳过（文字用户可自己发 `#qqm听N 母带`）。
+ */
+export async function replyQualityButtons(e, { n, options = [], current = '' } = {}) {
+    if (!n || e.qqmusicMcpCapture || e.qqmusicMcpFallback || detectAdapter(e).kind !== 'qqbot')
+        return false;
+    const SHORT = {
+        atmos_master: '母带4.0', master: '母带', atmos: '全景声', hires: 'Hi-Res',
+        flac: '无损', ape: 'APE', '320': '320K', m4a: 'M4A', '128': '128K',
+    };
+    const list = (Array.isArray(options) ? options : [])
+        .filter((o) => o && o.value && o.value !== 'auto' && o.available !== false)
+        .slice(0, 10);
+    if (!list.length)
+        return false;
+    const prefix = getCfg().defaultPickSong === true ? '#' : '#qqm';
+    const buttons = list.map((o) => ({
+        text: (String(o.value) === String(current) ? '✓' : '') + (SHORT[o.value] || String(o.label || o.value).slice(0, 8)),
+        data: `${prefix}听${n} ${o.value}`,
+        enter: true,
+        style: 1,
+    }));
+    const rows = [];
+    for (let i = 0; i < buttons.length; i += 5)
+        rows.push(buttons.slice(i, i + 5));
+    try {
+        const result = await e.reply(['换音质重听（点下面按钮）：', { type: 'keyboard', rows }]);
+        return result !== false;
+    }
+    catch {
+        logWarn('音质按钮发送失败');
+        return false;
+    }
+}
 export function getCfg() {
     return Config.getConfig('qqmusic') || {};
 }

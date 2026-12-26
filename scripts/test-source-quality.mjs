@@ -93,6 +93,8 @@ test('Qishui poll retries a transient error, does not treat missing credential a
   const texts=[]
   const server=http.createServer((req,res)=>{
     res.setHeader('content-type','application/json')
+    // 扫码登录前插件会探测 /health（共享登录能力），不能吃掉扫码响应的队列
+    if(new URL(req.url,'http://fixture').pathname==='/health'){res.end(JSON.stringify({ok:true}));return}
     res.end(JSON.stringify(responses.shift()||{result:410,errMsg:'expired'}))
   })
   await new Promise(r=>server.listen(0,'127.0.0.1',r))

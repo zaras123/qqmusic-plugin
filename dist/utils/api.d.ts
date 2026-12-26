@@ -29,6 +29,21 @@ export declare function isPerUserScopePath(pathname: any): boolean;
  */
 export declare function isAppleScopedRequest(pathname?: string, params?: {}): boolean;
 /**
+ * 外部平台（酷狗/网易云/…)凭据类请求 —— 和 Apple 一样**不参与**「一律走主人账号」
+ *
+ * 外部平台凭据是「一人一号 + 共享回落」（API 侧 data/<平台>/<userKey>.json → env → data/<平台>.json）。
+ * 若把搜索/取链的 userKey 改写成主人槽位，就会「某人扫码登录了酷狗，点歌查的却是另一个槽位」→ 未登录。
+ * 保持请求者自己的 userKey，由 API 先找本人那份、没有就回落到共享那份。
+ */
+export declare function isExternalPlatformRequest(pathname?: string, params?: {}): boolean;
+/** 登录/凭据接口是否支持共享作用域：/health 声明了 sharedLoginScope 才算（老 API 一律按自己那份） */
+export declare function apiSupportsSharedLogin(): Promise<boolean>;
+/**
+ * 平台扫码/CK 接口实际传给 API 的 userKey：
+ * 主人 + API 支持共享 → ''（API 写/清全站共享那份）；其他人/老 API → 自己的 userKey。
+ */
+export declare function loginScopeUserKey(userKey?: string, isMaster?: boolean): Promise<string>;
+/**
  * 播歌类请求实际生效的 userKey：
  * 开了「一律走主人账号」且配了主人账号 → 返回主人账号（主人的 ck）；否则原样返回请求者。
  * /song/file 直链（buildSongFileUrl）不经过 request()，调用方用它保证取链和下载用同一个账号。
@@ -190,6 +205,17 @@ export declare function normalizeSearchItem(item: any, idx?: number): {
     raw: any;
 };
 export declare function songDetail(songmid: any, userKey?: string): Promise<any>;
+/**
+ * 档位菜单（`/song/quality`）：一次曲目详情、零 vkey 请求。
+ * 回 `{ top, options }`；options 里每项带 available/size/bitrate/label/value。
+ * 失败不抛（菜单只是增强，不能影响点歌）。
+ */
+export declare function songQualityOptions(songmid: any, { userKey }?: {
+    userKey?: string;
+}): Promise<{
+    top: string;
+    options: any;
+}>;
 /** 菜单选中的本地记录：按 ID 取文件，避免重新匹配到另一版本或音质。 */
 export declare function libraryItemPlay(id: any, { userKey }?: {
     userKey?: string;

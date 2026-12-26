@@ -140,6 +140,45 @@ export function isAppleScopedRequest(pathname = '', params = {}) {
 }
 
 /**
+ * 外部平台（酷狗/网易云/…)凭据类请求 —— 和 Apple 一样**不参与**「一律走主人账号」
+ *
+ * 外部平台凭据是「一人一号 + 共享回落」（API 侧 data/<平台>/<userKey>.json → env → data/<平台>.json）。
+ * 若把搜索/取链的 userKey 改写成主人槽位，就会「某人扫码登录了酷狗，点歌查的却是另一个槽位」→ 未登录。
+ * 保持请求者自己的 userKey，由 API 先找本人那份、没有就回落到共享那份。
+ */
+export function isExternalPlatformRequest(pathname = '', params = {}) {
+  const p = String(pathname || '')
+  const q = params && typeof params === 'object' ? params : {}
+  if (p.startsWith('/music-platform')) return true
+  if (PLATFORMS.some(plat => plat.id !== 'qq' && (p === `/${plat.id}` || p.startsWith(`/${plat.id}/`)))) return true
+  const src = String(q.source || '').trim().toLowerCase()
+  if (src && src !== 'qq') return true
+  const srcs = String(q.sources || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+  if (srcs.some(s => s !== 'qq')) return true
+  const mid = String(q.mediaId || q.media_id || q.songmid || q.id || '')
+  return Boolean(mid) && isExternalPlatformMid(mid)
+}
+
+/** 登录/凭据接口是否支持共享作用域：/health 声明了 sharedLoginScope 才算（老 API 一律按自己那份） */
+export async function apiSupportsSharedLogin(): Promise<boolean> {
+  try {
+    const body: any = await request('/health', {}, 'get', '', { timeout: 4000 })
+    return body?.sharedLoginScope === true || body?.caps?.sharedLoginScope === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 平台扫码/CK 接口实际传给 API 的 userKey：
+ * 主人 + API 支持共享 → ''（API 写/清全站共享那份）；其他人/老 API → 自己的 userKey。
+ */
+export async function loginScopeUserKey(userKey = '', isMaster = false): Promise<string> {
+  if (isMaster !== true) return userKey
+  return (await apiSupportsSharedLogin()) ? '' : userKey
+}
+
+/**
  * 播歌类请求实际生效的 userKey：
  * 开了「一律走主人账号」且配了主人账号 → 返回主人账号（主人的 ck）；否则原样返回请求者。
  * /song/file 直链（buildSongFileUrl）不经过 request()，调用方用它保证取链和下载用同一个账号。
@@ -149,6 +188,8 @@ export function pickPlayUserKey(userKey = '', params = {}) {
   if (!publicAccount || !isForceMasterAccount()) return userKey
   // Apple 音源按请求者自己那份走（sidecar 有共享回落兜底），见 isAppleScopedRequest
   if (isAppleScopedRequest('', params)) return userKey
+  // 酷狗/网易云等外部平台同样按请求者自己的槽位走（API 侧有共享回落）
+  if (isExternalPlatformRequest('', params)) return userKey
   return publicAccount
 }
 
@@ -200,7 +241,9 @@ export async function request(
   // 这类查询不能被「一律走主人账号」顶掉，否则群友看到的是主人的进度。
   const perUserScoped =
     asUser === true || isPerUserScopePath(pathname) || isAppleScopedRequest(pathname, params)
-  const effectiveUserKey = publicAccount && forceMaster && !perUserScoped ? publicAccount : userKey
+  // 外部平台凭据一人一号：同样不能被「一律走主人账号」顶掉（详见 isExternalPlatformRequest）
+  const externalScoped = isExternalPlatformRequest(pathname, params)
+  const effectiveUserKey = publicAccount && forceMaster && !perUserScoped && !externalScoped ? publicAccount : userKey
   // 个人查询只能使用本人凭据；没有登录时也不能回退到主人账号。
   if (perUserScoped) {
     params = { ...params }
@@ -692,6 +735,25 @@ export function normalizeSearchItem(item, idx = 0) {
 export async function songDetail(songmid, userKey = '') {
   const body = await request('/song', { songmid }, 'get', userKey)
   return body?.data
+}
+
+/**
+ * 档位菜单（`/song/quality`）：一次曲目详情、零 vkey 请求。
+ * 回 `{ top, options }`；options 里每项带 available/size/bitrate/label/value。
+ * 失败不抛（菜单只是增强，不能影响点歌）。
+ */
+export async function songQualityOptions(songmid, { userKey = '' } = {}) {
+  try {
+    const body = await request('/song/quality', { id: String(songmid || '') }, 'get', userKey)
+    const d = body?.data || {}
+    return {
+      top: String(d.top || ''),
+      options: Array.isArray(d.qualityOptions) ? d.qualityOptions : [],
+    }
+  } catch (e) {
+    logWarn('档位菜单获取失败：' + (e?.message || e))
+    return { top: '', options: [] }
+  }
 }
 
 function mapSongUrlBody(body, type, realMedia) {

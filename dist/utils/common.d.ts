@@ -1,4 +1,15 @@
 export declare function replyWithButtons(e: any, message: any, count?: number, recommend?: boolean): Promise<any>;
+/**
+ * 点歌后的「音质」键盘：点一下就用该档重播这首歌。
+ *
+ * 按钮命令是 `#qqm听N <value>`（`#听N` 也行）；只列 `available !== false` 的档位
+ * （`/song/quality` 的元数据结论），`auto` 不是具体档位不放按钮。
+ * 非 QQBot 适配器没有官方按钮：静默跳过（文字用户可自己发 `#qqm听N 母带`）。
+ */
+export declare function replyQualityButtons(e: any, { n, options, current }?: {
+    current?: string;
+    options?: any[];
+}): Promise<boolean>;
 export declare function getCfg(): any;
 /** 点歌/登录/管理等指令，解析模块应放行 */
 export declare function isPluginCommandMsg(msg?: string): boolean;
