@@ -1394,6 +1394,13 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             await self._reply(event, "电台失败，请稍后重试")
         event.stop_event()
 
+    @_command(r"^#?(qq|QQ)m\s*(全源日推|日推\s*全部|日推\s*all|每日推荐\s*全部)$", priority=5)
+    async def all_daily(self, event: Session):
+        if not self._cfg().get("enable", True):
+            return
+        await provider_features.all_daily(self, event)
+        event.stop_event()
+
     @_command(r"^#?(qq|QQ)m\s*(日推|每日推荐)$")
     async def daily(self, event: Session):
 

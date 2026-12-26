@@ -144,3 +144,20 @@ class PlatformFeaturesTests(unittest.IsolatedAsyncioTestCase):
         await self.star.platform_features(event)
         self.assertIn("查询失败",event.text)
         self.assertFalse(getattr(self,"feature_calls",[]))
+
+    async def test_all_daily_merges_sources_and_isolates_failures(self):
+        self.enable()
+        qq_song = {"songmid": "QQ1", "songName": "QQ日推", "singer": [{"name": "A"}]}
+        with patch.object(self.star._api, "daily_recommend", AsyncMock(return_value={"songs": [qq_song], "title": "每日推荐"})):
+            event = f.FakeEvent("#qqm全源日推")
+            await self.star.all_daily(event)
+        self.assertTrue(event.stopped)
+        session = await self.star._session_get(event)
+        mids = [s["songmid"] for s in session["data"]]
+        self.assertIn("QQ1", mids)
+        self.assertIn("ne_123", mids)
+        self.assertIn("ku_" + "A" * 32, mids)
+        self.assertIn("全源日推", event.text)
+        self.assertIn("[网易云音乐]", event.text)
+        calls = [c["source"] for c in getattr(self, "feature_calls", []) if c.get("action") == "daily"]
+        self.assertEqual(sorted(calls), ["kugou", "netease"])
