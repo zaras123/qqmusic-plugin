@@ -202,6 +202,59 @@ def _empty_url_result(type_: str, media_id: str, extra: dict | None = None) -> d
     return base
 
 
+# 外部平台（酷狗/网易云/…）的路径 / 标记：这些请求的凭据是「一人一号 + 共享回落」，
+# 不能被「一律走主人账号」改写成主人槽位（否则某人的登录态会对不上 → 搜不到）。
+_EXTERNAL_PLATFORM_IDS = (
+    "netease", "kugou", "kuwo", "bilibili", "qishui", "migu",
+    "youtube", "apple", "subsonic", "jiosaavn", "audius",
+)
+_EXTERNAL_PREFIXES = ("ne_", "ku_", "kw_", "bi_", "qs_", "mg_", "yt_", "ap_", "ss_", "js_", "au_")
+
+
+def _is_external_request(pathname: str, params: dict | None) -> bool:
+    p = str(pathname or "")
+    if p.startswith("/music-platform"):
+        return True
+    if any(p == f"/{pid}" or p.startswith(f"/{pid}/") for pid in _EXTERNAL_PLATFORM_IDS):
+        return True
+    if p.startswith("/resolve/"):
+        seg = p.split("/")[2] if len(p.split("/")) > 2 else ""
+        if seg and seg != "qq":
+            return True
+    q = params if isinstance(params, dict) else {}
+    source = str(q.get("source") or "").strip().lower()
+    if source and source != "qq":
+        return True
+    sources = [x.strip().lower() for x in str(q.get("sources") or "").split(",") if x.strip()]
+    if any(x != "qq" for x in sources):
+        return True
+    mid = str(q.get("mediaId") or q.get("media_id") or q.get("songmid") or q.get("id") or "")
+    return bool(mid) and mid.startswith(_EXTERNAL_PREFIXES)
+
+
+async def supports_shared_login() -> bool:
+    """API 是否声明支持「主密钥且不带 userKey = 写/清全站共享那份」（/health.sharedLoginScope）。
+
+    老 API 返回 False，调用方据此回退到「写自己那份」，不会把主人的凭据悄悄写进 default 槽。
+    """
+    try:
+        body = await request("/health", {}, "get", "", timeout_s=5)
+        caps = body.get("caps") if isinstance(body, dict) else None
+        return isinstance(body, dict) and (
+            body.get("sharedLoginScope") is True
+            or (isinstance(caps, dict) and caps.get("sharedLoginScope") is True)
+        )
+    except Exception:
+        return False
+
+
+async def login_scope_user_key(user_key: str = "", is_master: bool = False) -> str:
+    """平台扫码/凭据接口实际传给 API 的 userKey：主人 + 新 API → ''（全站共享那份）；其余照旧。"""
+    if not is_master:
+        return user_key
+    return "" if await supports_shared_login() else user_key
+
+
 async def request(
     pathname: str, params: dict | None = None, method: str = "get", user_key: str = "",
     *, timeout_s: int = 20, shared: bool = False,
@@ -213,7 +266,9 @@ async def request(
         raise ApiError("请先在 NoneBot 插件设置中配置 API 地址")
     url = f"{base}{pathname if pathname.startswith('/') else '/' + pathname}"
     public = str(_cfg().get("publicAccount") or _cfg().get("lastLoginUserKey") or "")
-    if shared and public and _cfg().get("forceMasterAccount", True):
+    # 外部平台按请求者自己的槽位走（API 侧一人一号 + 共享回落）；QQ 音乐才套用主人账号
+    external_scoped = _is_external_request(pathname, params)
+    if shared and public and _cfg().get("forceMasterAccount", True) and not external_scoped:
         user_key = public
     if user_key:
         params["userKey"] = user_key
