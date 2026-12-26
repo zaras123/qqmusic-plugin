@@ -15,6 +15,8 @@ import { logError } from '../utils/log.js'
 import { formatSongList } from '../utils/format.js'
 import { replySafe } from '../utils/async.js'
 import { RE_CHART, effectiveProvider, PROVIDER_LABELS } from '../utils/primary-provider.js'
+import { platformEnabled, qqSourceEnabled } from '../utils/v2.js'
+import { platformQuery } from '../utils/platform-features.js'
 import { ensureSegment } from '../utils/adapter.js'
 
 export class qqmusicChart extends (await loadPluginBase()) {
@@ -30,6 +32,7 @@ export class qqmusicChart extends (await loadPluginBase()) {
         { reg: /^#?(qq|QQ)m\s*推荐听\s*([1-9][0-9]?)$/, fnc: 'recommendListen' },
         { reg: /^#?(qq|QQ)m\s*(来首歌|随机|放一首|来一首)$/, fnc: 'randomSong' },
         { reg: /^#?(qq|QQ)m\s*电台$/, fnc: 'radio' },
+        { reg: /^#?(qq|QQ)m\s*(全源日推|日推\s*全部|日推\s*all|每日推荐\s*全部)$/i, fnc: 'allDaily' },
         { reg: /^#?(qq|QQ)m\s*(日推|每日推荐)$/, fnc: 'daily' },
         { reg: /^#?(qq|QQ)m\s*收藏$/, fnc: 'favorites' },
         { reg: /^#?(qq|QQ)m\s*新歌(?:\s*(\d+))?$/, fnc: 'newSongs' },
@@ -257,6 +260,10 @@ export class qqmusicChart extends (await loadPluginBase()) {
   async daily(e) {
     const cfg = this.cfg()
     if (!cfg.enable) return false
+    // 主音源为网易云/酷狗时让位给多源功能入口（priority 330），避免固定走 QQ 日推
+    let source
+    try { source = await effectiveProvider(e, cfg, '') } catch (err) { await e.reply(err?.message || '音源不可用，请检查配置'); return true }
+    if (source !== 'qq') return false
     const scope = e.group_id || e.user_id
     const userKey = String(e.user_id || '')
 
@@ -278,6 +285,69 @@ export class qqmusicChart extends (await loadPluginBase()) {
         await e.reply(`日推失败：${err.message || '未知错误'}`)
       }
     }
+    return true
+  }
+
+  // ──────────── 全源每日推荐（QQ音乐 + 网易云 + 酷狗，按来源合并） ────────────
+
+  async allDaily(e) {
+    const cfg = this.cfg()
+    if (!cfg.enable) return false
+    const scope = e.group_id || e.user_id
+    const userKey = String(e.user_id || '')
+    const sources = []
+    if (qqSourceEnabled(cfg)) sources.push('qq')
+    for (const id of ['netease', 'kugou']) if (platformEnabled(cfg, id)) sources.push(id)
+    if (!sources.length) { await e.reply('没有可用的日推音源，请在配置面板开启音源'); return true }
+
+    await e.reply(`正在获取 ${sources.map(s => PROVIDER_LABELS[s] || s).join(' / ')} 的每日推荐...`)
+    // 各源独立结算：任一源未登录或 API 不可用不影响其他源
+    const results = await Promise.allSettled(sources.map(async (source) => {
+      if (source === 'qq') {
+        const { songs } = await dailyRecommend({ songNum: 30, userKey })
+        return { source, songs: (songs || []).map(s => ({ ...s, source: s.source || 'qq' })) }
+      }
+      const data = await platformQuery(source, 'daily', '', userKey, { ...cfg, maxList: 30 })
+      return { source, songs: (data.songs || []).map(normalizeSearchItem).filter(Boolean) }
+    }))
+
+    const merged = []
+    const seen = new Set()
+    const summary = []
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i]
+      const label = PROVIDER_LABELS[sources[i]] || sources[i]
+      if (r.status !== 'fulfilled') {
+        summary.push(`${label}失败`)
+        logError(`全源日推 ${label} 失败: ${r.reason?.message || r.reason}`)
+        continue
+      }
+      let added = 0
+      for (const s of r.value.songs) {
+        const mid = String(s.songmid || '')
+        if (!mid || seen.has(mid)) continue
+        seen.add(mid)
+        merged.push(s)
+        added++
+      }
+      summary.push(`${label} ${added}首`)
+    }
+    if (!merged.length) {
+      await e.reply(`📭 全源日推均为空（${summary.join(' / ')}）\nQQ音乐需 #qqm登录；网易云/酷狗需对应平台登录并更新配套 API 后重试`)
+      return true
+    }
+
+    const title = `全源日推（${summary.join(' / ')}）`
+    await setSession(scope, { type: 'daily', data: merged, user_id: e.user_id, title })
+    const lines = [`♫ ${title}`]
+    for (let i = 0; i < merged.length; i++) {
+      const s = merged[i]
+      const tag = PROVIDER_LABELS[s.source] || (s.source === 'qq' ? 'QQ音乐' : s.source || '')
+      const dur = s.duration ? ` (${s.duration})` : ''
+      lines.push(`${i + 1}. [${tag}] ${s.songName || s.title || s.name || '未知'} - ${s.singerName || s.singer || '未知'}${dur}`)
+    }
+    lines.push(`\n发送 #qqm听序号 播放（共${merged.length}首）`)
+    await replyWithButtons(e, lines.join('\n'), merged.length)
     return true
   }
 

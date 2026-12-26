@@ -8,6 +8,7 @@ export declare class qqmusicChart extends qqmusicChart_base {
     randomSong(e: any): Promise<boolean>;
     radio(e: any): Promise<boolean>;
     daily(e: any): Promise<boolean>;
+    allDaily(e: any): Promise<boolean>;
     favorites(e: any): Promise<boolean>;
     newSongs(e: any): Promise<boolean>;
     mv(e: any): Promise<boolean>;
