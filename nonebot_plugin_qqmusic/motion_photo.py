@@ -1556,7 +1556,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         chunk_frames = _env_int("QQM_VIDEO_CHUNK_FRAMES", default_chunk_frames, 60, 3000)
         chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
         nb_logger.info(
-            f"[qqmusic] 视频渲染参数: profile={profile} cores={tier['cores']} workers={active} "
+            f"[qqmusic] 视频渲染参数: profile={profile} cores={tier['cores']} affinity={_effective_cpu_count()} workers={active} "
             f"chunks={len(chunks)}({chunk_frames}f) ft={tier['ft']} x264Threads={tier['x264Threads']} "
             f"memMb={tier.get('memMb') if tier.get('memMb') is not None else '?'} encoder={video_spec['id']} "
             f"preset={'-' if video_spec.get('hardware') else _video_preset()} crf={_video_crf()} "
@@ -1596,51 +1596,98 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             if code != 0 or not seg_path.is_file():
                 raise RuntimeError(f"分段编码失败 ({code}): {stderr[-400:]}")
 
-        seg_paths = [work / f"seg-{i:02d}.mp4" for i in range(len(chunks))]
+        # 多进程前先单进程跑 120 帧探针，测出真实吞吐，用于识别「看不见的 CPU 限制」（亲和性/配额/杀软）
+        tasks = list(chunks)
+        probe_idx = -1
+        if active > 1 and env_w < 1:
+            pi = next((k for k, c in enumerate(tasks) if c[1] - c[0] >= 360), -1)
+            if pi >= 0:
+                f0, f1 = tasks[pi]
+                cut = f0 + 120
+                tasks[pi] = (cut, f1)
+                probe_idx = len(tasks)
+                tasks.append((f0, cut))
+        seg_paths = [work / f"seg-{i:02d}.mp4" for i in range(len(tasks))]
+        ordered_segs = [seg_paths[i] for i, _ in sorted(enumerate(tasks), key=lambda kv: kv[1][0])]
+        pool_tasks = [(i, c) for i, c in enumerate(tasks) if i != probe_idx]
         next_chunk = 0
-        pool_size = active
+        pool_size = active - 1 if probe_idx >= 0 else active
         retries = 0
+        in_flight = 0
+        parallel_agg_sum = 0.0
+        parallel_samples = 0
+        throttled = False
+
+        async def run_chunk_with_retry(i: int, f0: int, f1: int) -> float:
+            nonlocal retries, in_flight, pool_size, parallel_agg_sum, parallel_samples
+            last_err = None
+            speed = 0.0
+            for attempt in range(3):
+                if attempt == 0:
+                    opts = {}
+                elif attempt == 1:
+                    opts = {
+                        "ft": 1, "x264_threads": max(1, int(tier["x264Threads"]) // 2),
+                        "preset_override": "superfast",
+                    }
+                else:
+                    opts = {"ft": 1, "x264_threads": 1, "preset_override": "ultrafast"}
+                args = _build_fast_segment_filter(
+                    plan, {"w": i, "f0": f0, "f1": f1}, work,
+                    int(opts.get("ft", tier["ft"])), int(opts.get("x264_threads", tier["x264Threads"])),
+                    filter_script_option, video_spec, preset_override=opts.get("preset_override"),
+                )
+                t_chunk = time.monotonic()
+                in_flight += 1
+                try:
+                    await render_segment(args, seg_paths[i], f0, f1)
+                    last_err = None
+                    speed = (f1 - f0) / max(0.05, time.monotonic() - t_chunk)
+                    if in_flight > 1 and probe_idx >= 0:
+                        parallel_agg_sum += speed * in_flight
+                        parallel_samples += 1
+                    break
+                except BaseException as exc:  # noqa: BLE001
+                    last_err = exc
+                    retries += 1
+                    if time.monotonic() > deadline:
+                        break
+                    if pool_size > 1:
+                        pool_size -= 1
+                    logger.warning("分段 %s（%s-%s）第 %s 次失败：%s；降档重试", i, f0, f1, attempt + 1, exc)
+                finally:
+                    in_flight -= 1
+            if last_err is not None:
+                raise last_err
+            return speed
+
+        solo_speed = 0.0
+        if probe_idx >= 0:
+            f0, f1 = tasks[probe_idx]
+            solo_speed = await run_chunk_with_retry(probe_idx, f0, f1)
+            logger.info("[qqmusic] 单进程吞吐探针: %.1f fps", solo_speed)
 
         async def worker_loop(worker_id: int):
-            nonlocal next_chunk, pool_size, retries
-            while worker_id < pool_size and next_chunk < len(chunks):
-                i = next_chunk
+            nonlocal next_chunk, pool_size, throttled
+            while worker_id < pool_size and next_chunk < len(pool_tasks):
+                i, (f0, f1) = pool_tasks[next_chunk]
                 next_chunk += 1
-                f0, f1 = chunks[i]
-                last_err = None
-                for attempt in range(3):
-                    if attempt == 0:
-                        opts = {}
-                    elif attempt == 1:
-                        opts = {
-                            "ft": 1, "x264_threads": max(1, int(tier["x264Threads"]) // 2),
-                            "preset_override": "superfast",
-                        }
-                    else:
-                        opts = {"ft": 1, "x264_threads": 1, "preset_override": "ultrafast"}
-                    args = _build_fast_segment_filter(
-                        plan, {"w": i, "f0": f0, "f1": f1}, work,
-                        int(opts.get("ft", tier["ft"])), int(opts.get("x264_threads", tier["x264Threads"])),
-                        filter_script_option, video_spec, preset_override=opts.get("preset_override"),
-                    )
-                    try:
-                        await render_segment(args, seg_paths[i], f0, f1)
-                        last_err = None
-                        break
-                    except BaseException as exc:  # noqa: BLE001
-                        last_err = exc
-                        retries += 1
-                        if time.monotonic() > deadline:
-                            break
-                        if pool_size > 1:
-                            pool_size -= 1
-                        logger.warning("分段 %s（%s-%s）第 %s 次失败：%s；降档重试", i, f0, f1, attempt + 1, exc)
-                if last_err is not None:
-                    raise last_err
+                await run_chunk_with_retry(i, f0, f1)
+                if not throttled and probe_idx >= 0 and pool_size > 1 and parallel_samples >= 3:
+                    parallel = parallel_agg_sum / parallel_samples
+                    if parallel < solo_speed * 1.3:
+                        throttled = True
+                        pool_size = 1
+                        logger.warning(
+                            "[qqmusic] 并行吞吐收益不足（并行 %.1ffps vs 单进程 %.1ffps），自动降为单进程",
+                            parallel, solo_speed,
+                        )
 
         seg_tasks = [asyncio.create_task(worker_loop(w)) for w in range(active)]
         try:
             await asyncio.gather(*seg_tasks)
+            if throttled:
+                logger.warning("[qqmusic] 本次视频渲染已按实测吞吐自动降并发（可在进程亲和性/电源计划中排查 CPU 限制）")
             if retries:
                 logger.warning("分段降档重试 %s 次", retries)
         except BaseException:
@@ -1660,7 +1707,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
                 audio_path = await audio_job
             except Exception:  # noqa: BLE001
                 audio_path = None
-        await _finish_video(encoder, seg_paths, work, target, duration, audio_path)
+        await _finish_video(encoder, ordered_segs, work, target, duration, audio_path)
         if not target.is_file() or target.stat().st_size == 0:
             raise RuntimeError("FFmpeg 未产出视频")
         return target
