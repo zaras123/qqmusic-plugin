@@ -664,10 +664,32 @@ function parseCpuList(raw) {
   return ids
 }
 
+let cachedWinAffinity = undefined
+/** Windows 进程亲和性：Node 的 availableParallelism() 看不到 Start /affinity / 任务管理器设置的亲和性。 */
+function windowsAffinityCount() {
+  if (cachedWinAffinity !== undefined) return cachedWinAffinity
+  try {
+    const cmd = '$m=[UInt64][Int64](Get-Process -Id ' + process.pid +
+      ').ProcessorAffinity;$c=0;while($m -ne 0){$c+=[int]($m -band 1);$m=$m -shr 1};$c'
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
+      encoding: 'utf8', timeout: 3000, windowsHide: true,
+    })
+    const n = Number(String(r.stdout || '').trim().split(/\s+/)[0])
+    cachedWinAffinity = Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+  } catch {
+    cachedWinAffinity = 0
+  }
+  return cachedWinAffinity
+}
+
 /** Linux CPU 拓扑：读取允许 CPU 列表；只有全部 CPU 的 cpu_capacity 可读时才认定异构大小核。 */
 function cpuTopology() {
   const result = { allowed: 0, ids: [], capacityVerified: false, hetero: false }
   try {
+    if (process.platform === 'win32') {
+      result.allowed = windowsAffinityCount()
+      return result
+    }
     if (process.platform !== 'linux') return result
     let ids = []
     try {
@@ -693,13 +715,13 @@ function cpuTopology() {
   return result
 }
 
-/** 有效 CPU 核数：考虑 Docker/cgroup v2 配额（别人 2h2g 容器里 os.cpus() 往往是宿主机核数）。 */
-function effectiveCpuCount() {
+/** 有效 CPU 核数：考虑进程亲和性与 Docker/cgroup v2 配额（容器/Win 亲和性下 os.cpus() 往往是宿主机核数）。 */
+export function effectiveCpuCount() {
   const topo = cpuTopology()
   let cores = typeof os.availableParallelism === 'function'
     ? os.availableParallelism()
     : (os.cpus()?.length || 4)
-  if (topo.allowed > cores) cores = topo.allowed
+  if (topo.allowed > 0) cores = Math.min(cores, topo.allowed)
   try {
     if (process.platform === 'linux') {
       try {
@@ -1410,13 +1432,36 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     const chunkFrames = envInt('QQM_VIDEO_CHUNK_FRAMES', defaultChunkFrames, 60, 3000)
     // 固定长度小段（开场单独隔离）：CPU 被抢占时只重试失败小段，已完成小段不丢
     const chunks = planFastChunks(frames, Number(plan.introFrames) || 0, chunkFrames)
-    const segments = chunks.map((_, i) => path.join(workDir, `seg-${String(i).padStart(2, '0')}.mp4`))
-    console.log(`[qqmusic] 视频渲染参数: profile=${profile} cores=${tier.cores} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} cpus=${videoCpus || '-'} nice=${niceLevel || '-'}`)
-    onStage?.('tier', { ...tier, profile, workers: active, chunks: chunks.length, chunkFrames, fps, videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware })
+    const tasks = [...chunks]
+    // 多进程前先单进程跑 120 帧探针，测出本机真实吞吐，用于识别「看不见的 CPU 限制」（亲和性/Job 配额/杀软）
+    let probeIdx = -1
+    if (active > 1 && !(Number(process.env.QQM_VIDEO_WORKERS) > 0)) {
+      const pi = tasks.findIndex((c) => c.f1 - c.f0 >= 360)
+      if (pi >= 0) {
+        const c = tasks[pi]
+        const cut = c.f0 + 120
+        tasks[pi] = { f0: cut, f1: c.f1 }
+        probeIdx = tasks.length
+        tasks.push({ f0: c.f0, f1: cut })
+      }
+    }
+    const segFiles = tasks.map((_, i) => path.join(workDir, `seg-${String(i).padStart(2, '0')}.mp4`))
+    const segments = tasks
+      .map((t, i) => ({ f0: t.f0, file: segFiles[i] }))
+      .sort((a, b) => a.f0 - b.f0)
+      .map((x) => x.file)
+    const poolTasks = tasks.map((t, i) => ({ ...t, w: i })).filter((t) => t.w !== probeIdx)
+    const affinity = cpuTopology().allowed || tier.cores
+    console.log(`[qqmusic] 视频渲染参数: profile=${profile} cores=${tier.cores} affinity=${affinity} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} cpus=${videoCpus || '-'} nice=${niceLevel || '-'}`)
+    onStage?.('tier', { ...tier, profile, affinity, workers: active, chunks: chunks.length, chunkFrames, fps, videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware })
 
     let nextChunk = 0
-    let poolSize = active
+    let poolSize = probeIdx >= 0 ? active - 1 : active
     let retries = 0
+    let inFlight = 0
+    let parallelAggSum = 0
+    let parallelSamples = 0
+    let throttled = false
     const runChunk = async (idx, f0, f1, opts) => {
       const args = buildFastSegmentFilter(
         plan, { w: idx, f0, f1, workDir },
@@ -1452,29 +1497,57 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         segProcs.delete(proc)
       }
     }
+    const runChunkWithRetry = async (idx, f0, f1) => {
+      let lastErr = null
+      let speed = 0
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const opts = attempt === 0 ? {}
+          : attempt === 1
+            ? { ft: 1, x264Threads: Math.max(1, Math.floor(tier.x264Threads / 2)), presetOverride: 'superfast' }
+            : { ft: 1, x264Threads: 1, presetOverride: 'ultrafast' }
+        const tChunk = Date.now()
+        inFlight++
+        try {
+          await runChunk(idx, f0, f1, opts)
+          lastErr = null
+          speed = (f1 - f0) / Math.max(0.05, (Date.now() - tChunk) / 1000)
+          if (inFlight > 1 && probeIdx >= 0) {
+            parallelAggSum += speed * inFlight
+            parallelSamples++
+          }
+          break
+        } catch (err) {
+          lastErr = err
+          retries++
+          if (Date.now() > deadline) break
+          if (poolSize > 1) poolSize--
+          console.warn(`[qqmusic] 分段 ${idx}（${f0}-${f1}）第 ${attempt + 1} 次失败：${err.message}；降档重试`)
+        } finally {
+          inFlight--
+        }
+      }
+      if (lastErr) throw lastErr
+      return speed
+    }
+    let soloSpeed = 0
+    if (probeIdx >= 0) {
+      const p = tasks[probeIdx]
+      soloSpeed = await runChunkWithRetry(probeIdx, p.f0, p.f1)
+      console.log(`[qqmusic] 单进程吞吐探针: ${soloSpeed.toFixed(1)} fps`)
+    }
     const workerLoop = async (workerId) => {
-      while (workerId < poolSize && nextChunk < chunks.length) {
-        const idx = nextChunk++
-        const { f0, f1 } = chunks[idx]
-        let lastErr = null
-        for (let attempt = 0; attempt < 3; attempt++) {
-          const opts = attempt === 0 ? {}
-            : attempt === 1
-              ? { ft: 1, x264Threads: Math.max(1, Math.floor(tier.x264Threads / 2)), presetOverride: 'superfast' }
-              : { ft: 1, x264Threads: 1, presetOverride: 'ultrafast' }
-          try {
-            await runChunk(idx, f0, f1, opts)
-            lastErr = null
-            break
-          } catch (err) {
-            lastErr = err
-            retries++
-            if (Date.now() > deadline) break
-            if (poolSize > 1) poolSize--
-            console.warn(`[qqmusic] 分段 ${idx}（${f0}-${f1}）第 ${attempt + 1} 次失败：${err.message}；降档重试`)
+      while (workerId < poolSize && nextChunk < poolTasks.length) {
+        const task = poolTasks[nextChunk++]
+        await runChunkWithRetry(task.w, task.f0, task.f1)
+        // 实测并行总吞吐不足以明显超过单进程 → 说明 CPU 被亲和性/配额/杀软限制，自动退回单进程
+        if (!throttled && probeIdx >= 0 && poolSize > 1 && parallelSamples >= 3) {
+          const parallel = parallelAggSum / parallelSamples
+          if (parallel < soloSpeed * 1.3) {
+            throttled = true
+            poolSize = 1
+            console.warn(`[qqmusic] 并行吞吐收益不足（并行 ${parallel.toFixed(1)}fps vs 单进程 ${soloSpeed.toFixed(1)}fps），自动降为单进程`)
           }
         }
-        if (lastErr) throw lastErr
       }
     }
     try {
@@ -1483,6 +1556,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
       for (const p of segProcs) { try { p.kill('SIGKILL') } catch { /* ignore */ } }
       throw err
     }
+    if (throttled) console.warn('[qqmusic] 本次视频渲染已按实测吞吐自动降并发（可在 Yunzai 进程亲和性/电源计划中排查 CPU 限制）')
     if (retries) console.warn(`[qqmusic] 分段降档重试 ${retries} 次`)
 
     const audioPath = await audioJob
@@ -1794,7 +1868,8 @@ export async function recordLyricVideo(page, target, data = {}, { launchWorker =
         },
       })
     } catch (err) {
-      if (debug) console.warn('[qqmusic] 快速歌词视频失败，回退浏览器逐帧管线:', err?.message || err)
+      console.warn(`[qqmusic] 快速歌词视频失败，回退浏览器逐帧管线（会慢 3~5 倍）: ${err?.message || err}`)
+      if (debug) console.warn('[qqmusic] 快速歌词视频失败详情:', err)
       try { fs.unlinkSync(target) } catch { /* ignore */ }
       if (engine === 'skia') {
         try {
