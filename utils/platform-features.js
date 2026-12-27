@@ -83,7 +83,10 @@ export async function platformFeatures(e,cfg,presentList,accountAction) {
     if(['playlist','album','artist','radio'].includes(data.kind))await setSession(scope,{type:'providerEntities',source,kind:data.kind,data:data.items||[],user_id:e.user_id})
     const lines=(data.items||[]).map((x,i)=>`${i+1}. ${x.name||''}${x.id?' · ID '+x.id:''}${x.content?'：'+x.content:''}`)
     await e.reply(`${label} · ${verb}\n${lines.join('\n')||'该接口未返回结果，请检查账号权益或查询条件'}${data.note?'\n'+data.note:''}${['playlist','album','artist'].includes(data.kind)?'\n使用对应「歌单详情 / 专辑详情 / 歌手详情 ID」生成可选曲列表':''}`)
-  } catch {await e.reply(`${label}查询失败，请检查配套 API 版本、该音源登录态和参数；不会改用 QQ 接口`)}
+  } catch(err){
+    const reason=String(err?.message||'').replace(/\s+/g,' ').trim().slice(0,120)
+    await e.reply(`${label}查询失败${reason?`：${reason}`:''}；请检查配套 API 版本、该音源登录态和参数；不会改用 QQ 接口`)
+  }
   return true
 }
 async function videoCommand(e,cfg,source,arg) {
