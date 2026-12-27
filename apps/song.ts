@@ -18,6 +18,7 @@ import {
   searchSongs,
   searchPlatformSongs,
   searchMultiSongs,
+  searchLocalLibrary,
   songUrlBest,
   songQualityOptions,
   libraryItemPlay,
@@ -256,6 +257,75 @@ async function resolvePlay(song, cfg, userKey = '', preferLocal = false, quality
       raw: e.payload,
     }
   }
+}
+
+/**
+ * 主源取链失败时的跨源补播兜底：按「歌名 + 歌手」去本地曲库与勾选补全音源找同名可播曲。
+ */
+async function resolvePlayWithFallback(song, cfg, userKey = '', preferLocal = false, qualityOverride = '', failedPlay = null) {
+  const play = failedPlay || await resolvePlay(song, cfg, userKey, preferLocal, qualityOverride)
+  const reason = String(play.error || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+  if (play.url || cfg.enableSongFallback === false) return { song, play, switched: false, reason }
+  const title = String(song.songName || '').trim()
+  const singer = String(song.singerName || '').split('/')[0].trim()
+  if (!title) return { song, play, switched: false }
+
+  const sourceId = String(song.source || platformOfMid(song.songmid)?.id || 'qq')
+  const sources = fillCandidatesFor(cfg, sourceId).filter((id) => id !== sourceId)
+  const candidates = []
+  const labelOf = (row) => {
+    if (row.local) return '本地曲库'
+    const id = String(row.source || platformOfMid(row.songmid)?.id || 'qq')
+    return platformOf(id)?.label || SOURCE_LABEL[id] || id
+  }
+
+  if (cfg.localLibrary !== false && song.local !== true) {
+    const kw = `${title} ${singer}`.trim()
+    let locals = await searchLocalLibrary(kw, { pageSize: 3, userKey }).catch(() => [])
+    if (!locals.length && kw !== title) locals = await searchLocalLibrary(title, { pageSize: 3, userKey }).catch(() => [])
+    for (const row of locals || []) candidates.push(row)
+  }
+
+  if (sources.length && cfg.extraSources !== false) {
+    const kw = `${title} ${singer}`.trim()
+    let rows = await searchFillResults(kw, sources, { pageSize: 5, userKey }).catch(() => [])
+    if (!rows.length && kw !== title) rows = await searchFillResults(title, sources, { pageSize: 5, userKey }).catch(() => [])
+    const norm = (s) => String(s || '').toLowerCase().replace(/[\s\-_/\\·•()（）\[\]【】「」~～,.，。！!？?'"’]+/g, '')
+    const wantTitle = norm(title)
+    const scored = (rows || [])
+      .filter((r) => r.songmid && r.songmid !== song.songmid && !r.local)
+      .map((r, idx) => {
+        const t = norm(r.songName)
+        let score = 0
+        if (t && t === wantTitle) score += 3
+        else if (t && (t.startsWith(wantTitle) || wantTitle.startsWith(t))) score += 1
+        if (singer && String(r.singerName || '').includes(singer)) score += 2
+        return { r, score, idx }
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    for (const { r } of scored) {
+      if (candidates.length >= 6) break
+      if (!candidates.some((c) => c.songmid === r.songmid)) candidates.push(r)
+    }
+  }
+
+  for (const cand of candidates.slice(0, 4)) {
+    const alt = await resolvePlay(cand, cfg, userKey, true).catch(() => null)
+    if (alt?.url) {
+      const fromLabel = labelOf(song)
+      const toLabel = labelOf(cand)
+      logInfo(`[qqmusic-plugin] ${sourceId} 取链失败，已自动换源补播成功：${toLabel} songmid=${cand.songmid}`)
+      return { song: cand, play: alt, switched: true, fromLabel, toLabel, reason }
+    }
+  }
+  return { song, play, switched: false, reason }
+}
+
+function playFailText(play) {
+  const reason = String(play?.error || '').replace(/\s+/g, ' ').trim().slice(0, 150)
+  if (reason) return `未取得播放链接，无法发送语音和文件。\n原因：${reason}`
+  return '未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。'
 }
 
 export class qqmusicSong extends (await loadPluginBase()) {
@@ -518,7 +588,6 @@ export class qqmusicSong extends (await loadPluginBase()) {
     try {
       // viaSource：这回用的是"当前音源"，先说清是哪个（免得用户忘了自己设过）
       await e.reply(viaSource ? `正在搜索（当前音源 ${p.label}）：${keyword}` : `正在搜索 ${p.label}：${keyword}`)
-      // Explicit platform searches stay scoped. Fill never replaces a failed primary.
       const extra = viaSource && cfg.extraSources !== false
         ? fillCandidatesFor(cfg, p.id) : []
       const [res, supplement] = await Promise.all([
@@ -526,14 +595,20 @@ export class qqmusicSong extends (await loadPluginBase()) {
           pageSize: platformMaxList(cfg, p.id), userKey, local: cfg.localLibrary !== false,
         }),
         extra.length
-          ? searchMultiSongs(keyword, extra, { pageSize: 5, userKey, local: false })
-          : null,
+          ? searchFillResults(keyword, extra, { pageSize: 5, userKey })
+          : Promise.resolve([]),
       ])
-      if (!res.list.length) {
-        // 三种"空"要分开说，别都回一句"没搜到"（那会把 401/超时伪装成"歌不存在"）：
-        //   ① 请求本身失败（鉴权/超时/上游 5xx）→ 报原因
-        //   ② 这家没配好（酷狗缺凭据、YouTube 缺代理等）→ 报可操作的一步
-        //   ③ 这家真没有 → 普通的"没搜到"
+      const rows = [...res.list]
+      const seen = new Set(rows.map(row => row.songmid).filter(Boolean))
+      let added = 0
+      for (const row of supplement || []) {
+        if (added >= 5) break
+        if (!row.songmid || row.local || (row.source !== 'qq' && !extra.includes(row.source)) || seen.has(row.songmid)) continue
+        seen.add(row.songmid)
+        rows.push({ ...row, supplement: true, index: rows.length + 1 })
+        added++
+      }
+      if (!rows.length) {
         await e.reply(
           res.error
             ? `${p.label} 搜索失败：${res.error}`
@@ -543,21 +618,12 @@ export class qqmusicSong extends (await loadPluginBase()) {
         )
         return true
       }
-      const pageSize = platformMaxList(cfg, p.id)
-      const seen = new Set(res.list.map(row => row.songmid))
-      let added = 0
-      for (const row of supplement?.list || []) {
-        if (res.list.length >= pageSize || added >= 5) break
-        if (!row.songmid || row.local || !extra.includes(row.source) || seen.has(row.songmid)) continue
-        seen.add(row.songmid)
-        res.list.push({ ...row, index: res.list.length + 1 })
-        added++
-      }
+      const fromFillOnly = res.list.length === 0 && rows.length > 0
       return await this.presentList(e, {
         keyword,
-        list: res.list,
+        list: rows,
         cfg,
-        title: `${p.label} 点歌结果`,
+        title: fromFillOnly ? `补全音源结果（${p.label} 暂无结果）` : `${p.label} 点歌结果`,
         sourceLabel: p.label,
       })
     } catch (err) {
@@ -751,7 +817,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
       return true
     }
 
-    const song = session.data[n - 1]
+    let song = session.data[n - 1]
 
     // 可选档位：`#qqm听1 母带`（音质按钮发的就是这条命令）；不写沿用全局/平台偏好
     const qRaw = String(m?.[2] || m?.[4] || '').trim()
@@ -769,8 +835,16 @@ export class qqmusicSong extends (await loadPluginBase()) {
       qualityOverride = picked
     }
 
-    // 先获取播放链接信息（songUrlBest 已带出歌曲 MV vid，无需额外请求）
-    const play = await resolvePlay(song, cfg, userKey, session.preferLocal === true, qualityOverride)
+    // 先获取播放链接信息（songUrlBest 已带出歌曲 MV vid，无需额外请求）；失败自动跨源补播同名曲
+    let play = await resolvePlay(song, cfg, userKey, session.preferLocal === true, qualityOverride)
+    if (!play.url) {
+      const fb = await resolvePlayWithFallback(song, cfg, userKey, session.preferLocal === true, qualityOverride, play)
+      song = fb.song
+      play = fb.play
+      if (fb.switched) {
+        await e.reply(`${fb.fromLabel}暂时取不到链接${fb.reason ? `（原因：${fb.reason}）` : ''}，已自动改用「${fb.toLabel}」播放同名歌曲：${song.songName} - ${song.singerName}`)
+      }
+    }
     lap('resolve')
     const mvVid = play.mvVid || ''
 
@@ -821,7 +895,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     if (!play.url) {
-      if (detailSent) await e.reply('未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。')
+      if (detailSent) await e.reply(playFailText(play))
       if (cfg.sendNativeCard && song.songid && !song.external && (!song.source || song.source === 'qq')) {
         await sendNativeMusicCard(e, 'qq', song.songid)
       }
@@ -938,7 +1012,15 @@ export class qqmusicSong extends (await loadPluginBase()) {
     const tAll = Date.now()
     const stages: string[] = []
     const lap = (name: string) => stages.push(`${name}=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
-    const play = await resolvePlay(song, cfg, userKey)
+    let play = await resolvePlay(song, cfg, userKey)
+    if (!play.url) {
+      const fb = await resolvePlayWithFallback(song, cfg, userKey, false, '', play)
+      song = fb.song
+      play = fb.play
+      if (fb.switched) {
+        await e.reply(`${fb.fromLabel}暂时取不到链接${fb.reason ? `（原因：${fb.reason}）` : ''}，已自动改用「${fb.toLabel}」播放同名歌曲：${song.songName} - ${song.singerName}`)
+      }
+    }
     lap('resolve')
 
     // 记住本曲 MV，支持「#qqmMV 播放/下载」（不带参数）直接操作
@@ -990,7 +1072,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     if (!play.url) {
-      if (detailSent) await e.reply('未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。')
+      if (detailSent) await e.reply(playFailText(play))
       // 原生音乐卡只对 QQ 曲目有意义（外源没有 QQ 的 songid）
       if (cfg.sendNativeCard && song.songid && !song.source) {
         await sendNativeMusicCard(e, 'qq', song.songid)
