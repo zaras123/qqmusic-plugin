@@ -560,7 +560,7 @@ export function buildSchemas() {
         {
             field: 'cardOutputMode',
             label: '卡片输出方式',
-            bottomHelpMessage: '静态图片：只发截图；实况照片：列表/详情/播放器带媒体动效（JPEG + MP4 实况）；歌词视频：播放器输出带音频的 MP4（情绪标签、情绪色进度条、全曲副歌高亮带、逐字高亮、外语翻译），列表/详情输出无声 MP4。动态输出需要 Chromium 和支持 libx264 的 FFmpeg；失败回退静态图片，聊天平台压缩可能丢失动效。',
+            bottomHelpMessage: '只影响歌词播放器卡：静态图片（只发截图）、实况照片（播放器卡带媒体动效，JPEG + MP4 实况）、歌词视频（播放器输出带音频的 MP4：情绪标签、情绪色进度条、全曲副歌高亮带、逐字高亮、外语翻译）；其他卡片（点歌列表、解析卡、状态卡等）始终为静态图片。动态输出需要 Chromium 和支持 libx264 的 FFmpeg；失败回退静态图片，聊天平台压缩可能丢失动效。',
             component: 'Select',
             defaultValue: 'static',
             componentProps: {

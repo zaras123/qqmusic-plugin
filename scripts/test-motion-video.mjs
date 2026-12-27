@@ -35,12 +35,16 @@ assert.equal(cardOutputModeOf({ cardOutputMode: false }), 'static')
 assert.equal(cardOutputLabel('static'), '静态图片')
 assert.equal(cardOutputLabel('motion'), '实况照片')
 assert.equal(cardOutputLabel('video'), 'MP4 视频')
-// 点歌列表/解析卡不生成视频（video 档回落静态图）；视频只给歌词播放器卡与单曲详情卡
+// 只有歌词播放器卡跟随卡片输出方式；列表/解析卡始终静态图片
 assert.equal(cardOutputModeFor('qqmusic-list', { cardOutputMode: 'video' }), 'static')
 assert.equal(cardOutputModeFor('qqmusic-list', { cardOutputMode: 'mp4' }), 'static')
-assert.equal(cardOutputModeFor('qqmusic-list', { cardOutputMode: 'motion' }), 'motion')
-assert.equal(cardOutputModeFor('qqmusic-detail', { cardOutputMode: 'video' }), 'video')
+assert.equal(cardOutputModeFor('qqmusic-list', { cardOutputMode: 'motion' }), 'static')
+assert.equal(cardOutputModeFor('qqmusic-detail', { cardOutputMode: 'video' }), 'static')
+assert.equal(cardOutputModeFor('qqmusic-detail', { cardOutputMode: 'mp4' }), 'static')
+assert.equal(cardOutputModeFor('qqmusic-detail', { cardOutputMode: 'motion' }), 'static')
+assert.equal(cardOutputModeFor('qqmusic-detail', { cardOutputMode: true }), 'static')
 assert.equal(cardOutputModeFor('qqmusic-player', { cardOutputMode: 'video' }), 'video')
+assert.equal(cardOutputModeFor('qqmusic-player', { cardOutputMode: 'motion' }), 'motion')
 assert.equal(cardOutputModeFor('qqmusic-player', { cardOutputMode: 'static' }), 'static')
 
 const columns = [

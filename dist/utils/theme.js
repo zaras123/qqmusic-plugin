@@ -178,14 +178,13 @@ export function cardOutputModeOf(cfg = {}) {
     return 'static';
 }
 /**
- * 具体卡片的输出方式：点歌列表/解析卡不生成视频（全局 video 档回落静态图），
- * 视频只用于歌词播放器卡（整首歌词视频）与单曲详情卡（约 3 秒媒体动效）。
+ * 具体卡片的输出方式：只有歌词播放器卡跟随 cardOutputMode（静态 / 实况照片 / MP4 视频），
+ * 其他卡片（点歌列表、解析卡、状态卡等）始终输出静态图片。
  */
 export function cardOutputModeFor(card, cfg = {}) {
-    const mode = cardOutputModeOf(cfg);
-    if (card === 'qqmusic-list' && mode === 'video')
+    if (card !== 'qqmusic-player')
         return 'static';
-    return mode;
+    return cardOutputModeOf(cfg);
 }
 /** 卡片输出方式的中文标签（设置卡 / WebUI 共用） */
 export function cardOutputLabel(mode) {
