@@ -9,6 +9,7 @@
  */
 
 import { isExternalMid } from '../utils/platforms.js'
+import { toPromise } from '../utils/async.js'
 import { loadPluginBase } from '../utils/plugin-base.js'
 
 // 预加载插件基类（支持 ESM + top-level await）
@@ -18,6 +19,7 @@ import {
   searchSongs,
   searchPlatformSongs,
   searchMultiSongs,
+  searchLocalLibrary,
   songUrlBest,
   libraryItemPlay,
   lyric,
@@ -237,6 +239,78 @@ async function resolvePlay(song, cfg, userKey = '', preferLocal = false) {
       raw: e.payload,
     }
   }
+}
+
+/**
+ * 主源取链失败时的跨源补播兜底：
+ * 主音源（如酷狗触发风控/会员限制/无版权）拿不到链接时，按「歌名 + 歌手」去本地曲库与
+ * 勾选的补全音源找同名可播曲并逐个试取链；拿到可用链接才替换，全部失败则原样返回最初错误。
+ */
+async function resolvePlayWithFallback(song, cfg, userKey = '', preferLocal = false, failedPlay = null) {
+  const play = failedPlay || await resolvePlay(song, cfg, userKey, preferLocal)
+  const reason = String(play.error || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+  if (play.url || cfg.enableSongFallback === false) return { song, play, switched: false, reason }
+  const title = String(song.songName || '').trim()
+  const singer = String(song.singerName || '').split('/')[0].trim()
+  if (!title) return { song, play, switched: false }
+
+  const sourceId = String(song.source || platformOfMid(song.songmid)?.id || 'qq')
+  const sources = fillCandidatesFor(cfg, sourceId).filter((id) => id !== sourceId)
+  const candidates = []
+  const labelOf = (row) => {
+    if (row.local) return '本地曲库'
+    const id = String(row.source || platformOfMid(row.songmid)?.id || 'qq')
+    return platformOf(id)?.label || SOURCE_LABEL[id] || id
+  }
+
+  if (cfg.localLibrary !== false && song.local !== true) {
+    const kw = `${title} ${singer}`.trim()
+    let locals = await toPromise(searchLocalLibrary(kw, { pageSize: 3, userKey })).catch(() => [])
+    if (!locals.length && kw !== title) locals = await toPromise(searchLocalLibrary(title, { pageSize: 3, userKey })).catch(() => [])
+    for (const row of locals || []) candidates.push(row)
+  }
+
+  if (sources.length && cfg.extraSources !== false) {
+    const kw = `${title} ${singer}`.trim()
+    let rows = await searchFillResults(kw, sources, { pageSize: 5, userKey }).catch(() => [])
+    if (!rows.length && kw !== title) rows = await searchFillResults(title, sources, { pageSize: 5, userKey }).catch(() => [])
+    const norm = (s) => String(s || '').toLowerCase().replace(/[\s\-_/\\·•()（）\[\]【】「」~～,.，。！!？?'"’]+/g, '')
+    const wantTitle = norm(title)
+    const scored = (rows || [])
+      .filter((r) => r.songmid && r.songmid !== song.songmid && !r.local)
+      .map((r, idx) => {
+        const t = norm(r.songName)
+        let score = 0
+        if (t && t === wantTitle) score += 3
+        else if (t && (t.startsWith(wantTitle) || wantTitle.startsWith(t))) score += 1
+        if (singer && String(r.singerName || '').includes(singer)) score += 2
+        return { r, score, idx }
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    for (const { r } of scored) {
+      if (candidates.length >= 6) break
+      if (!candidates.some((c) => c.songmid === r.songmid)) candidates.push(r)
+    }
+  }
+
+  for (const cand of candidates.slice(0, 4)) {
+    // eslint-disable-next-line no-await-in-loop
+    const alt = await resolvePlay(cand, cfg, userKey, true).catch(() => null)
+    if (alt?.url) {
+      const fromLabel = labelOf(song)
+      const toLabel = labelOf(cand)
+      logInfo(`[qqmusic-plugin] ${sourceId} 取链失败，已自动换源补播成功：${toLabel} songmid=${cand.songmid}`)
+      return { song: cand, play: alt, switched: true, fromLabel, toLabel, reason }
+    }
+  }
+  return { song, play, switched: false, reason }
+}
+
+function playFailText(play, detailSent) {
+  const reason = String(play?.error || '').replace(/\s+/g, ' ').trim().slice(0, 150)
+  if (reason) return `未取得播放链接，无法发送语音和文件。\n原因：${reason}`
+  return '未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。'
 }
 
 export class qqmusicSong extends (await loadPluginBase()) {
@@ -511,12 +585,18 @@ export class qqmusicSong extends (await loadPluginBase()) {
       ])
       const rows = [...res.list]
       const seen = new Set(rows.map(row => row.songmid).filter(Boolean))
+      // 补曲不再只在「主音源没搜满」时补位：主音源满页时也额外附几条其它音源候选，
+      // 主源版权受限/风控时用户可以直接在列表里换一条能播的。
+      const supplementCap = Math.min(5, Math.max(2, Math.floor(pageSize / 2)))
+      let supplementAdded = 0
       for (const row of supplementRows || []) {
-        if (rows.length >= pageSize) break
+        if (supplementAdded >= supplementCap) break
         if (!row.songmid || row.local || seen.has(row.songmid)) continue
         if (row.source !== 'qq' && !extra.includes(row.source)) continue
         seen.add(row.songmid)
+        row.supplement = true
         rows.push(row)
+        supplementAdded++
       }
       rows.forEach((row, idx) => { row.index = idx + 1 })
       if (!rows.length) {
@@ -728,10 +808,18 @@ export class qqmusicSong extends (await loadPluginBase()) {
       return true
     }
 
-    const song = session.data[n - 1]
+    let song = session.data[n - 1]
 
-    // 先获取播放链接信息（songUrlBest 已带出歌曲 MV vid，无需额外请求）
-    const play = await resolvePlay(song, cfg, userKey, session.preferLocal === true)
+    // 先获取播放链接信息（songUrlBest 已带出歌曲 MV vid，无需额外请求）；失败自动跨源补播同名曲
+    let play = await resolvePlay(song, cfg, userKey, session.preferLocal === true)
+    if (!play.url) {
+      const fb = await resolvePlayWithFallback(song, cfg, userKey, session.preferLocal === true, play)
+      song = fb.song
+      play = fb.play
+      if (fb.switched) {
+        await e.reply(`${fb.fromLabel}暂时取不到链接${fb.reason ? `（原因：${fb.reason}）` : ''}，已自动改用「${fb.toLabel}」播放同名歌曲：${song.songName} - ${song.singerName}`)
+      }
+    }
     lap('resolve')
     const mvVid = play.mvVid || ''
 
@@ -782,7 +870,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     if (!play.url) {
-      if (detailSent) await e.reply('未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。')
+      if (detailSent) await e.reply(playFailText(play, detailSent))
       if (cfg.sendNativeCard && song.songid && !song.external && (!song.source || song.source === 'qq')) {
         await sendNativeMusicCard(e, 'qq', song.songid)
       }
@@ -891,7 +979,15 @@ export class qqmusicSong extends (await loadPluginBase()) {
     const tAll = Date.now()
     const stages = []
     const lap = (name) => stages.push(`${name}=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
-    const play = await resolvePlay(song, cfg, userKey)
+    let play = await resolvePlay(song, cfg, userKey)
+    if (!play.url) {
+      const fb = await resolvePlayWithFallback(song, cfg, userKey, false, play)
+      song = fb.song
+      play = fb.play
+      if (fb.switched) {
+        await e.reply(`${fb.fromLabel}暂时取不到链接${fb.reason ? `（原因：${fb.reason}）` : ''}，已自动改用「${fb.toLabel}」播放同名歌曲：${song.songName} - ${song.singerName}`)
+      }
+    }
     lap('resolve')
 
     // 记住本曲 MV，支持「#qqmMV 播放/下载」（不带参数）直接操作
@@ -943,7 +1039,7 @@ export class qqmusicSong extends (await loadPluginBase()) {
     }
 
     if (!play.url) {
-      if (detailSent) await e.reply('未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。')
+      if (detailSent) await e.reply(playFailText(play, detailSent))
       // 原生音乐卡只对 QQ 曲目有意义（外源没有 QQ 的 songid）
       if (cfg.sendNativeCard && song.songid && !song.source) {
         await sendNativeMusicCard(e, 'qq', song.songid)
