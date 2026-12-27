@@ -8,14 +8,17 @@ from astrbot_plugin_qqmusic.motion_photo import pack
 
 class MotionPhotoTests(unittest.TestCase):
     def test_only_opt_in_music_cards(self):
-        for kind in ("list", "qqmusic-detail", "qqmusic-player"):
+        for kind in ("qqmusic-player",):
             self.assertFalse(main.motion_enabled(kind, {}))
             self.assertFalse(main.motion_enabled(kind, {"cardOutputMode": False}))
             self.assertTrue(main.motion_enabled(kind, {"cardOutputMode": True}))
             self.assertFalse(main.motion_enabled(kind, {"cardOutputMode": "static"}))
             self.assertTrue(main.motion_enabled(kind, {"cardOutputMode": "motion"}))
             self.assertFalse(main.motion_enabled(kind, {"cardOutputMode": "motion", "renderEngine": "pillow"}))
-        self.assertFalse(main.motion_enabled("help", {"cardOutputMode": "motion"}))
+        # 只有歌词播放器卡会动；列表/解析卡始终为静态图片
+        for kind in ("list", "qqmusic-list", "qqmusic-detail", "qqmusic-help"):
+            for mode in (True, "motion", "live", "实况", "video", "mp4"):
+                self.assertFalse(main.motion_enabled(kind, {"cardOutputMode": mode}), (kind, mode))
 
     def test_still_preserved(self):
         buf = BytesIO()
@@ -41,8 +44,9 @@ class LyricVideoTests(unittest.TestCase):
         self.assertEqual(
             main.card_video_mode("qqmusic-player", {"cardOutputMode": "video", "renderEngine": "pillow"}), ""
         )
-        # 列表/详情卡仍走实况照片
-        self.assertTrue(main.motion_enabled("qqmusic-detail", {"cardOutputMode": True}))
+        # 只有歌词播放器卡走实况照片，列表/解析卡保持静态
+        self.assertFalse(main.motion_enabled("qqmusic-detail", {"cardOutputMode": True}))
+        self.assertFalse(main.motion_enabled("qqmusic-list", {"cardOutputMode": True}))
         self.assertTrue(main.motion_enabled("qqmusic-player", {"cardOutputMode": True}))
 
     def test_lyric_timeline_real_time_window_and_analysis_fields(self):

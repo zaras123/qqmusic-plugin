@@ -757,9 +757,10 @@ class _TextCache:
 
 
 def motion_enabled(kind, cfg):
+    """只有歌词播放器卡在实况档输出实况照片；其他卡片始终为静态图片。"""
     return (
         cfg.get("cardOutputMode") in (True, "motion")
-        and kind.removeprefix("qqmusic-") in ("list", "detail", "player")
+        and kind.removeprefix("qqmusic-") == "player"
         and str(cfg.get("renderEngine", "html")).strip().lower() != "pillow"
     )
 
