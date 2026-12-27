@@ -223,8 +223,9 @@ async def command(plugin, event):
                 await plugin._reply(event, LABELS[source] + " · " + verb + "\n" + ("\n".join(lines) or "该接口未返回结果，请检查账号权益或查询条件")
                     + ("\n" + data["note"] if data.get("note") else "")
                     + ("\n使用对应「歌单详情 / 专辑详情 / 歌手详情 ID」生成可选曲列表" if data.get("kind") in {"playlist", "album", "artist"} else ""))
-    except (api.ApiError, ValueError, TypeError):
-        await plugin._reply(event, LABELS[source] + "查询失败，请检查配套 API 版本、该音源登录态和参数；不会改用 QQ 接口")
+    except (api.ApiError, ValueError, TypeError) as exc:
+        reason = " ".join(str(exc or "").split())[:120]
+        await plugin._reply(event, LABELS[source] + "查询失败" + ("：" + reason if reason else "") + "；请检查配套 API 版本、该音源登录态和参数；不会改用 QQ 接口")
     event.stop_event()
     return True
 
