@@ -300,13 +300,17 @@ class FeatureCommands:
         rows = [s for s in songs if s.get("local") or not s.get("source") or s["source"] == "qq"
                 or s["source"] == chosen or s["source"] in enabled or s["source"] in others]
         seen = {s.get("songmid") for s in rows if s.get("songmid")}
+        # 主音源满页时同样附带少量补全曲：主源版权受限/风控时列表里仍有可换播的候选
+        cap = min(5, max(2, int(size or 10) // 2))
+        added = 0
         for row in extra:
-            if len(rows) >= max(1, int(size or 10)):
+            if added >= cap:
                 break
             mid = row.get("songmid")
             if mid and mid not in seen and not row.get("local") and row.get("source") in others:
-                rows.append(dict(row, index=len(rows) + 1))
+                rows.append(dict(row, supplement=True, index=len(rows) + 1))
                 seen.add(mid)
+                added += 1
         return rows
 
     def _enabled_sources(self):
@@ -527,6 +531,11 @@ class FeatureCommands:
 
         cfg = self._cfg()
         play = await self._resolve_play(song, cfg, self._user_key(event))
+        if not play.get("url"):
+            fb = await self._resolve_play_with_fallback(song, cfg, self._user_key(event), failed_play=play)
+            song, play = fb["song"], fb["play"]
+            if fb["switched"]:
+                await self._reply(event, f"{fb['fromLabel']}暂时取不到链接{('（原因：' + fb['reason'] + '）') if fb.get('reason') else ''}，已自动改用「{fb['toLabel']}」播放同名歌曲：{song.get('songName')} - {song.get('singerName')}")
         detail = await self._send_detail_card(event, song, play, source=reason, mv_vid=play.get("mvVid") or "")
         # 歌词视频渲染与音频投递并行（发送顺序仍排在语音/文件之后）
         player = self._start_player(event, song) if detail else None
