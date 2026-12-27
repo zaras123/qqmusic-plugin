@@ -21,6 +21,7 @@ class CardVideoModelTests(unittest.TestCase):
         for mode in ("video", "mp4", "VIDEO", "motion", "live", True):
             self.assertFalse(render.video_enabled("list", {"cardOutputMode": mode}), mode)
             self.assertFalse(render.video_enabled("qqmusic-list", {"cardOutputMode": mode}), mode)
+            self.assertFalse(render.video_enabled("qqmusic-detail", {"cardOutputMode": mode}), mode)
         self.assertFalse(render.video_enabled("help", {"cardOutputMode": "video"}))
         self.assertEqual(render.card_video_mode("qqmusic-player", {"cardOutputMode": "video"}), "video")
 
