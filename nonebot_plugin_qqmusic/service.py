@@ -264,6 +264,92 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                 "raw": getattr(e, "payload", None),
             }
 
+
+    async def _resolve_play_with_fallback(self, song: dict, cfg: dict, user_key: str = "", failed_play: dict | None = None) -> dict:
+        """主源取链失败时，按「歌名 + 歌手」去本地曲库与补全音源找同名可播曲并自动补播。"""
+        play = failed_play if failed_play is not None else await self._resolve_play(song, cfg, user_key)
+        reason = " ".join(str(play.get("error") or "").split())[:120]
+        if play.get("url") or cfg.get("enableSongFallback") is False:
+            return {"song": song, "play": play, "switched": False, "reason": reason}
+        title = str(song.get("songName") or "").strip()
+        singer = str(song.get("singerName") or "").split("/")[0].strip()
+        if not title:
+            return {"song": song, "play": play, "switched": False, "reason": reason}
+
+        source_id = song_source(song) or "qq"
+        sources = [s for s in self._fill_sources(source_id, self._enabled_sources()) if s != source_id]
+        labels = {k: v[0] for k, v in primary_provider.PLATFORMS.items()}
+
+        def label_of(row: dict) -> str:
+            if row.get("local"):
+                return "本地曲库"
+            sid = row.get("source") or song_source(row) or "qq"
+            return labels.get(sid) or sid
+
+        candidates: list[dict] = []
+        kw = f"{title} {singer}".strip()
+        queries = [kw] if kw == title else [kw, title]
+        if cfg.get("localLibrary", True) is not False and not song.get("local"):
+            for q in queries:
+                try:
+                    locals_ = await qqapi.search_local_library(q, page_size=3, user_key=user_key)
+                except Exception:
+                    locals_ = []
+                if locals_:
+                    candidates.extend(locals_)
+                    break
+        if sources and cfg.get("extraSources") is not False:
+            rows: list[dict] = []
+            for q in queries:
+                try:
+                    rows = await qqapi.search_songs(q, page_size=5, user_key=user_key, sources=sources, local=False)
+                except Exception:
+                    rows = []
+                if rows:
+                    break
+            norm = lambda s: re.sub(r"[\s\-_/\\·•()（）\[\]【】「」~～,.，。！!？?'\"’]+", "", str(s or "").lower())
+            want_title = norm(title)
+            scored = []
+            for idx, r in enumerate(rows or []):
+                mid = r.get("songmid")
+                if not mid or mid == song.get("songmid") or r.get("local"):
+                    continue
+                t = norm(r.get("songName"))
+                score = 0
+                if t and t == want_title:
+                    score += 3
+                elif t and (t.startswith(want_title) or want_title.startswith(t)):
+                    score += 1
+                if singer and singer in str(r.get("singerName") or ""):
+                    score += 2
+                if score > 0:
+                    scored.append((score, idx, r))
+            scored.sort(key=lambda x: (-x[0], x[1]))
+            for _, _, r in scored:
+                if len(candidates) >= 6:
+                    break
+                if not any(c.get("songmid") == r.get("songmid") for c in candidates):
+                    candidates.append(r)
+
+        for cand in candidates[:4]:
+            try:
+                alt = await self._resolve_play(cand, cfg, user_key)
+            except Exception:
+                alt = {}
+            if alt.get("url"):
+                from_label, to_label = label_of(song), label_of(cand)
+                self._log_info(f"{source_id} 取链失败，已自动换源补播成功：{to_label} songmid={cand.get('songmid')}")
+                return {"song": cand, "play": alt, "switched": True,
+                        "fromLabel": from_label, "toLabel": to_label, "reason": reason}
+        return {"song": song, "play": play, "switched": False, "reason": reason}
+
+    @staticmethod
+    def _play_fail_text(play: dict) -> str:
+        reason = " ".join(str(play.get("error") or "").split())[:150]
+        if reason:
+            return f"未取得播放链接，无法发送语音和文件。\n原因：{reason}"
+        return "未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。"
+
     async def _render_card(
         self, event: Session, data: dict, tpl_name: str
     ) -> str | None:
@@ -438,6 +524,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         _lap = lambda name: _stages.append(f"{name}={time.monotonic() - _t_all:.1f}s")
         user_key = self._user_key(event)
         play = await self._resolve_play(song, cfg, user_key)
+        if not play.get("url"):
+            fb = await self._resolve_play_with_fallback(song, cfg, user_key, failed_play=play)
+            song, play = fb["song"], fb["play"]
+            if fb["switched"]:
+                await self._reply(event, f"{fb['fromLabel']}暂时取不到链接{('（原因：' + fb['reason'] + '）') if fb.get('reason') else ''}，已自动改用「{fb['toLabel']}」播放同名歌曲：{song.get('songName')} - {song.get('singerName')}")
         _lap("resolve")
         # 记住本曲 MV，支持「#qqmMV 播放/下载」（不带参数）直接操作该曲 MV
         mv_vid = play.get("mvVid") or ""
@@ -566,6 +657,11 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             song = lst[0]
             user_key = self._user_key(event)
             play = await self._resolve_play(song, cfg, user_key)
+            if not play.get("url"):
+                fb = await self._resolve_play_with_fallback(song, cfg, user_key, failed_play=play)
+                song, play = fb["song"], fb["play"]
+                if fb["switched"]:
+                    await self._reply(event, f"{fb['fromLabel']}暂时取不到链接{('（原因：' + fb['reason'] + '）') if fb.get('reason') else ''}，已自动改用「{fb['toLabel']}」播放同名歌曲：{song.get('songName')} - {song.get('singerName')}")
             detail = await self._send_detail_card(
                 event, song, play, source="播放", mv_vid=play.get("mvVid") or ""
             )
@@ -781,7 +877,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             try:
                 await self._send_card_media(event, url)
                 if not play.get("url"):
-                    await self._reply(event, "未取得播放链接，无法发送语音和文件。请检查当前音源登录状态或更换音质。")
+                    await self._reply(event, self._play_fail_text(play))
                 return True
             except Exception as exc:
                 self._log_warn(f"详情图片投递失败（{type(exc).__name__}），回退文本")
