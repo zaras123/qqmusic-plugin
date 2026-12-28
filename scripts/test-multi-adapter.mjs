@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { groupEventOf, groupPlatforms } from '../utils/bridge.js'
 import { normalizeTargets } from '../utils/library-web.js'
+import { detectAdapter } from '../utils/adapter.js'
 
 const sent = []
 global.Bot = new Map([
@@ -38,13 +39,42 @@ global.Bot = new Map([
       },
     },
   ],
+  [
+    '10004',
+    {
+      uin: '10004',
+      adapter: { id: 'QQ', name: 'Milky' },
+      gl: new Map([['44444', { group_name: 'Milky群' }]]),
+      // Milky / Satori 适配器同样可能暴露 sendApi，kind 仍须按适配器名识别
+      async sendApi(action, params) {
+        sent.push(['milky', action, params.group_id, params.message])
+      },
+    },
+  ],
+  [
+    '10005',
+    {
+      uin: '10005',
+      adapter: { id: 'QQ', name: 'Satori' },
+      gl: new Map([['55555', { group_name: 'Satori群' }]]),
+      pickGroup(gid) {
+        return { group_id: gid, sendMsg: async (msg) => sent.push(['satori', gid, msg]) }
+      },
+    },
+  ],
 ])
 
 const platforms = await groupPlatforms()
-assert.equal(platforms.length, 3)
+assert.equal(platforms.length, 5)
 assert.ok(platforms.some((row) => row.platform === 'onebot:10002'))
 assert.ok(platforms.some((row) => row.platform === 'qqbot:10003'))
 assert.ok(platforms.some((row) => row.platform === 'icqq:10001'))
+assert.ok(platforms.some((row) => row.platform === 'milky:10004'))
+assert.ok(platforms.some((row) => row.platform === 'satori:10005'))
+// detectAdapter 与 bridge.adapterOf 的 kind 口径一致（Milky 即使带 sendApi 也不能算 OneBot）
+assert.equal(detectAdapter({ bot: global.Bot.get('10004') }).kind, 'milky')
+assert.equal(detectAdapter({ bot: global.Bot.get('10005') }).kind, 'satori')
+assert.equal(detectAdapter({ bot: global.Bot.get('10002') }).kind, 'onebot')
 
 const onebot = groupEventOf({
   groupId: '22222',

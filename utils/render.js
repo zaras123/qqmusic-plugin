@@ -200,44 +200,21 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
     const { outFile } = renderHtmlFile(data, card, theme, { bgUrl: bg?.url || '' })
     const vw = card === 'qqmusic-player' ? Math.max(920, Math.min(1760, Number(data.cardWidth) || 920)) : viewportWidthOf(theme, card)
     // 格式跟着配置走（默认 jpeg：实测同样一张卡 4.98s/9.75MB → 0.56s/1.44MB）
-    const outputMode = ['qqmusic-list', 'qqmusic-detail', 'qqmusic-player'].includes(card)
-      ? cardOutputModeFor(card, cfg)
-      : 'static'
+    // 卡片输出方式只允许影响歌词播放器卡（qqmusic-player）；列表/详情/解析/状态等
+    // 一律静态图片。这里按 card 名直接兜底，不依赖 theme.js 的版本
+    // （旧 theme.js 叠加增量热更时，详情卡也不会再被渲染成视频/实况）。
+    const outputMode = card === 'qqmusic-player' ? cardOutputModeFor(card, cfg) : 'static'
     const videoMode = outputMode === 'video'
     const motionMode = outputMode === 'motion'
     const format = videoMode || motionMode ? 'jpeg' : imageFormatOf(cfg)
     const videoFile = videoMode ? makeVideoPath(theme, card) : ''
-    // 单曲详情/播放器卡可配真实音频；没有可用音频时自动退回无声视频。
-    let audio = null
-    let audioMs = 0
-    if (videoMode && card === 'qqmusic-detail' && data?.songmid && !data?.videoAudio) {
-      const tAudio = Date.now()
-      try {
-        const { prepareVideoAudio } = await import('./card-audio.js')
-        audio = await prepareVideoAudio({
-          songmid: data.songmid,
-          userKey: String(e?.user_id || ''),
-          start: 0,
-          cfg,
-        })
-        if (audio) data = { ...data, videoAudio: { file: audio.file, start: 0 } }
-      } catch {
-        /* 无声视频兜底 */
-      }
-      audioMs = Date.now() - tAudio
-    }
-    let buf
-    try {
-      buf = await screenshotDirect(outFile, {
-        viewportWidth: vw,
-        pageBg: pageBgOf(theme),
-        format,
-        motion: motionMode,
-        video: videoMode ? { card, data, target: videoFile, audioMs } : null,
-      })
-    } finally {
-      audio?.release?.()
-    }
+    const buf = await screenshotDirect(outFile, {
+      viewportWidth: vw,
+      pageBg: pageBgOf(theme),
+      format,
+      motion: motionMode,
+      video: videoMode ? { card, data, target: videoFile } : null,
+    })
     if (videoFile && fs.existsSync(videoFile) && fs.statSync(videoFile).size > 0) {
       const videoSeg = toSegmentVideo(videoFile, videoTitle(data, card))
       if (videoSeg) {
@@ -440,8 +417,8 @@ function browserLaunchOptions() {
 // 同一进程内的视频任务串行执行，避免低内存机器上多个卡片同时启动浏览器/FFmpeg 叠加爆内存。
 let videoQueue = Promise.resolve()
 function withVideoSlot(task) {
-  const next = videoQueue.then(task, task)
-  videoQueue = next.then(() => {}, () => {})
+  const next = videoQueue.then(task, task) // async-ok: videoQueue 恒为 Promise（Promise.resolve() 起，next.then 回填）
+  videoQueue = next.then(() => {}, () => {}) // async-ok: 同上，next 是 .then 的返回值（Promise）
   return next
 }
 

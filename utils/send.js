@@ -1140,6 +1140,9 @@ export async function deliverSong(e, song, play, options = {}) {
     return repairState
   }
 
+  // 下载失败的 catch 分支要用到 lastErr / apiRejectReason（HTTP 状态、API 拒绝原因），所以提到 try 外。
+  let lastErr = null
+  let apiRejectReason = ''
   try {
     const dir = getTempDir()
     const timeout = Number(cfg.downloadTimeout) || 120000
@@ -1160,8 +1163,6 @@ export async function deliverSong(e, song, play, options = {}) {
       dl = { filePath: rendered, size: bytes.length, ext: 'mp3',
         sha256: createHash('sha256').update(bytes).digest('hex') }
     }
-    let lastErr = null
-    let apiRejectReason = ''
     for (let i = 0; i < tryUrls.length; i++) {
       try {
         dl = await downloadAudio(
@@ -1321,7 +1322,7 @@ export async function deliverSong(e, song, play, options = {}) {
     const prepareOptions = {
       directExt: adapter.kind === 'qqbot' ? QQBOT_DIRECT_AUDIO_EXT : VOCAL_DIRECT_EXT,
       lowQuality: cfg.sendVocal && cfg.disableHighQualityVocal === true,
-      expectedSeconds: Number(repairState?.song?.interval) || Number(song.interval) || Number(song.durationSeconds) || 0,
+      expectedSeconds: Number(repairState?.song?.interval) || Number(song.interval) || Number(song.durationSeconds) || Number(play?.durationSeconds) || 0,
       // File-only delivery validates the original stream without creating an MP3.
       ...(cfg.sendVocal === false && adapter.kind !== 'onebot' ? {
         directExt: new Set([path.extname(localPath).slice(1).toLowerCase()]), maxBytes: Infinity,

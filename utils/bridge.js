@@ -23,6 +23,14 @@ export function adapterOf(bot) {
     kind = 'qqbot'
   } else if (bot?.icqq || lower.includes('icqq')) {
     kind = 'icqq'
+  } else if (lower.includes('milky')) {
+    kind = 'milky'
+  } else if (lower.includes('satori')) {
+    kind = 'satori'
+  } else if (lower.includes('comwechat') || lower.includes('conwechat')) {
+    kind = 'comwechat'
+  } else if (lower.includes('opq')) {
+    kind = 'opqbot'
   } else if (
     lower.includes('onebot') ||
     lower.includes('napcat') ||
@@ -31,14 +39,6 @@ export function adapterOf(bot) {
     typeof bot?.sendApi === 'function'
   ) {
     kind = 'onebot'
-  } else if (lower.includes('milky')) {
-    kind = 'milky'
-  } else if (lower.includes('satori')) {
-    kind = 'satori'
-  } else if (lower.includes('comwechat')) {
-    kind = 'comwechat'
-  } else if (lower.includes('opq')) {
-    kind = 'opqbot'
   } else if (bot?.gl) {
     kind = 'qq'
   } else {

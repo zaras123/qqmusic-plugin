@@ -278,7 +278,7 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
           ...lines,
           '',
           '切换主题：#qqm界面 <主题id>',
-          '卡片输出：#qqm界面 静态（图片）/ #qqm界面 实况（JPG 实况照片）/ #qqm界面 视频（MP4 动画卡）',
+          '卡片输出：#qqm界面 静态（图片）/ #qqm界面 实况（JPG 实况照片）/ #qqm界面 视频（歌词卡 MP4，仅影响歌词播放器卡）',
           '深浅：   #qqm界面 深色 / 浅色 / 自动（跟随时间）',
           '底色：   #qqm界面 时段（开/关随时段自动换色）',
           '背景：   #qqm界面 背景 <路径或链接>  /  #qqm界面 背景 关',
@@ -336,14 +336,14 @@ export class qqmusicAdmin extends (await loadPluginBase()) {
     if (/^(实况|实况照片|动图|motion|live)$/i.test(arg)) {
       Config.mergeConfig('qqmusic', { cardOutputMode: 'motion' })
       await e.reply(
-        '卡片输出已切换为实况照片：列表 / 详情 / 歌词播放器卡以 JPG 内嵌约 3 秒媒体动效。\n需要 Chromium 与支持 libx264 的 FFmpeg；生成失败会自动回退静态图片，部分聊天平台压缩后可能不保留动效。'
+        '卡片输出已切换为实况照片：仅歌词播放器卡以 JPG 内嵌约 3 秒媒体动效，其他卡片始终静态图片。\n需要 Chromium 与支持 libx264 的 FFmpeg；生成失败会自动回退静态图片，部分聊天平台压缩后可能不保留动效。'
       )
       return true
     }
     if (/^(视频|mp4|video)$/i.test(arg)) {
       Config.mergeConfig('qqmusic', { cardOutputMode: 'video' })
       await e.reply(
-        '卡片输出已切换为 MP4 视频：列表 / 详情 / 歌词播放器卡将生成无声 MP4（歌词卡进度条与播放时间同步、媒体动画持续播放、当前歌词逐字高亮）。\n需要 Chromium 与支持 libx264 的 FFmpeg；生成失败会自动回退静态图片。'
+        '卡片输出已切换为 MP4 视频：仅歌词播放器卡生成带音频的整首歌词视频（进度条与播放时间同步、媒体动画持续播放、当前歌词逐字高亮），其他卡片始终静态图片。\n需要 Chromium 与支持 libx264 的 FFmpeg；生成失败会自动回退静态图片。'
       )
       return true
     }

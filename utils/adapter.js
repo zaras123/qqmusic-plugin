@@ -8,7 +8,7 @@
  * @returns {{
  *   id: string,
  *   name: string,
- *   kind: 'icqq' | 'onebot' | 'qqbot' | 'unknown',
+ *   kind: 'icqq' | 'onebot' | 'qqbot' | 'milky' | 'satori' | 'comwechat' | 'opqbot' | 'unknown',
  *   selfId: string|number|undefined,
  *   supportsNativeMusic: boolean,
  *   supportsRecord: boolean,
@@ -31,6 +31,15 @@ export function detectAdapter(e) {
     (lowerName === 'icqq' || lowerName.includes('icqq'))
   ) {
     kind = 'icqq'
+  } else if (lowerName.includes('milky') || lowerId.includes('milky')) {
+    // TRSS Milky 适配器：标准 Milky 协议，和 bridge.adapterOf 的 kind 保持一致
+    kind = 'milky'
+  } else if (lowerName.includes('satori') || lowerId.includes('satori')) {
+    kind = 'satori'
+  } else if (lowerName.includes('comwechat') || lowerName.includes('conwechat')) {
+    kind = 'comwechat'
+  } else if (lowerName.includes('opq')) {
+    kind = 'opqbot'
   } else if (
     lowerName.includes('onebot') ||
     lowerName.includes('napcat') ||

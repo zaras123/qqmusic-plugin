@@ -210,17 +210,28 @@ async function resolvePlay(song, cfg, userKey = '', preferLocal = false) {
   const fallback = cfg.qualityFallback !== false
   try {
     // 点歌按菜单所选渠道取流；解析产生的会话仍允许优先匹配本地。
-    const play = song.local === true && cfg.localLibrary !== false
-      ? await libraryItemPlay(song.libraryId, { userKey })
-      : await songUrlBest(song.songmid, {
-        quality,
-        // External CDNs may reject QQ preflight requests. Validate the real download.
-        probe: !song.external && !isExternalMid(song.songmid),
-        mediaId: song.media_mid || song.songmid,
-        fallback,
-        userKey,
-        local: preferLocal && cfg.localLibrary !== false,
-      })
+    const online = (useLocal = preferLocal && cfg.localLibrary !== false) => songUrlBest(song.songmid, {
+      quality,
+      // External CDNs may reject QQ preflight requests. Validate the real download.
+      probe: !song.external && !isExternalMid(song.songmid),
+      mediaId: song.media_mid || song.songmid,
+      fallback,
+      userKey,
+      local: useLocal,
+    })
+    let play
+    if (song.local === true && cfg.localLibrary !== false) {
+      try {
+        play = await libraryItemPlay(song.libraryId, { userKey })
+      } catch (localError) {
+        // 本地这份被 API 判为试听片段/坏文件（409）→ 用同一 songmid 走在线取链，绝不把片段当全曲发
+        if (localError?.code !== 409 || !song.songmid) throw localError
+        logWarn(`[qqmusic-plugin] 本地音频不可用（${localError.message}），改用在线音源：${song.songmid}`)
+        play = await online(false)
+      }
+    } else {
+      play = await online()
+    }
     return {
       ...play,
       url: play.url || '',
