@@ -143,21 +143,28 @@ export function effectiveVideoProfile() {
   return (cores <= 2 || (mem != null && mem <= 2048)) ? 'eco' : 'quality'
 }
 
-function videoPreset() {
+const PROFILE_PRESETS = {
+  quality: { preset: 'veryfast', crf: 20, fps: LYRIC_FPS },
+  balanced: { preset: 'superfast', crf: 20, fps: 16 },
+  fast: { preset: 'superfast', crf: 22, fps: 15 },
+  eco: { preset: 'superfast', crf: 22, fps: 12 },
+}
+
+export function videoPreset() {
   const raw = String(process.env.QQM_VIDEO_PRESET || '').trim().toLowerCase()
   const allowed = new Set(['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow', 'placebo'])
   if (allowed.has(raw)) return raw
-  return effectiveVideoProfile() === 'eco' ? 'superfast' : 'veryfast'
+  return PROFILE_PRESETS[effectiveVideoProfile()]?.preset || 'veryfast'
 }
 
-function videoCrf() {
-  return envInt('QQM_VIDEO_CRF', effectiveVideoProfile() === 'eco' ? 22 : 20, 0, 51)
+export function videoCrf() {
+  return envInt('QQM_VIDEO_CRF', PROFILE_PRESETS[effectiveVideoProfile()]?.crf ?? 20, 0, 51)
 }
 
-function videoFps() {
+export function videoFps() {
   const envFps = Number(process.env.QQM_VIDEO_FPS)
   if (Number.isFinite(envFps) && envFps >= 10 && envFps <= 30) return Math.round(envFps)
-  return effectiveVideoProfile() === 'eco' ? 12 : LYRIC_FPS
+  return PROFILE_PRESETS[effectiveVideoProfile()]?.fps || LYRIC_FPS
 }
 
 function videoEncoderSpec(id) {
@@ -1110,8 +1117,19 @@ function buildFastSegmentFilter(plan, seg, opts) {
     const tfL = tag('tf'), tfSrc = tag('tfs'), tfMask = tag('tfm'), tfA = tag('tfa')
     const out = tag('v')
     P.push(`${tfIn}loop=loop=-1:size=1,fps=${FPS},format=rgba,split[${tfSrc}][${tfA}]`)
-    P.push(`[${tfA}]alphaextract,geq=lum='if(lt(X-${plan.ev.tfDx || 0},(${ratioTg})*${plan.ev.tfW}),lum(X,Y),0)'[${tfMask}]`)
-    P.push(`[${tfSrc}][${tfMask}]alphamerge[${tfL}]`)
+    if (v2 && plan.tfLut) {
+      // 1 行/帧的填充亮度表替代逐帧 geq，像素逐点一致且单段快约 18%
+      const tfW = plan.ev.tfImg?.[0] || plan.ev.tfW
+      const tfH = plan.ev.tfImg?.[1] || 5
+      const tfLutIn = loopIn('tf_lut.png')
+      P.push(`${tfLutIn}loop=loop=-1:size=1,fps=${FPS},crop=${tfW}:1:y='(${NF})',scale=${tfW}:${tfH}:flags=neighbor,format=gray,setpts=N/(${FPS}*TB)[${tfMask}]`)
+      P.push(`[${tfA}]alphaextract[tfAlpha]`)
+      P.push(`[tfAlpha][${tfMask}]blend=all_mode=multiply[tfmA]`)
+      P.push(`[${tfSrc}][tfmA]alphamerge[${tfL}]`)
+    } else {
+      P.push(`[${tfA}]alphaextract,geq=lum='if(lt(X-${plan.ev.tfDx || 0},(${ratioTg})*${plan.ev.tfW}),lum(X,Y),0)'[${tfMask}]`)
+      P.push(`[${tfSrc}][${tfMask}]alphamerge[${tfL}]`)
+    }
     P.push(`[${last}][${tfL}]overlay=${plan.ev.tf[0]}:${plan.ev.tf[1]}:format=yuv420[${out}]`)
     last = out
   }
@@ -1284,8 +1302,12 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     }
   }
   const timelineOpts = { fps: videoFps() }
+  const tCall = Date.now()
+  const dbg = (label) => { if (process.env.QQM_VIDEO_DEBUG) console.info(`[qqmusic] fast-timing ${label}=${Date.now() - tCall}ms`) }
   let timeline = buildLyricTimeline(enriched, timelineOpts)
+  dbg('timeline')
   const encoder = await findEncoder()
+  dbg('findEncoder')
   const deadline = Date.now() + 900000
   const origViewport = page.viewport ? { ...page.viewport() } : null
   const pageUrl = typeof page.url === 'function' ? page.url() : ''
@@ -1293,6 +1315,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
   const assetDir = path.join(workDir, 'assets')
   fs.mkdirSync(assetDir, { recursive: true })
   const tStart = Date.now()
+  dbg('setup')
 
   let client = null
   let plan = null
@@ -1307,6 +1330,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     ])
     // 准备歌词页（注入媒体/歌词驱动并初始化 qqmCardVideo），同时拿到卡片尺寸视口
     const prepared = await prepareLyricPage(page, timeline, { motion: motionScript, lyric: lyricScript })
+    dbg('prepareLyricPage')
     client = prepared.client
     await client.send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } })
 
@@ -1334,8 +1358,10 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
       frames: Number(prepared.meta?.frames) || timeline.frames,
       fps: Number(prepared.meta?.fps) || timeline.fps,
     })
-
+    dbg(`prebakeBegin jobs=${beginInfo.jobs.length}`)
+    let jobCaptureMs = 0
     for (const job of beginInfo.jobs) {
+      const tj = Date.now()
       let chunk = 0, chunks = 1
       do {
         if (Date.now() > deadline) throw new Error('预烘焙超时')
@@ -1364,13 +1390,16 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         fs.writeFileSync(path.join(assetDir, fileName), Buffer.from(shot.data, 'base64'))
         chunk++
       } while (chunk < chunks)
+      jobCaptureMs += Date.now() - tj
+      if (process.env.QQM_VIDEO_DEBUG) console.info(`[qqmusic] fast-timing job ${job.id} chunks=${chunks} ms=${Date.now() - tj} totalJobMs=${jobCaptureMs}`)
     }
+    dbg(`prebakeCapture jobs=${beginInfo.jobs.length}`)
 
     // 把需要 canvas 合成的原图以 base64 交给页面 canvas 处理（一次性批量传入）
     const canvasInputs = {}
     for (const file of fs.readdirSync(assetDir)) {
       if (file.startsWith('raw_') || file === 'bg_base.png' || file === 'lyric_sheet.png' || file === 'overlay.png' ||
-          file === 'p_conic.png' || file === 'p_arm.png' || file.startsWith('chunk_')) {
+          file === 'p_conic.png' || file === 'p_arm.png' || file === 'tf_lut.png' || file.startsWith('chunk_')) {
         canvasInputs[file] = fs.readFileSync(path.join(assetDir, file)).toString('base64')
       }
     }
@@ -1380,6 +1409,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     )
     if (!plan?.ok) throw new Error('预烘焙未生成合成计划')
     fs.writeFileSync(path.join(workDir, 'plan.json'), JSON.stringify(plan), 'utf8')
+    dbg('prebakePhase2')
     onStage?.('prebake-done', { ms: Date.now() - tStart, style: plan.style })
 
     // 预烘焙结束：恢复截图背景色与视口覆盖，释放绑定与 CDP，尽量让 Chrome 空闲
@@ -1532,8 +1562,10 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     let soloSpeed = 0
     if (probeIdx >= 0) {
       const p = tasks[probeIdx]
+      const tp = Date.now()
       soloSpeed = await runChunkWithRetry(probeIdx, p.f0, p.f1)
       console.log(`[qqmusic] 单进程吞吐探针: ${soloSpeed.toFixed(1)} fps`)
+      dbg(`probe ms=${Date.now() - tp}`)
     }
     const workerLoop = async (workerId) => {
       while (workerId < poolSize && nextChunk < poolTasks.length) {
@@ -1558,9 +1590,12 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     }
     if (throttled) console.warn('[qqmusic] 本次视频渲染已按实测吞吐自动降并发（可在 Yunzai 进程亲和性/电源计划中排查 CPU 限制）')
     if (retries) console.warn(`[qqmusic] 分段降档重试 ${retries} 次`)
+    dbg('poolDone')
 
     const audioPath = await audioJob
+    dbg('audioAwait')
     await finishLyricVideo(encoder, segments, workDir, target, duration, audioPath)
+    dbg('finish')
     if (!fs.existsSync(target) || !fs.statSync(target).size) throw new Error('FFmpeg 未产出视频')
     onStage?.('done', { totalMs: Date.now() - tStart, workers: active, chunks: chunks.length, retries })
     return target

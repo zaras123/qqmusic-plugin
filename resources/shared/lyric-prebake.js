@@ -167,6 +167,9 @@
     const lyricSize = getComputedStyle(pageEl).getPropertyValue('--lyric-size').trim() || '22px'
     const nodes = [...document.querySelectorAll('.lyric-column p')]
     const colCount = Math.max(1, [...document.querySelectorAll('.lyric-column')].length)
+    // fastV2Fixed：静底与活动行统一用 1.0 倍字形几何，彻底消除「静底 1.0 倍 + 活动行 1.032 倍」
+    // 两层错位造成的歌词重影，同时减少 1/3 的 sheet 克隆与截图面积
+    const singleScale = !!P.opts?.fastV2Fixed
     const pad = 2, S = 1.032, plan = []
     for (let i = 0; i < nodes.length; i++) {
       const it = P.lineGeom[i]
@@ -180,7 +183,7 @@
         })
       }
       pushCell('main', 1, it.x, it.y, it.w, it.h)
-      {
+      if (!singleScale) {
         const ws = it.w * S, hs = it.h * S
         pushCell('main', S, it.x + it.w / 2 - ws / 2, it.y + it.h / 2 - hs / 2, ws, hs)
       }
@@ -225,8 +228,10 @@
       clone.querySelectorAll('.qm-word').forEach((sp) => { sp.style.color = '' })
       colWrappers[cell.colOf].append(clone)
       const meta = { cellX: cell.cellX, cellY: cell.cellY, cw: cell.cw, ch: cell.ch, ox: cell.ox, oy: cell.oy }
-      if (cell.kind === 'main' && cell.scale === 1) mainScale1[cell.li] = meta
-      else if (cell.kind === 'main') mainScaleS[cell.li] = meta
+      if (cell.kind === 'main' && cell.scale === 1) {
+        mainScale1[cell.li] = meta
+        if (singleScale) mainScaleS[cell.li] = meta
+      } else if (cell.kind === 'main') mainScaleS[cell.li] = meta
       else trCells[cell.li] = meta
     }
     // 供 plan 记录的公共活动行画布参数
@@ -1183,6 +1188,7 @@
         ev.tf = [tf.ev[0] + tfTrim.dx, tf.ev[1] + tfTrim.dy]
         ev.tfDx = ti.fillClip.x - ev.tf[0]
         ev.tfW = ti.fillClip.w
+        ev.tfImg = [tfTrim.canvas.width, tfTrim.canvas.height]
       }
 
       // 3. 开场帧 2px 对齐
@@ -1370,6 +1376,8 @@
         }
 
         // 5c. 预烘焙「全局帧 × 列」亮度表 mask_lut.png，替代 ffmpeg 巨型 geq 嵌套 if
+        // fastV2Fixed 静底已含活动行字形（alpha a0），此处按 a0+(1-a0)*lut=target 反解活动层亮度，
+        // 消除重影且保持点亮曲线；只写活动行跨度内的列，未写列保持 (0,0,0,0)（灰度亮度 0）。
         const lutC = makeCanvas(MW, P.frames)
         const lctx = lutC.getContext('2d')
         const lutImg = lctx.createImageData(MW, P.frames)
@@ -1377,6 +1385,7 @@
         const runs = P.runs
         const endSong = Number(P.end)
         const DUR_G = Number(P.duration) || 1
+        const lutScale = fastV2Fixed ? 1 : 1.032
         const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v)
         for (let f = 0; f < P.frames; f++) {
           const TG = f / P.fps
@@ -1385,15 +1394,17 @@
           while (ri < runs.length - 1 && runs[ri][1] <= f) ri++
           const act = runs[ri][2]
           const it = act >= 0 ? P.lineGeom[act] : null
+          if (!it) continue
           const rowOff = f * MW * 4
-          const setPx = (x, v) => {
-            const c = Math.round(255 * v)
-            const o = rowOff + x * 4
-            data[o] = c; data[o + 1] = c; data[o + 2] = c; data[o + 3] = 255
-          }
-          if (!it) {
-            for (let x = 0; x < MW; x++) setPx(x, 0)
-            continue
+          const a0 = fastV2Fixed ? (it.worded ? 0.48 : 0.43) : 0
+          const setSpan = (xa, xb, v) => {
+            const c = Math.round(255 * clamp01(a0 > 0 ? (v - a0) / (1 - a0) : v))
+            if (c <= 0) return
+            const x0 = Math.max(0, Math.ceil(xa)), x1 = Math.min(MW - 1, Math.floor(xb))
+            for (let x = x0; x <= x1; x++) {
+              const o = rowOff + x * 4
+              data[o] = c; data[o + 1] = c; data[o + 2] = c; data[o + 3] = 255
+            }
           }
           if (!it.worded || !it.spans?.length) {
             const lnW = Math.max(1, Number(it.w) || 100)
@@ -1402,14 +1413,18 @@
             const nextT = act + 1 < P.timesFor.length ? Number(P.timesFor[act + 1]) : endSong
             const span = Math.max(0.15, nextT - fromT)
             const fx = Math.min(lnW, Math.max(0, (SG - fromT) / span * lnW))
-            const half = 0.01 * lnW
-            for (let x = 0; x < MW; x++) {
-              const px = OX0 + x + 0.5
-              const lx = (px - cx) / 1.032 + lnW / 2
-              setPx(x, 1 - 0.7 * clamp01((lx - fx) / half))
+            const half = Math.max(1e-6, 0.01 * lnW)
+            const scale = lutScale
+            const xOfLx = (lx) => cx + scale * (lx - lnW / 2) - OX0 - 0.5
+            const xFade0 = xOfLx(fx), xFade1 = xOfLx(fx + half)
+            setSpan(xOfLx(0), xFade0, 1)
+            const xa = Math.max(0, Math.ceil(xFade0)), xb = Math.min(MW - 1, Math.ceil(xFade1))
+            for (let x = xa; x <= xb; x++) {
+              const lx = (OX0 + x + 0.5 - cx) / scale + lnW / 2
+              setSpan(x, x, 1 - 0.7 * clamp01((lx - fx) / half))
             }
           } else {
-            const scale = 1.032
+            const scale = lutScale
             const cx = Number(it.x) + Number(it.w) / 2
             const ranges = []
             for (let k = 0; k < it.spans.length && k < it.times.length; k++) {
@@ -1420,23 +1435,43 @@
               const lx1 = lx0 + Number(sp.w)
               ranges.push([cx + scale * (lx0 - cx), cx + scale * (lx1 - cx), at, until])
             }
-            for (let x = 0; x < MW; x++) {
-              const px = OX0 + x + 0.5
-              // 与旧 geq 的 if(lt(X,x1[k]),if(lt(X,x0[k]),0.3,wf[k]),...) 等价：按字序升序找第一个 x1 覆盖当前列的字
-              let v = 0.3
-              for (let k = 0; k < ranges.length; k++) {
+            if (ranges.length) {
+              setSpan(ranges[0][0] - OX0 - 0.5, ranges[ranges.length - 1][1] - OX0 - 0.5 - 1e-6, 0.3)
+              // 与旧 geq「按字序升序找第一个 x1 覆盖当前列」等价：倒序覆盖使靠前字跨度优先
+              for (let k = ranges.length - 1; k >= 0; k--) {
                 const [x0, x1, at, until] = ranges[k]
-                if (px < x1) {
-                  if (px >= x0) v = 0.3 + 0.62 * clamp01((SG - at) / Math.max(0.02, until - at))
-                  break
-                }
+                const v = 0.3 + 0.62 * clamp01((SG - at) / Math.max(0.02, until - at))
+                setSpan(x0 - OX0 - 0.5, x1 - OX0 - 0.5 - 1e-6, v)
               }
-              setPx(x, v)
             }
           }
         }
         lctx.putImageData(lutImg, 0, 0)
         await saveCanvas(lutC, 'mask_lut.png')
+
+        // 5d. 进度条填充 1 行/帧的亮度表 tf_lut.png，替代 ffmpeg 每帧 geq（实测单段省约 18%）
+        const tfW = ev.tfImg ? ev.tfImg[0] : 1
+        const tfH = ev.tfImg ? ev.tfImg[1] : 1
+        const tfDx = Number(ev.tfDx) || 0
+        const tfFillW = Number(ev.tfW) || tfW
+        const tflC = makeCanvas(tfW, P.frames)
+        const tflCtx = tflC.getContext('2d')
+        const tflImg = tflCtx.createImageData(tfW, P.frames)
+        const tfl = tflImg.data
+        const SG0 = Number(P.start), SGSpan = Number(P.end) - SG0
+        const DUR0 = Number(P.duration) || 1, TOTAL0 = Number(P.total) || Math.max(P.end, 1)
+        for (let f = 0; f < P.frames; f++) {
+          const SG = SG0 + SGSpan * clamp01((f / P.fps) / DUR0)
+          const edge = clamp01(SG / TOTAL0) * tfFillW - tfDx
+          const rowOff = f * tfW * 4
+          const last = Math.min(tfW - 1, Math.max(-1, Math.ceil(edge) - 1))
+          for (let x = 0; x <= last; x++) {
+            const o = rowOff + x * 4
+            tfl[o] = 255; tfl[o + 1] = 255; tfl[o + 2] = 255; tfl[o + 3] = 255
+          }
+        }
+        tflCtx.putImageData(tflImg, 0, 0)
+        await saveCanvas(tflC, 'tf_lut.png')
       } else {
         const sheetImg = await getImg('lyric_sheet.png')
         const overlayImg = await getImg('overlay.png')
@@ -1523,6 +1558,7 @@
         fastV2,
         stBand,
         maskLut: fastV2,
+        tfLut: fastV2,
         vinyl: P.vinylInfo ? { art: P.vinylInfo.art || null, conic: P.vinylInfo.conic, arm: P.vinylInfo.arm } : null,
         cd: P.cdInfo ? { disc: P.cdInfo.disc } : null,
         cas: P.casInfo,

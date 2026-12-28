@@ -11,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -413,6 +413,45 @@ assert.equal(skippedIntro.frames, 80)
     assert.deepEqual(audioInputArgs({ file: path.join(dir, 'missing.mp3') }, 3).args, ['-an'])
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+
+// 快管线 v2 去歌词重影（静底与活动行同几何 + 亮度反解）与进度条 1 行 LUT（去 geq）
+{
+  const prebake = fs.readFileSync(path.join(root, 'resources/shared/lyric-prebake.js'), 'utf8')
+  const mv = fs.readFileSync(path.join(runtime, 'utils/motion-video.js'), 'utf8')
+  assert.ok(prebake.includes('const singleScale = !!P.opts?.fastV2Fixed'), 'fastV2Fixed uses single lyric geometry')
+  assert.ok(prebake.includes('lutScale = fastV2Fixed ? 1 : 1.032'), 'LUT scale matches single geometry')
+  assert.ok(prebake.includes('const a0 = fastV2Fixed ?'), 'LUT compensates static base alpha')
+  assert.ok(prebake.includes("await saveCanvas(tflC, 'tf_lut.png')"), 'prebakes progress fill LUT')
+  assert.ok(mv.includes("loopIn('tf_lut.png')"), 'fast filter uses tf_lut instead of geq')
+  const prevProfile = process.env.QQM_VIDEO_PROFILE
+  const keys = ['QQM_VIDEO_PRESET', 'QQM_VIDEO_CRF', 'QQM_VIDEO_FPS']
+  const prevVals = keys.map((k) => process.env[k])
+  for (const k of keys) delete process.env[k]
+  try {
+    process.env.QQM_VIDEO_PROFILE = 'quality'
+    assert.equal(videoPreset(), 'veryfast')
+    assert.equal(videoCrf(), 20)
+    assert.equal(videoFps(), 20)
+    process.env.QQM_VIDEO_PROFILE = 'balanced'
+    assert.equal(videoPreset(), 'superfast')
+    assert.equal(videoFps(), 16)
+    process.env.QQM_VIDEO_PROFILE = 'fast'
+    assert.equal(videoCrf(), 22)
+    assert.equal(videoFps(), 15)
+    process.env.QQM_VIDEO_PROFILE = 'eco'
+    assert.equal(videoPreset(), 'superfast')
+    assert.equal(videoCrf(), 22)
+    assert.equal(videoFps(), 12)
+    process.env.QQM_VIDEO_PROFILE = 'eco'
+    process.env.QQM_VIDEO_FPS = '18'
+    assert.equal(videoFps(), 18, 'explicit FPS overrides profile')
+  } finally {
+    if (prevProfile === undefined) delete process.env.QQM_VIDEO_PROFILE
+    else process.env.QQM_VIDEO_PROFILE = prevProfile
+    keys.forEach((k, i) => (prevVals[i] === undefined ? delete process.env[k] : (process.env[k] = prevVals[i])))
   }
 }
 
