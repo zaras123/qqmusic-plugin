@@ -29,7 +29,8 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 | `QQM_VIDEO_CRF` | `20` | libx264 CRF（0–51），数值越小画质越高、体积/耗时越大。 |
 | `QQM_VIDEO_MEM_RESERVE_MB` | `450` | 自动计算 worker 时给宿主预留的内存 MB。 |
 | `QQM_VIDEO_WORKER_MEM_MB` | `800` | 自动计算 worker 时按每个 worker 估算的内存 MB。 |
-| `QQM_VIDEO_CPUS` | 空 | 仅 Linux 真实大小核机器可选：如 `4-7`，通过 util-linux `taskset` 把 FFmpeg 绑定到指定 CPU；仅在 `cpu_capacity` 确认异构且 `taskset` 可用时生效，否则自动回退为普通启动。 |
+| `QQM_VIDEO_CPUS` | Android 自动 | 手机 CPU 调度兼容：Android 真异构（`cpu_capacity` 证实 max≥min×1.5）且存在 `taskset` 时，自动按容量选大核簇绑定 FFmpeg（不写死 CPU 编号，Termux toybox 自动回退十六进制 mask）；`auto` 可对任意 Linux 真异构机开启，`4-7` 显式指定，`0`/`off` 关闭；普通 x86 Linux / Windows / macOS 原样启动。 |
+| `QQM_VIDEO_NICE` | 自动（Android 异构不降 / 其他 Linux 10） | FFmpeg 调度 nice 值；Android 真异构默认不降 nice，避免 EAS 把渲染线程踢回小核；设为 `0`/`off` 关闭，可填 0–19。 |
 | `QQM_VIDEO_ENCODER` | `auto` | `auto` / `libx264` / 硬件编码器（`h264_nvenc`、`h264_qsv`、`h264_amf`、`h264_videotoolbox`、`h264_vaapi`、`h264_mediacodec`），探测失败回退 libx264。 |
 | `QQM_FAST_LEGACY` | `0` | 设为 `1` 回退旧 `st_*.png` + `geq` 快速渲染管线。 |
 | `QQM_FAST_EXACT_STATE` | `0` | 设为 `1` 恢复逐 run 精确已唱/未唱透明度（画质更高、预烘焙更慢）。 |
