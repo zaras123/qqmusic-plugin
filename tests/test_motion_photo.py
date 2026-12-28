@@ -250,3 +250,15 @@ class FastVideoNoGhostTests(unittest.TestCase):
                 os.environ.pop("QQM_VIDEO_PROFILE", None)
             else:
                 os.environ["QQM_VIDEO_PROFILE"] = old
+
+class MobileCpuAffinityTests(unittest.TestCase):
+    def test_big_core_selection_uses_capacity_not_hardcoded_ids(self):
+        import nonebot_plugin_qqmusic.motion_photo as mp
+
+        ids = list(range(8))
+        sd855 = {0: 248, 1: 248, 2: 248, 3: 248, 4: 700, 5: 700, 6: 700, 7: 1024}
+        self.assertEqual(mp._format_cpu_list([4, 5, 6, 7]), "4-7")
+        self.assertEqual(mp._format_cpu_list([0, 2, 3, 7]), "0,2-3,7")
+        self.assertEqual(mp._format_cpu_list(mp._select_big_cores(ids, sd855)), "4-7")
+        self.assertEqual(mp._select_big_cores(ids, {i: 1024 for i in ids}), [])
+        self.assertEqual(mp._select_big_cores(ids, {**{i: 100 for i in ids}, 7: 1024}), [])

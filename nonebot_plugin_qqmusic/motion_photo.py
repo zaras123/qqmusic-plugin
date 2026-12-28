@@ -101,64 +101,140 @@ def _parse_cpu_list(raw: str) -> list[int]:
     return ids
 
 
+def _format_cpu_list(ids) -> str:
+    """把 CPU ID 列表压成 taskset 可识别的区间串，如 [4,5,6,7] -> "4-7"。"""
+    sorted_ids = sorted({int(c) for c in ids if int(c) >= 0})
+    if not sorted_ids:
+        return ""
+    parts = []
+    start = end = sorted_ids[0]
+    for i in range(1, len(sorted_ids) + 1):
+        if i < len(sorted_ids) and sorted_ids[i] == end + 1:
+            end = sorted_ids[i]
+            continue
+        parts.append(str(start) if start == end else f"{start}-{end}")
+        if i < len(sorted_ids):
+            start = end = sorted_ids[i]
+    return ",".join(parts)
+
+
+def _select_big_cores(ids, capacity_by_id) -> list[int]:
+    """按 cpu_capacity 选大核簇（不写死 CPU 编号）：先取 >= max/1.5，不足 2 核放宽到 >= max/2。"""
+    valid = [int(cid) for cid in ids if int(capacity_by_id.get(cid) or 0) > 0]
+    if not valid:
+        return []
+    caps = [int(capacity_by_id[cid]) for cid in valid]
+    max_cap, min_cap = max(caps), min(caps)
+    if max_cap < min_cap * 1.5:
+        return []
+    big = [cid for cid in valid if int(capacity_by_id[cid]) >= max_cap / 1.5]
+    if len(big) < 2:
+        big = [cid for cid in valid if int(capacity_by_id[cid]) >= max_cap / 2]
+    return sorted(big) if len(big) >= 2 else []
+
+
 def _cpu_topology() -> dict:
-    """Linux CPU 拓扑：只有允许 CPU 的 cpu_capacity 全部可读且 max>=min*1.5 才认定异构大小核。"""
-    result = {"allowed": 0, "ids": [], "capacity_verified": False, "hetero": False}
+    """Linux CPU 拓扑：读取允许 CPU 与 cpu_capacity，识别 Android 真异构并推导大核簇。"""
+    result = {
+        "allowed": 0, "ids": [], "caps": {}, "big_ids": [], "big_list": "",
+        "capacity_verified": False, "hetero": False, "android": False,
+    }
     try:
         if not sys.platform.startswith("linux"):
             return result
+        result["android"] = bool(os.environ.get("ANDROID_ROOT")) or Path("/system/build.prop").exists()
         ids = sorted(os.sched_getaffinity(0))
         result["ids"] = ids
         result["allowed"] = len(ids)
         if not ids:
             return result
-        caps = []
+        caps = {}
         for cid in ids:
             try:
                 v = int(Path(f"/sys/devices/system/cpu/cpu{cid}/cpu_capacity").read_text(encoding="utf-8").strip())
                 if v > 0:
-                    caps.append(v)
+                    caps[cid] = v
             except Exception:  # noqa: BLE001
                 pass
+        result["caps"] = caps
         if len(caps) == len(ids):
             result["capacity_verified"] = True
-            result["hetero"] = max(caps) >= min(caps) * 1.5
+            result["hetero"] = max(caps.values()) >= min(caps.values()) * 1.5
+            if result["hetero"]:
+                result["big_ids"] = _select_big_cores(ids, caps)
+                result["big_list"] = _format_cpu_list(result["big_ids"])
     except Exception:  # noqa: BLE001
         pass
     return result
 
 
-def _resolve_video_cpus() -> str | None:
-    """可选：Linux 真实大小核机器用 QQM_VIDEO_CPUS 指定 FFmpeg 的 taskset CPU 列表。"""
-    raw = str(os.environ.get("QQM_VIDEO_CPUS") or "").strip()
-    if not raw:
-        return None
+_CACHED_TASKSET_MODE = None
 
-    def fail(why: str) -> None:
-        logger.warning("QQM_VIDEO_CPUS=%s 未启用: %s", raw, why)
-        return None
 
+def _taskset_mode():
+    """缓存 taskset 风格：util-linux 用 -c <list>，Termux toybox 只支持十六进制 mask。"""
+    global _CACHED_TASKSET_MODE
+    if _CACHED_TASKSET_MODE is not None:
+        return _CACHED_TASKSET_MODE
+    exe = shutil.which("taskset")
+    if exe:
+        try:
+            probe = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=2, check=False)
+            out = ((probe.stdout or "") + "\n" + (probe.stderr or "")).lower()
+            if probe.returncode == 0 and "util-linux" in out:
+                _CACHED_TASKSET_MODE = "c"
+                return _CACHED_TASKSET_MODE
+            help_out = subprocess.run([exe, "--help"], capture_output=True, text=True, timeout=2, check=False)
+            text = ((help_out.stdout or "") + "\n" + (help_out.stderr or "")).lower()
+            if "mask" in text or "hex" in text:
+                _CACHED_TASKSET_MODE = "mask"
+                return _CACHED_TASKSET_MODE
+        except Exception:  # noqa: BLE001
+            pass
+    _CACHED_TASKSET_MODE = None
+    return None
+
+
+def _cpu_mask_hex(ids) -> str:
+    mask = 0
+    for cid in ids:
+        mask |= 1 << int(cid)
+    return format(mask, "x")
+
+
+def _resolve_video_cpus() -> dict | None:
+    """手机 CPU 调度兼容：Android 真异构自动绑大核簇；QQM_VIDEO_CPUS 可显式覆盖或关闭。"""
     if not sys.platform.startswith("linux"):
-        return fail("仅支持 Linux")
-    want = _parse_cpu_list(raw)
-    if not want:
-        return fail("CPU 列表格式无效")
+        return None
+    raw = str(os.environ.get("QQM_VIDEO_CPUS") or "").strip().lower()
     topo = _cpu_topology()
+    explicit = bool(raw) and raw != "auto"
+    disabled = raw in ("0", "off", "none", "false", "disable", "disabled")
+    def fail(why: str):
+        if explicit:
+            logger.warning("QQM_VIDEO_CPUS=%s 未启用: %s", raw, why)
+        return None
+    if disabled:
+        return None
     if not topo["capacity_verified"] or not topo["hetero"]:
         return fail("未检测到真实大小核 cpu_capacity")
-    if topo["ids"] and any(cid not in topo["ids"] for cid in want):
-        return fail("包含当前进程不可用的 CPU")
-    exe = shutil.which("taskset")
-    if not exe:
-        return fail("未找到 util-linux 版 taskset")
-    try:
-        probe = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=2)
-        out = ((probe.stdout or "") + "\n" + (probe.stderr or "")).lower()
-        if probe.returncode != 0 or "util-linux" not in out:
-            return fail("未找到 util-linux 版 taskset")
-    except Exception:  # noqa: BLE001
-        return fail("未找到 util-linux 版 taskset")
-    return raw
+    if not explicit and not topo["android"]:
+        return None
+    if explicit:
+        want = _parse_cpu_list(raw)
+        if not want:
+            return fail("CPU 列表格式无效")
+        if topo["ids"] and any(cid not in topo["ids"] for cid in want):
+            return fail("包含当前进程不可用的 CPU")
+        ids = want
+    else:
+        ids = topo["big_ids"]
+        if not ids:
+            return None
+    mode = _taskset_mode()
+    if not mode:
+        return fail("未找到支持 -c 或十六进制 mask 的 taskset")
+    return {"cpus": _format_cpu_list(ids), "mask": _cpu_mask_hex(ids), "mode": mode, "auto": not explicit}
 
 
 def _effective_cpu_count() -> int:
@@ -206,6 +282,8 @@ def _plan_fast_workers(frame_count: int) -> dict:
     """低配友好分档：2C/2G 单 ffmpeg 进程、x264 2 线程；按可用内存与帧数再限流。"""
     cores = _effective_cpu_count()
     mem_mb = _available_memory_mb()
+    topo = _cpu_topology()
+    mobile_hetero = topo["android"] and topo["hetero"] and len(topo["big_ids"]) >= 2
     try:
         env_w = float(os.environ.get("QQM_VIDEO_WORKERS") or 0)
     except ValueError:
@@ -224,7 +302,10 @@ def _plan_fast_workers(frame_count: int) -> dict:
     frame_cap = max(1, max(1, int(frame_count)) // 60)
     workers = min(workers, frame_cap, max(1, int(frame_count)))
     reserve_mb = _env_int("QQM_VIDEO_MEM_RESERVE_MB", 450, 0, 65536)
-    worker_mem_mb = _env_int("QQM_VIDEO_WORKER_MEM_MB", 800, 64, 65536)
+    # 手机异构大核簇通常只有 2~4 核，单 ffmpeg 峰值 RSS 约 0.6GB；2G 内存机型按 650MB/worker
+    # 可自动跑 2 并发（实测 K20 Pro 1969MB 下 2 worker + 大核亲和比 1 worker 快约 46%）。
+    default_worker_mem = 650 if mobile_hetero and (mem_mb or 0) >= 1500 else 800
+    worker_mem_mb = _env_int("QQM_VIDEO_WORKER_MEM_MB", default_worker_mem, 64, 65536)
     mem_workers = max(1, int(math.floor((mem_mb - reserve_mb) / worker_mem_mb))) if mem_mb else 1
     if env_workers_set:
         if workers > mem_workers:
@@ -234,9 +315,9 @@ def _plan_fast_workers(frame_count: int) -> dict:
             )
     else:
         workers = max(1, min(workers, mem_workers))
-    # 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
-    # 每个 worker 至少能分到 3 核时，把滤镜线程提高到 4 以内（2 核机型保持 1，避免反向抢线程）。
-    cores_per_worker = cores / max(1, workers)
+    # 手机绑大核时按「大核数 / worker」计算滤镜线程，避免线程过多把任务重新扩散到小核。
+    threads_cores = min(cores, len(topo["big_ids"])) if mobile_hetero else cores
+    cores_per_worker = threads_cores / max(1, workers)
     ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
     try:
         ft_env = int(os.environ.get("QQM_VIDEO_FILTER_THREADS") or 0)
@@ -245,7 +326,6 @@ def _plan_fast_workers(frame_count: int) -> dict:
     ft = ft_env if 1 <= ft_env <= 4 else ft_default
     x264_threads = _env_int("QQM_VIDEO_X264_THREADS", 2, 1, 16)
     return {"workers": workers, "ft": ft, "x264Threads": x264_threads, "cores": cores, "memMb": mem_mb}
-
 
 
 _closing_browsers: set = set()
@@ -471,22 +551,33 @@ def _plan_fast_chunks(frames: int, intro_frames: int = 0, chunk_frames: int = 60
 
 
 def _resolve_nice_level():
-    """Linux/Termux 下给 ffmpeg 降调度优先级，让前台/抢 CPU 的任务优先。"""
+    """Linux/Termux 下给 ffmpeg 降调度优先级；手机真异构默认不降 nice，避免 EAS 把渲染线程踢回小核。"""
     if sys.platform != "linux":
         return None
+    raw = str(os.environ.get("QQM_VIDEO_NICE") or "").strip().lower()
+    if raw in ("0", "off", "none", "false"):
+        return None
+    explicit = int(raw) if raw.isdigit() else None
+    if explicit is not None and explicit > 19:
+        return None
+    if explicit is None and _cpu_topology()["android"]:
+        return None
+    level = 10 if explicit is None else explicit
     try:
-        r = subprocess.run(["nice", "-n", "10", "true"], capture_output=True, timeout=1.5, check=False)
-        return "10" if r.returncode == 0 else None
+        r = subprocess.run(["nice", "-n", str(level), "true"], capture_output=True, timeout=1.5, check=False)
+        return str(level) if r.returncode == 0 else None
     except Exception:  # noqa: BLE001
         return None
 
 
 def _cpu_under_pressure(cores: int) -> bool:
-    """CPU 已被其他任务占满时主动收窄并发，避免多线程互相抢核导致整首失败。"""
+    """CPU 已被其他任务占满时主动收窄并发；Android 异构机 loadavg 常虚高，放宽阈值避免误降单并发。"""
     if sys.platform != "linux":
         return False
     try:
-        return os.getloadavg()[0] > cores * 1.5
+        topo = _cpu_topology()
+        limit = cores * (2.5 if topo["android"] and topo["hetero"] else 1.5)
+        return os.getloadavg()[0] > limit
     except Exception:  # noqa: BLE001
         return False
 
@@ -1576,6 +1667,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             active = 1
         video_cpus = _resolve_video_cpus()
         nice_level = _resolve_nice_level()
+        cpus_label = f"{video_cpus['cpus']}{'(auto)' if video_cpus['auto'] else ''}" if video_cpus else "-"
         default_chunk_frames = max(120, math.ceil(frames / (active if active > 2 else 4)))
         chunk_frames = _env_int("QQM_VIDEO_CHUNK_FRAMES", default_chunk_frames, 60, 3000)
         chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
@@ -1584,13 +1676,17 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             f"chunks={len(chunks)}({chunk_frames}f) ft={tier['ft']} x264Threads={tier['x264Threads']} "
             f"memMb={tier.get('memMb') if tier.get('memMb') is not None else '?'} encoder={video_spec['id']} "
             f"preset={'-' if video_spec.get('hardware') else _video_preset()} crf={_video_crf()} "
-            f"fps={int(plan['fps'])} cpus={video_cpus or '-'} nice={nice_level or '-'}"
+            f"fps={int(plan['fps'])} cpus={cpus_label} nice={nice_level or '-'}"
         )
         seg_paths: list[Path] = []
         seg_tasks: list[asyncio.Task] = []
 
         async def render_segment(seg_args, seg_path: Path, f0: int, f1: int):
-            spawn_args = ["taskset", "-c", video_cpus, encoder, *seg_args] if video_cpus else [encoder, *seg_args]
+            if video_cpus:
+                ts_arg = [video_cpus["mask"]] if video_cpus["mode"] == "mask" else ["-c", video_cpus["cpus"]]
+                spawn_args = ["taskset", *ts_arg, encoder, *seg_args]
+            else:
+                spawn_args = [encoder, *seg_args]
             if nice_level:
                 spawn_args = ["nice", "-n", str(nice_level), *spawn_args]
             proc = await asyncio.create_subprocess_exec(

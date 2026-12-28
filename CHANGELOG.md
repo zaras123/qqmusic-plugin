@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.25
+
+- 手机 CPU 调度兼容：Android 真异构（cpu_capacity 证实 max≥min×1.5）自动按容量选大核簇绑定 FFmpeg，避免 EAS/WALT（sched_boost=0）把渲染线程长期留在小核导致耗时翻数倍；不写死 CPU 编号，util-linux taskset 用 `-c`，Termux toybox 自动回退十六进制 mask。
+- 新增 `QQM_VIDEO_CPUS=auto|4-7|0` 与 `QQM_VIDEO_NICE` 旋钮；Android 异构默认不降 nice，普通 x86 Linux / Windows / macOS 原样启动。
+- 手机并发与线程自适应：Android 异构且可用内存 ≥1500MB 时按 650MB/worker 自动开启 2 并发，滤镜线程按大核数/worker 计算，Android loadavg 阈值放宽避免误降单并发；配套大核选择回归测试与 README 说明。
+
 ## v2.2.24
 
 - 修复歌词视频活动行重影：fast v2 固定透明度档改为静底与活动行统一字形几何并按静底 alpha 反解逐字亮度，不再出现双影/毛边。
