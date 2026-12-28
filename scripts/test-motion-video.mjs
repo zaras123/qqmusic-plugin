@@ -11,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, formatCpuList, selectBigCores, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -453,6 +453,19 @@ assert.equal(skippedIntro.frames, 80)
     else process.env.QQM_VIDEO_PROFILE = prevProfile
     keys.forEach((k, i) => (prevVals[i] === undefined ? delete process.env[k] : (process.env[k] = prevVals[i])))
   }
+}
+
+// 手机 CPU 调度兼容：按 cpu_capacity 动态选大核簇（不写死 4-7），同核 PC 不绑核
+{
+  const ids = [0, 1, 2, 3, 4, 5, 6, 7]
+  const sd855 = { 0: 248, 1: 248, 2: 248, 3: 248, 4: 700, 5: 700, 6: 700, 7: 1024 }
+  assert.equal(formatCpuList([4, 5, 6, 7]), '4-7')
+  assert.equal(formatCpuList([0, 2, 3, 7]), '0,2-3,7')
+  assert.equal(formatCpuList(selectBigCores(ids, sd855)), '4-7', 'big/mid+big cluster derived from capacity')
+  const homogeneous = Object.fromEntries(ids.map((i) => [i, 1024]))
+  assert.deepEqual(selectBigCores(ids, homogeneous), [], 'homogeneous x86 is not bound')
+  const oneBig = { 0: 100, 1: 100, 2: 100, 3: 100, 4: 100, 5: 100, 6: 100, 7: 1024 }
+  assert.deepEqual(selectBigCores(ids, oneBig), [], 'single big core falls back to no affinity')
 }
 
 console.log('PASS card output mode, real-time timeline, word alignment, mood recognition, translations, low-end chunk plan and audio map')
