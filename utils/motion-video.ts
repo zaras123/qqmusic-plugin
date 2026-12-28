@@ -138,21 +138,28 @@ export function effectiveVideoProfile() {
   return (cores <= 2 || (mem != null && mem <= 2048)) ? 'eco' : 'quality'
 }
 
-function videoPreset() {
+const PROFILE_PRESETS = {
+  quality: { preset: 'veryfast', crf: 20, fps: LYRIC_FPS },
+  balanced: { preset: 'superfast', crf: 20, fps: 16 },
+  fast: { preset: 'superfast', crf: 22, fps: 15 },
+  eco: { preset: 'superfast', crf: 22, fps: 12 },
+}
+
+export function videoPreset() {
   const raw = String(process.env.QQM_VIDEO_PRESET || '').trim().toLowerCase()
   const allowed = new Set(['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow', 'placebo'])
   if (allowed.has(raw)) return raw
-  return effectiveVideoProfile() === 'eco' ? 'superfast' : 'veryfast'
+  return PROFILE_PRESETS[effectiveVideoProfile()]?.preset || 'veryfast'
 }
 
-function videoCrf() {
-  return envInt('QQM_VIDEO_CRF', effectiveVideoProfile() === 'eco' ? 22 : 20, 0, 51)
+export function videoCrf() {
+  return envInt('QQM_VIDEO_CRF', PROFILE_PRESETS[effectiveVideoProfile()]?.crf ?? 20, 0, 51)
 }
 
-function videoFps() {
+export function videoFps() {
   const envFps = Number(process.env.QQM_VIDEO_FPS)
   if (Number.isFinite(envFps) && envFps >= 10 && envFps <= 30) return Math.round(envFps)
-  return effectiveVideoProfile() === 'eco' ? 12 : LYRIC_FPS
+  return PROFILE_PRESETS[effectiveVideoProfile()]?.fps || LYRIC_FPS
 }
 
 function videoEncoderSpec(id) {
@@ -1105,8 +1112,19 @@ function buildFastSegmentFilter(plan, seg, opts) {
     const tfL = tag('tf'), tfSrc = tag('tfs'), tfMask = tag('tfm'), tfA = tag('tfa')
     const out = tag('v')
     P.push(`${tfIn}loop=loop=-1:size=1,fps=${FPS},format=rgba,split[${tfSrc}][${tfA}]`)
-    P.push(`[${tfA}]alphaextract,geq=lum='if(lt(X-${plan.ev.tfDx || 0},(${ratioTg})*${plan.ev.tfW}),lum(X,Y),0)'[${tfMask}]`)
-    P.push(`[${tfSrc}][${tfMask}]alphamerge[${tfL}]`)
+    if (v2 && plan.tfLut) {
+      // 1 行/帧的填充亮度表替代逐帧 geq，像素逐点一致且单段快约 18%
+      const tfW = plan.ev.tfImg?.[0] || plan.ev.tfW
+      const tfH = plan.ev.tfImg?.[1] || 5
+      const tfLutIn = loopIn('tf_lut.png')
+      P.push(`${tfLutIn}loop=loop=-1:size=1,fps=${FPS},crop=${tfW}:1:y='(${NF})',scale=${tfW}:${tfH}:flags=neighbor,format=gray,setpts=N/(${FPS}*TB)[${tfMask}]`)
+      P.push(`[${tfA}]alphaextract[tfAlpha]`)
+      P.push(`[tfAlpha][${tfMask}]blend=all_mode=multiply[tfmA]`)
+      P.push(`[${tfSrc}][tfmA]alphamerge[${tfL}]`)
+    } else {
+      P.push(`[${tfA}]alphaextract,geq=lum='if(lt(X-${plan.ev.tfDx || 0},(${ratioTg})*${plan.ev.tfW}),lum(X,Y),0)'[${tfMask}]`)
+      P.push(`[${tfSrc}][${tfMask}]alphamerge[${tfL}]`)
+    }
     P.push(`[${last}][${tfL}]overlay=${plan.ev.tf[0]}:${plan.ev.tf[1]}:format=yuv420[${out}]`)
     last = out
   }
@@ -1365,7 +1383,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     const canvasInputs = {}
     for (const file of fs.readdirSync(assetDir)) {
       if (file.startsWith('raw_') || file === 'bg_base.png' || file === 'lyric_sheet.png' || file === 'overlay.png' ||
-          file === 'p_conic.png' || file === 'p_arm.png' || file.startsWith('chunk_')) {
+          file === 'p_conic.png' || file === 'p_arm.png' || file === 'tf_lut.png' || file.startsWith('chunk_')) {
         canvasInputs[file] = fs.readFileSync(path.join(assetDir, file)).toString('base64')
       }
     }

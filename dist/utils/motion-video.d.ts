@@ -1,6 +1,9 @@
 export declare function availableMemoryMb(): any;
 export declare function findEncoder(): Promise<any>;
 export declare function effectiveVideoProfile(): string;
+export declare function videoPreset(): any;
+export declare function videoCrf(): any;
+export declare function videoFps(): any;
 export declare function videoEncoderOutputArgs(spec: any, crf: any, { threads, lookahead }?: {
     lookahead?: boolean;
     threads?: number;
