@@ -161,3 +161,102 @@ class PlatformFeaturesTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("[网易云音乐]", event.text)
         calls = [c["source"] for c in getattr(self, "feature_calls", []) if c.get("action") == "daily"]
         self.assertEqual(sorted(calls), ["kugou", "netease"])
+
+    async def test_qishui_browse_help_personal_library_and_like(self):
+        self.enable()
+        self.config.update(primaryProvider="qishui", forceMasterAccount=True, publicAccount="owner")
+        calls = []
+        async def fake_request(path, params=None, method="get", user_key="", **kw):
+            calls.append((path, method, dict(params or {}), user_key, kw))
+            if path == "/music-platform":
+                action = params["action"]
+                if action == "favorites":
+                    return {"result":100,"data":{"source":"qishui","kind":"songs","songs":[{"songmid":"qs_123456","songName":"我的喜欢曲","source":"qishui","songid":"123456","interval":180}]}}
+                if action == "recent":
+                    return {"result":100,"data":{"source":"qishui","kind":"songs","songs":[{"songmid":"qs_654321","songName":"最近播放曲","source":"qishui","songid":"654321","interval":180}]}}
+                return {"result":100,"data":{"source":"qishui","kind":"songs","songs":[]}}
+            if path == "/qishui/like":
+                return {"result":100,"data":{"liked":params.get("liked")}}
+            if path == "/qishui/resolve":
+                return {"result":100,"data":{"type":"track","id":"7649216965722589222"}}
+            raise AssertionError(path)
+        with patch.object(self.star._api, "request", AsyncMock(side_effect=fake_request)), \
+             patch.object(self.star, "_reply_card_or_text", AsyncMock(return_value=False)):
+            event = f.FakeEvent("#qqm汽水帮助")
+            await self.star.platform_features(event)
+            self.assertIn("汽水车机登录", event.text)
+            self.assertIn("分享", event.text)
+            event = f.FakeEvent("#qqm汽水喜欢", sender="listener")
+            await self.star.platform_features(event)
+            call = [c for c in calls if c[0] == "/music-platform"][-1]
+            self.assertEqual(call[2]["action"], "favorites")
+            self.assertEqual(call[2]["source"], "qishui")
+            self.assertNotEqual(call[3], "owner")
+            self.assertFalse(call[4].get("shared"))
+            event = f.FakeEvent("#qqm汽水最近播放", sender="listener")
+            await self.star.platform_features(event)
+            call = [c for c in calls if c[0] == "/music-platform"][-1]
+            self.assertEqual(call[2]["action"], "recent")
+            sess_event = f.FakeEvent("#qqm听1", sender="listener")
+            await self.star._session_set(sess_event, {"keyword":"q","data":[{"songmid":"qs_7649216965722589222","source":"qishui"}]})
+            event = f.FakeEvent("#qqm汽水喜欢 1", sender="listener", admin=True)
+            await self.star.platform_features(event)
+            like_call = [c for c in calls if c[0] == "/qishui/like"][-1]
+            self.assertEqual(like_call[1], "post")
+            self.assertEqual(like_call[2]["id"], "7649216965722589222")
+            self.assertTrue(like_call[2]["liked"])
+            before = len([c for c in calls if c[0] == "/qishui/like"])
+            event = f.FakeEvent("#qqm汽水喜欢 1", sender="listener", admin=False)
+            await self.star.platform_features(event)
+            self.assertIn("仅限主人", event.text)
+            self.assertEqual(before, len([c for c in calls if c[0] == "/qishui/like"]))
+            event = f.FakeEvent("#qqm汽水MV 测试")
+            await self.star.platform_features(event)
+            self.assertIn("暂不支持", event.text)
+
+    async def test_qishui_share_links_and_car_login_command(self):
+        self.enable()
+        cmds = importlib.import_module(f"{f.NAME}.features")
+        ref = cmds.external_ref("7.94 复制打开汽水音乐 https://qishui.douyin.com/s/iXH1pkhK/ 快来听")
+        self.assertEqual(ref[:2], ("qishui", "link"))
+        ref = cmds.external_ref("https://music.douyin.com/qishui/share/track?track_id=7649216965722589222&x=1")
+        self.assertEqual(ref[:2], ("qishui", "track"))
+        ref = cmds.external_ref("https://www.qishui.com/share/playlist?playlist_id=7096700219496368135")
+        self.assertEqual(ref[:2], ("qishui", "playlist"))
+        self.assertIsNone(cmds.external_ref("https://www.douyin.com/video/7123456789"))
+        self.assertTrue(cmds.EXTRA_RE.fullmatch("#qqm汽水车机登录"))
+        async def fake_request(path, params=None, method="get", user_key="", **kw):
+            if path == "/qishui/resolve":
+                if "playlist" in str(params.get("url")):
+                    return {"result":100,"data":{"type":"playlist","id":"7096700219496368135"}}
+                return {"result":100,"data":{"type":"track","id":"7649216965722589222","songmid":"qs_7649216965722589222","track":{"name":"如愿","artists":"王菲","album":"如愿","cover":"https://img.test/c.jpg","duration":250000}}}
+            if path == "/qishui/playlist":
+                return {"result":100,"data":{"playlist":{"id":"7096700219496368135","title":"摇滚精选","trackCount":2},"tracks":[{"id":"7649216965722589222","songmid":"qs_7649216965722589222","name":"如愿","artists":"王菲","album":"如愿","duration":250000},{"id":"111","songmid":"qs_111","name":"第二首","artists":"甲","album":"专","duration":180000}]}}
+            raise AssertionError(path)
+        with patch.object(self.star._api, "request", AsyncMock(side_effect=fake_request)), \
+             patch.object(self.star, "_play_song", AsyncMock()) as play, \
+             patch.object(self.star, "_song_list", AsyncMock()) as song_list:
+            event = f.FakeEvent("分享文案 https://qishui.douyin.com/s/iXH1pkhK/")
+            await self.star._external_share(event, cmds.external_ref(event.message_str))
+            play.assert_awaited_once()
+            song = play.await_args.args[1]
+            self.assertEqual(song["songmid"], "qs_7649216965722589222")
+            self.assertEqual(song["source"], "qishui")
+            self.assertEqual(song["singerName"], "王菲")
+            event = f.FakeEvent("分享文案 https://qishui.douyin.com/s/playlistShare/")
+            await self.star._external_share(event, cmds.external_ref(event.message_str))
+            song_list.assert_awaited_once()
+            title, songs = song_list.await_args.args[1], song_list.await_args.args[2]
+            self.assertIn("摇滚精选", title)
+            self.assertEqual(len(songs), 2)
+            self.assertTrue(all(s["songmid"].startswith("qs_") for s in songs))
+        with patch.object(self.star, "_start_provider_qr", AsyncMock()) as start:
+            event = f.FakeEvent("#qqm汽水车机登录", group="", admin=True)
+            await self.star._qishui_car_login(event)
+            start.assert_awaited_once_with(event, "qishui", self.star._user_key(event), car=True)
+        event = f.FakeEvent("#qqm汽水车机登录", group="", admin=False)
+        await self.star._qishui_car_login(event)
+        self.assertIn("管理员", event.text)
+        event = f.FakeEvent("#qqm汽水车机登录", group="g", admin=True)
+        await self.star._qishui_car_login(event)
+        self.assertIn("私聊", event.text)

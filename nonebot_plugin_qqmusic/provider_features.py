@@ -12,10 +12,23 @@ ACTIONS = {"热搜":"hot", "新歌":"new", "日推":"daily", "每日推荐":"dai
            "状态":"status", "登录状态":"status", "登陆状态":"status",
            "登出":"logout", "注销":"logout", "解绑":"logout",
            "刷新":"refresh", "续期":"refresh", "refresh":"refresh",
-           "同步":"sync", "拉取":"sync", "sync":"sync", "推荐听":"select", "听":"select"}
+           "同步":"sync", "拉取":"sync", "sync":"sync", "推荐听":"select", "听":"select",
+           "我的喜欢":"favorites", "喜欢":"like", "取消喜欢":"unlike", "最近播放":"recent"}
 VERBS = "|".join(sorted(ACTIONS, key=len, reverse=True))
 COMMAND = rf"(?i)^#?qqm\s*(?:({PREFIX})\s*)?({VERBS})\s*(.*)$"
 HELP = "点歌 / 播放 / 歌词 / 音质 / 登录 / 状态 / 登出 / 排行榜 / 热搜 / 新歌 / 日推 / 电台 / 推荐歌单 / 歌单 关键词 / 歌单详情 ID / 专辑 关键词 / 专辑详情 ID / 歌手 关键词 / 歌手详情 ID / 我的歌单 UID / 收藏 UID / 评论 关键词或序号 / MV 关键词 / MV播放 序号 / MV下载 序号"
+QISHUI_HELP = "\n".join([
+    "汽水支持：",
+    "· 点歌关键词（或 #qqm源 汽水 设为主音源）",
+    "· 歌单 关键词（搜汽水歌单）→ 歌单详情 ID",
+    "· 歌手详情 歌手ID（热门歌曲）",
+    "· 我的歌单 / 我的喜欢（或收藏）/ 最近播放",
+    "· 电台（场景推荐流）",
+    "· 喜欢 [序号/ID]（不带参数=查看我的喜欢）/ 取消喜欢 序号/ID",
+    "· 车机扫码登录：#qqm汽水车机登录（票证自动续期，个人曲库/写操作需先授权）",
+    "· PC 登录（无损取流 Cookie）：#qqm汽水登录 / 私聊 #qqm汽水ck",
+    "· 直接发汽水分享链接或分享文案可自动解析点歌/歌单",
+])
 
 
 async def query(plugin, event, source, action, arg="", limit=None):
@@ -23,7 +36,7 @@ async def query(plugin, event, source, action, arg="", limit=None):
     params = {"source": source, "action": action, "limit": cap}
     params["id" if action in {"playlist", "album", "artist", "user_playlists", "favorites", "comments", "mv_url", "radio"} else "keyword"] = arg
     result = api.unwrap_data(await plugin._api.request("/music-platform", params, user_key=plugin._user_key(event),
-        shared=action not in {"daily", "radio", "user_playlists", "favorites"}))
+        shared=source != "qishui" and action not in {"daily", "radio", "user_playlists", "favorites", "recent"}))
     if result.get("source") != source:
         raise api.ApiError("API 未返回匹配的音源标记，请更新配套 API")
     return result
@@ -141,9 +154,11 @@ async def command(plugin, event):
             return False
         if not explicit:
             source = selection_session.get("source")
-    if source not in {"netease", "kugou", "bilibili"}:
+    if source not in {"netease", "kugou", "bilibili", "qishui"}:
         return False
-    if source not in {"netease", "kugou"} and source not in plugin._enabled_sources():
+    if source != "qishui" and action in {"like", "unlike", "recent"}:
+        return False
+    if source not in {"netease", "kugou", "qishui"} and source not in plugin._enabled_sources():
         await plugin._reply(event, f"该平台还没加入启用列表：在配置面板的 enabledSources 里勾选{source}后再试。")
         event.stop_event()
         return True
@@ -167,18 +182,39 @@ async def command(plugin, event):
         await plugin._reply(event, LABELS[source] + "尚未接入独立的续期/同步流程，请用 #qqm登录 重新授权；不会操作 QQ 登录态")
         event.stop_event()
         return True
-    if (verb == "歌单" and re.match(r"^(新建|删除|加歌|删歌)", arg)) or (verb == "收藏" and re.match(r"^(歌单|专辑)", arg)):
+    if source != "qishui" and ((verb == "歌单" and re.match(r"^(新建|删除|加歌|删歌)", arg)) or (verb == "收藏" and re.match(r"^(歌单|专辑)", arg))):
         await plugin._reply(event, "当前音源未接入这项账号写操作，不会调用 QQ 写接口；本次入口仅用于读取和播放")
         event.stop_event()
         return True
+    if source == "qishui" and action in {"like", "unlike"} and arg and not event.is_admin():
+        await plugin._reply(event, "汽水喜欢 / 取消喜欢会修改账号曲库，仅限主人操作")
+        event.stop_event()
+        return True
     if action == "help":
-        await plugin._reply(event, LABELS[source] + "：" + ("点歌 / 播放 / MV 关键词 / MV播放 序号 / MV下载 序号" if source == "bilibili" else HELP))
+        help_text = QISHUI_HELP if source == "qishui" else LABELS[source] + "：" + ("点歌 / 播放 / MV 关键词 / MV播放 序号 / MV下载 序号" if source == "bilibili" else HELP)
+        await plugin._reply(event, help_text)
         event.stop_event()
         return True
     if source == "bilibili" and action != "mv":
         await plugin._reply(event, "B站仅接入点歌和 MV；其他音乐查询请切换网易云或酷狗")
         event.stop_event()
         return True
+    if source == "qishui":
+        # 汽水喜欢/取消喜欢（带参数）直接走 API 写接口；不带参数的「喜欢」= 查看我的喜欢
+        if action in {"like", "unlike"} and arg:
+            liked = action == "like"
+            track_id = await resolve_qs_track_id(plugin, event, arg, plugin._user_key(event))
+            await plugin._api.request("/qishui/like", {"id": track_id, "liked": liked}, "post", plugin._user_key(event))
+            await plugin._reply(event, f"{'已喜欢' if liked else '已取消喜欢'}汽水歌曲（ID {track_id}）")
+            event.stop_event()
+            return True
+        if action == "like" and not arg:
+            action = "favorites"
+        allowed = {"playlists", "playlist", "artist", "user_playlists", "favorites", "recent", "radio", "daily", "recommend", "select"}
+        if action not in allowed:
+            await plugin._reply(event, "汽水暂不支持这项浏览（支持：歌单 / 歌单详情 / 歌手详情 / 我的歌单 / 我的喜欢 / 最近播放 / 电台；发 #qqm汽水帮助 看全部用法）")
+            event.stop_event()
+            return True
     try:
         if action == "mv":
             await video_command(plugin, event, source, arg.strip())
@@ -209,7 +245,7 @@ async def command(plugin, event):
                     arg = str(rows[n-1].get("songid") or "")
             data = await query(plugin, event, source, action, arg.strip())
             if data.get("songs"):
-                prefix = "ne_" if source == "netease" else "ku_"
+                prefix = {"netease": "ne_", "kugou": "ku_", "qishui": "qs_"}.get(source, "ku_")
                 if any(s.get("source") != source or not str(s.get("songmid") or "").startswith(prefix) for s in data["songs"]):
                     raise api.ApiError("API 歌曲来源不匹配")
                 songs = [api._normalize_search_item(s, i) for i, s in enumerate(data["songs"])]
@@ -228,6 +264,30 @@ async def command(plugin, event):
         await plugin._reply(event, LABELS[source] + "查询失败" + ("：" + reason if reason else "") + "；请检查配套 API 版本、该音源登录态和参数；不会改用 QQ 接口")
     event.stop_event()
     return True
+
+
+async def resolve_qs_track_id(plugin, event, arg, user_key):
+    """解析「喜欢/取消喜欢」的目标：当前歌单会话序号、qs_ 前缀 ID、纯数字 ID 或汽水分享链接 → 汽水 track id。"""
+    s = str(arg or "").strip()
+    if re.fullmatch(r"[1-9]\d?", s):
+        session = await plugin._session_get(event)
+        n = int(s)
+        rows = (session or {}).get("data") or []
+        item = rows[n - 1] if 1 <= n <= len(rows) else None
+        mid = str((item or {}).get("songmid") or (item or {}).get("mid") or "")
+        if not mid.startswith("qs_"):
+            raise ValueError("序号不在当前汽水歌曲列表中（请先列出汽水歌曲，或直接给 qs_ ID / 链接）")
+        return mid[3:]
+    m_id = re.fullmatch(r"(?:qs_)?(\d{6,30})", s, re.I)
+    if m_id:
+        return m_id.group(1)
+    if re.match(r"^https?://", s, re.I):
+        r = api.unwrap_data(await plugin._api.request("/qishui/resolve", {"url": s}, "get", user_key))
+        if r.get("type") == "playlist":
+            raise ValueError(f"这是汽水歌单链接，不能直接喜欢单曲，请先 #qqm汽水歌单详情 {r.get('id', '')}")
+        if r.get("type") == "track" and r.get("id"):
+            return str(r["id"])
+    raise ValueError("无法识别目标歌曲：请给当前列表序号、qs_ 歌曲 ID 或汽水单曲链接")
 
 
 async def video_command(plugin, event, source, arg):
