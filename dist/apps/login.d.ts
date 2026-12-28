@@ -17,7 +17,11 @@ export declare class qqmusicLogin extends qqmusicLogin_base {
      * 未解锁时静默放行（return false）：这些命令在 1.9 里不存在。
      * 权限在 rule 上标了 master（扫码 = 账号级操作，扫完全站音源就换成那个号）。
      */
+    qishuiCarQrLogin(e: any): Promise<boolean>;
     platformQrLogin(e: any): Promise<boolean>;
+    _platformQrLoginImpl(e: any, opts?: {
+        qishuiCar?: boolean;
+    }): Promise<boolean>;
     /**
      * 2.0：**粘贴凭据**（`#qqm网易ck <cookie>` / `#qqm酷我ck …` / `#qqmappleck <Netscape 全文>`）
      *

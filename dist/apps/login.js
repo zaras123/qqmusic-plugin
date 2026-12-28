@@ -76,6 +76,18 @@ const QR_POLL_MAX_MS = 20000; // 上限跟着 API 的退避上限（已从 60s �
  * 规则里的那条 `reg`（下面的 Rule 定义）与这里**共用同一个实例**，免得两处各编一份。
  */
 const RE_PLATFORM_QR_LOGIN = new RegExp(`^#?(?:qq|QQ)m\\s*(?:(${platformAliasPattern()}))\\s*(?:登录|登陆)$`, 'i');
+/**
+ * 汽水「车机授权」扫码（抖音 OAuth + 票证自动续期，API `/qishui/car/login/*`）
+ * 与 PC Cookie 的 `#qqm汽水登录` 并存：车机票证用于全库搜索、我的喜欢/最近播放、喜欢写操作与歌单管理；
+ * PC Cookie 继续用于汽水无损 / Hi-Res 取流。独立正则，不进 QR_PLATFORMS（保持平台键集合一致断言）。
+ */
+const RE_QISHUI_CAR_QR_LOGIN = /^#?(?:qq|QQ)m\s*汽水(?:音乐)?\s*车机(?:扫码)?(?:登录|登陆)$/;
+const QISHUI_CAR_QR_SPEC = {
+    start: '/qishui/car/login/qrcode',
+    poll: (k) => `/qishui/car/login/status?token=${encodeURIComponent(k)}`,
+    qishui: true,
+    qishuiCar: true,
+};
 /** 退避上限：把不可信的值夹在合理区间里（API 说 30s 也别真睡 30s） */
 function clampPollMs(v) {
     const n = Number(v);
@@ -258,6 +270,14 @@ export class qqmusicLogin extends (await loadPluginBase()) {
             priority: 450,
             rule: [
                 {
+                    // 传 RegExp 对象（不是字符串），保住大小写不敏感的 `i` 标志
+                    // 与 handler 共用同一个已编译实例（以前这里另编一份，等于同一张别名表编两次）
+                    reg: RE_QISHUI_CAR_QR_LOGIN,
+                    fnc: 'qishuiCarQrLogin',
+                    permission: 'master',
+                    authFailMsg: '汽水车机授权仅限主人操作',
+                },
+                {
                     /**
                      * 2.0：外部平台扫码登录 `#qqm网易登录` / `#qqm酷狗登录` / `#qqm汽水登录`
                      *
@@ -265,8 +285,6 @@ export class qqmusicLogin extends (await loadPluginBase()) {
                      * 成员想用自己的账号 → 私聊发粘贴命令（`#qqm<平台>ck <cookie>`，见下面那条规则）。
                      * 未解锁（？？？关着）时 handler 直接 return false —— 1.9 里没有这些命令。
                      */
-                    // 传 RegExp 对象（不是字符串），保住大小写不敏感的 `i` 标志
-                    // 与 handler 共用同一个已编译实例（以前这里另编一份，等于同一张别名表编两次）
                     reg: RE_PLATFORM_QR_LOGIN,
                     fnc: 'platformQrLogin',
                     permission: 'master',
@@ -366,16 +384,23 @@ export class qqmusicLogin extends (await loadPluginBase()) {
      * 未解锁时静默放行（return false）：这些命令在 1.9 里不存在。
      * 权限在 rule 上标了 master（扫码 = 账号级操作，扫完全站音源就换成那个号）。
      */
+    async qishuiCarQrLogin(e) {
+        return this._platformQrLoginImpl(e, { qishuiCar: true });
+    }
     async platformQrLogin(e) {
+        return this._platformQrLoginImpl(e);
+    }
+    async _platformQrLoginImpl(e, opts = {}) {
         // ⚠️ login.js 里**没有** cfg() 方法（song.js 才有）——统一走 Config.getConfig
         const cfg = Config.getConfig('qqmusic') || {};
         if (!cfg.enable) {
             await e.reply('QQ音乐插件当前未启用，请先在 Karin WebUI 打开「启用插件」');
             return true;
         }
+        const carMode = Boolean(opts.qishuiCar);
         const msg = String(e.msg || '').trim();
-        const m = msg.match(RE_PLATFORM_QR_LOGIN);
-        const p = platformOf(m?.[1]);
+        const m = carMode ? null : msg.match(RE_PLATFORM_QR_LOGIN);
+        const p = carMode ? platformOf('qishui') : platformOf(m?.[1]);
         if (!p) {
             await e.reply('没有识别出要登录的平台，请使用 #qqm网易登录 / #qqm酷狗登录 / #qqm汽水登录');
             return true;
@@ -383,7 +408,7 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         // "能不能扫码"从注册表读（QR_PLATFORMS 只放 API 那边的路径）：
         // 加平台却忘了同步这里，症状就是"命令没反应/说没这条通道"
         const qr = platformQrOf(p.id);
-        const spec = QR_PLATFORMS[p.id];
+        const spec = carMode ? QISHUI_CAR_QR_SPEC : QR_PLATFORMS[p.id];
         if (p.id === 'apple') {
             if (e.isGroup || e.group_id) {
                 await e.reply('请私聊 #qqm苹果登录，切勿在群里发送凭据。');
@@ -465,13 +490,20 @@ export class qqmusicLogin extends (await loadPluginBase()) {
             return true;
         // 粘贴入口（不是每家都有）：扫码被上游挡住时的第二条路，与"登录"命令共用注册表
         const ck = platformCookieOf(p.id);
-        await e.reply([
-            `请用「${qr.app}」扫码登录 ${p.label}（${Math.max(1, Math.ceil((deadline - Date.now()) / 60000))} 分钟内有效）`,
-            spec.qishui ? '扫完在手机上确认（汽水上游会限流，机器人会自动放慢轮询，别急）' : '扫完在手机上点一次确认',
-            ck ? `扫码被上游挡住时：私聊发 ${ck.command} ${platformCookieValueHint(p.id)}` : '',
-        ]
-            .filter(Boolean)
-            .join('\n'));
+        await e.reply(carMode
+            ? [
+                `请用「抖音 App」扫码授权汽水车机登录（${Math.max(1, Math.ceil((deadline - Date.now()) / 60000))} 分钟内有效）`,
+                '票证支持自动续期，扫一次长期可用；在手机上确认汽水音乐授权即可',
+            ].join('\n')
+            : [
+                `请用「${qr.app}」扫码登录 ${p.label}（${Math.max(1, Math.ceil((deadline - Date.now()) / 60000))} 分钟内有效）`,
+                spec.qishui
+                    ? '扫码入口：汽水音乐 App → 首页搜索 → 右上角「扫一扫」（若提示链接不认识，换「抖音 App」扫）\n扫完在手机上点「确认登录」；API 端已启用官方安全组件签名，确认后自动写入凭据'
+                    : '扫完在手机上点一次确认',
+                ck ? `扫码被上游挡住时：私聊发 ${ck.command} ${platformCookieValueHint(p.id)}` : '',
+            ]
+                .filter(Boolean)
+                .join('\n'));
         // ② 轮询（只在状态变化时回话）
         let last = '';
         // 节奏以 API 回的 retryAfterMs 为准（限流退避时会变大）；总时长封顶，到点就停
@@ -500,6 +532,7 @@ export class qqmusicLogin extends (await loadPluginBase()) {
             // 凭据落到哪（API 自己算：主人 = 共享那份、别人 = 自己那份），回执里照抄它的话，
             // 别在插件里再猜一遍 —— 猜错的表现是"说全站可用，其实只有自己能用"
             let scopeText = '';
+            let accountInfo = null;
             try {
                 // eslint-disable-next-line no-await-in-loop
                 const body = await request(spec.poll(key), {}, 'get', scopeKey);
@@ -510,6 +543,8 @@ export class qqmusicLogin extends (await loadPluginBase()) {
                 st = String(d.status || '');
                 tip = String(d.tip || d.message || '');
                 scopeText = String(d.scopeText || '');
+                if (d.account && typeof d.account === 'object')
+                    accountInfo = d.account;
                 upstreamFailed = d.failed === true;
                 // 上游限流：API 已经替我们退避了，这里只把节奏跟上 + 提醒一次
                 waitMs = clampPollMs(d.retryAfterMs);
@@ -584,18 +619,26 @@ export class qqmusicLogin extends (await loadPluginBase()) {
             }
             if (st === 'success') {
                 activeLogins.delete(userKey);
-                await e.reply([
-                    `✅ ${p.label} 登录成功${scopeText ? `：凭据已写入${scopeText}` : ''}`,
-                    `换号：再发一次 ${qr.command}${ck ? `；${e.isMaster && scopeText ? '清掉共享那份' : '清掉自己那份'}：${ck.clearCommand}` : ''}`,
-                    e.isMaster && !scopeText ? '提示：当前 API 未声明共享登录能力，这份凭据只写入了你自己的槽位；升级并重启 API 后重发本命令即可写入全站共享' : '',
-                ].join('\n'));
+                await e.reply(carMode
+                    ? [
+                        `✅ 汽水车机授权成功${accountInfo?.nick ? `（${accountInfo.nick}${accountInfo.isVip ? ' · 会员有效' : ''}）` : ''}`,
+                        `票证已保存${scopeText ? `（${scopeText}）` : ''}并自动续期，已可用于全库搜索、我的喜欢、最近播放和喜欢/歌单操作`,
+                        '提示：汽水无损 / Hi-Res 取流仍走 PC Cookie；如需无损可另发 #qqm汽水登录 或私聊 #qqm汽水ck 配置',
+                        '查看状态：/qishui/car/me；登出本通道：API 的 POST /qishui/car/logout',
+                    ].join('\n')
+                    : [
+                        `✅ ${p.label} 登录成功${scopeText ? `：凭据已写入${scopeText}` : ''}`,
+                        `换号：再发一次 ${qr.command}${ck ? `；${e.isMaster && scopeText ? '清掉共享那份' : '清掉自己那份'}：${ck.clearCommand}` : ''}`,
+                        e.isMaster && !scopeText ? '提示：当前 API 未声明共享登录能力，这份凭据只写入了你自己的槽位；升级并重启 API 后重发本命令即可写入全站共享' : '',
+                    ].join('\n'));
                 return true;
             }
             if (st === 'verify') {
                 activeLogins.delete(userKey);
                 await e.reply([
-                    `${p.label} 提示需要安全验证，扫码这条路走不通`,
-                    ck ? `改用粘贴（私聊我）：${ck.command} ${platformCookieValueHint(p.id)}` : '',
+                    `${p.label} 提示需要官方二次安全验证，本次扫码未完成`,
+                    p.id === 'qishui' ? '可改用免二次验证的车机授权：发 #qqm汽水车机登录（抖音 App 扫码）' : '',
+                    ck ? `或粘贴 PC Cookie（私聊我）：${ck.command} ${platformCookieValueHint(p.id)}` : '',
                 ]
                     .filter(Boolean)
                     .join('\n'));

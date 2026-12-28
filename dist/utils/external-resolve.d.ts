@@ -1,5 +1,5 @@
 export declare const EXTERNAL_LIMIT = 30;
-type ExternalPlatform = 'spotify' | 'apple' | 'bilibili';
+type ExternalPlatform = 'spotify' | 'apple' | 'bilibili' | 'qishui';
 type ExternalRef = {
     platform: ExternalPlatform;
     kind: string;
@@ -29,6 +29,7 @@ export declare function externalCandidateToSong(candidate?: Record<string, any>,
     libraryId: any;
     version: any;
     versionLabel: any;
+    payplay: number;
     external: boolean;
     matchedBy: any;
     _detailFetched: boolean;

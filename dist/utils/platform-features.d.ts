@@ -34,6 +34,10 @@ export declare const ACTIONS: {
     sync: string;
     推荐听: string;
     听: string;
+    我的喜欢: string;
+    喜欢: string;
+    取消喜欢: string;
+    最近播放: string;
 };
 export declare const RE_PLATFORM_FEATURES: RegExp;
 export declare function platformQuery(source: any, action: any, arg: any, userKey: any, cfg: any): Promise<any>;
