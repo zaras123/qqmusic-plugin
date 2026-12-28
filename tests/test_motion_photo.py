@@ -116,3 +116,32 @@ class LyricVideoTests(unittest.TestCase):
         cn_pages = list(player_pages({"songName": "晴天", "interval": 120}, "[00:08.00]故事的小黄花"))
         attach_translations(cn_pages, [{"time": 8.0, "text": "The little yellow flower"}])
         self.assertNotIn("trans", cn_pages[0]["columns"][0][0])
+
+class FastVideoNoGhostTests(unittest.TestCase):
+    def test_prebake_and_filter_avoid_lyric_ghost_and_geq(self):
+        import os
+        from pathlib import Path
+        from astrbot_plugin_qqmusic import motion_photo as mp
+
+        shared = Path(mp.__file__).parent / "resources" / "shared" / "lyric-prebake.js"
+        prebake = shared.read_text(encoding="utf-8")
+        src = Path(mp.__file__).read_text(encoding="utf-8")
+        self.assertIn("const singleScale = !!P.opts?.fastV2Fixed", prebake)
+        self.assertIn("lutScale = fastV2Fixed ? 1 : 1.032", prebake)
+        self.assertIn("await saveCanvas(tflC, 'tf_lut.png')", prebake)
+        self.assertIn('loop_in("tf_lut.png")', src)
+        self.assertEqual(mp.PROFILE_PRESETS["quality"], {"preset": "veryfast", "crf": 20, "fps": mp.LYRIC_FPS})
+        self.assertEqual(mp.PROFILE_PRESETS["eco"], {"preset": "superfast", "crf": 22, "fps": 12})
+        old = os.environ.get("QQM_VIDEO_PROFILE")
+        try:
+            os.environ["QQM_VIDEO_PROFILE"] = "fast"
+            self.assertEqual(mp._video_fps(), 15)
+            self.assertEqual(mp._video_crf(), 22)
+            os.environ["QQM_VIDEO_FPS"] = "18"
+            self.assertEqual(mp._video_fps(), 18)
+        finally:
+            os.environ.pop("QQM_VIDEO_FPS", None)
+            if old is None:
+                os.environ.pop("QQM_VIDEO_PROFILE", None)
+            else:
+                os.environ["QQM_VIDEO_PROFILE"] = old
