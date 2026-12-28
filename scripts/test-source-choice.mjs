@@ -24,12 +24,12 @@ const start = entry.indexOf('async function resolvePlay(')
 const end = entry.indexOf('export class qqmusicSong', start)
 assert.ok(start >= 0 && end > start)
 const resolvePlay = vm.compileFunction(entry.slice(start, end) + ';return resolvePlay',
-  ['songUrlBest', 'libraryItemPlay', 'songQuality', 'QUALITY_LABEL', 'isExternalMid'])(
+  ['songUrlBest', 'libraryItemPlay', 'songQuality', 'QUALITY_LABEL', 'isExternalMid', 'logWarn'])(
   api.songUrlBest, api.libraryItemPlay, (await load('utils/source-quality.js')).songQuality, { flac: 'FLAC', '192k': '192K' },
-  (await load('utils/platforms.js')).isExternalMid)
+  (await load('utils/platforms.js')).isExternalMid, () => {})
 const official = { songmid: 'QQSAME001', songname: '同一首歌', source: 'qq', local: false, channelKind: 'official' }
 const local = { ...official, local: true, libraryId: 'lib_selected_variant', quality: '192k', channelKind: 'local' }
-let calls = [], invalidItem = false, passed = 0
+let calls = [], invalidItem = false, previewItem = false, passed = 0
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, cfg.apiBase)
   calls.push(u)
@@ -39,7 +39,12 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/song') return ok({ file: { media_mid: 'QQSAME001', size_flac: 100 } })
   if (u.pathname === '/song/url') {
     res.end(JSON.stringify({ result: 100, data: cfg.apiBase + '/audio', quality: 'flac',
-      local: u.searchParams.get('local') === '1', playChannel: u.searchParams.get('local') === '1' ? 'library' : 'official' }))
+      local: u.searchParams.get('local') === '1', playChannel: u.searchParams.get('local') === '1' ? 'library' : 'official',
+      durationSeconds: 238 }))
+    return
+  }
+  if (u.pathname === '/library/item' && previewItem) {
+    res.end(JSON.stringify({ result: 409, errMsg: '本地这份是试听片段（约 30 秒，原曲 238 秒），已拒绝本地播放', preview: true, seconds: 30, expectedSeconds: 238 }))
     return
   }
   if (u.pathname === '/library/item') return ok({ id: invalidItem ? 'lib_other' : u.searchParams.get('id'),
@@ -85,6 +90,18 @@ try {
       assert.match(play.error, /记录不可用/)
       assert.equal(calls.length, 1)
     } finally { invalidItem = false }
+  })
+  await check('本地是试听片段（API 409）时自动改走在线取链，绝不发片段', async () => {
+    previewItem = true
+    try {
+      const play = await resolvePlay(songs[0], cfg, 'listener')
+      assert.ok(play.url)
+      assert.equal(play.local, false)
+      const urlCall = calls.find(u => u.pathname === '/song/url')
+      assert.ok(urlCall, '必须回退在线取链')
+      assert.equal(urlCall.searchParams.get('local'), '0')
+      assert.equal(play.durationSeconds, 238)
+    } finally { previewItem = false }
   })
   await check('第三方在线条目不被本地文件替换', async () => {
     const play = await resolvePlay({ ...songs[1], songmid: 'bi_fixture', source: 'bilibili', external: true }, cfg, 'listener')

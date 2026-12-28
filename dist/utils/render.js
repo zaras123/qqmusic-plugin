@@ -61,6 +61,20 @@ async function loadKarinRender() {
     }
     return karinRenderCache;
 }
+let karinRenderCountFn;
+/** 宿主已注册的渲染器数量（0 = 还没装 @karinjs/plugin-puppeteer 之类，官方 render 会抛错） */
+async function karinRenderCount() {
+    try {
+        if (karinRenderCountFn === undefined) {
+            const mod = await import('node-karin');
+            karinRenderCountFn = typeof mod.getRenderCount === 'function' ? mod.getRenderCount : null;
+        }
+        return karinRenderCountFn ? Number(karinRenderCountFn()) || 0 : 0;
+    }
+    catch {
+        return 0;
+    }
+}
 function ensureDir(dir) {
     fs.mkdirSync(dir, { recursive: true });
 }
@@ -198,54 +212,48 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
         }
     }
     const bgUrl = bg?.url || '';
-    // 优先直连截图：可控底色/清晰度
+    const vw = card === 'qqmusic-player' ? Math.max(920, Math.min(1760, Number(data.cardWidth) || 920)) : viewportWidthOf(theme, card);
+    // 格式跟着配置走（默认 jpeg：实测同样一张卡 4.98s/9.75MB → 0.56s/1.44MB）
+    // 输出方式：static 静态图片 / motion 实况照片 / video 歌词视频，且只允许影响歌词播放器卡
+    // （qqmusic-player）。列表/详情/解析/状态等一律静态图片——按 card 名直接兜底，
+    // 不依赖 theme.js 的版本（旧 theme.js 叠加增量热更时，详情卡也不会再被渲染成视频/实况）。
+    const outputMode = card === 'qqmusic-player' ? cardOutputModeFor(card, cfg) : 'static';
+    const videoMode = outputMode === 'video';
+    const motionMode = outputMode === 'motion';
+    const format = videoMode || motionMode ? 'jpeg' : imageFormatOf(cfg);
+    const videoFile = videoMode ? makeVideoPath(theme, card) : '';
+    let outFile = '';
     try {
-        const { outFile } = renderHtmlFile(data, card, theme, { bgUrl });
-        const vw = card === 'qqmusic-player' ? Math.max(920, Math.min(1760, Number(data.cardWidth) || 920)) : viewportWidthOf(theme, card);
-        // 格式跟着配置走（默认 jpeg：实测同样一张卡 4.98s/9.75MB → 0.56s/1.44MB）
-        // 输出方式：static 静态图片 / motion 实况照片 / video 歌词视频（播放器带音频，列表详情无声）
-        const outputMode = ['qqmusic-list', 'qqmusic-detail', 'qqmusic-player'].includes(card)
-            ? cardOutputModeFor(card, cfg)
-            : 'static';
-        const videoMode = outputMode === 'video';
-        const motionMode = outputMode === 'motion';
-        const format = videoMode || motionMode ? 'jpeg' : imageFormatOf(cfg);
-        const videoFile = videoMode ? makeVideoPath(theme, card) : '';
-        // 单曲详情卡可配真实音频；没有可用音频时自动退回无声视频。
-        let audio = null;
-        let audioMs = 0;
-        if (videoMode && card === 'qqmusic-detail' && data?.songmid && !data?.videoAudio) {
-            const tAudio = Date.now();
-            try {
-                const { prepareVideoAudio } = await import('./card-audio.js');
-                audio = await prepareVideoAudio({
-                    songmid: data.songmid,
-                    mediaId: data.media_mid,
-                    userKey: String(e?.user_id || ''),
-                    start: 0,
-                    cfg,
-                });
-                if (audio)
-                    data = { ...data, videoAudio: { file: audio.file, start: 0 } };
-            }
-            catch {
-                /* 无声视频兜底 */
-            }
-            audioMs = Date.now() - tAudio;
-        }
-        let buf;
+        ;
+        ({ outFile } = renderHtmlFile(data, card, theme, { bgUrl }));
+    }
+    catch (err) {
+        logWarn(`[qqmusic-plugin] ${card} 模板渲染失败: ${err.message}`);
+        return null;
+    }
+    // 静态卡优先走 Karin 官方渲染（node-karin 的 render 管理器 + 宿主装的
+    // @karinjs/plugin-puppeteer 等渲染器）；没有渲染器或出图失败再走下面的直连截图。
+    if (!videoMode && !motionMode) {
         try {
-            buf = await screenshotDirect(outFile, {
-                viewportWidth: vw,
-                pageBg: pageBgOf(theme),
-                format,
-                motion: motionMode,
-                video: videoMode ? { card, data, target: videoFile, audioMs } : null,
-            });
+            const img = await screenshotViaKarin(outFile, { viewportWidth: vw, format });
+            if (img) {
+                logInfo(`[qqmusic-plugin] ${card} 截图成功 (karin · ${format} · 主题 ${theme.id}${theme.dark ? '·深色' : ''})`);
+                return img;
+            }
         }
-        finally {
-            audio?.release?.();
+        catch (err) {
+            logWarn(`[qqmusic-plugin] karin 渲染失败 (${card}): ${err.message}`);
         }
+    }
+    // 直连 puppeteer：实况照片 / 歌词视频只能走这里；静态卡在官方渲染不可用时兜底。
+    try {
+        const buf = await screenshotDirect(outFile, {
+            viewportWidth: vw,
+            pageBg: pageBgOf(theme),
+            format,
+            motion: motionMode,
+            video: videoMode ? { card, data, target: videoFile } : null,
+        });
         if (videoFile && fs.existsSync(videoFile) && fs.statSync(videoFile).size > 0) {
             const videoSeg = await toSegmentVideo(videoFile, videoTitle(data, card));
             if (videoSeg) {
@@ -271,23 +279,33 @@ export async function renderCard(e, data, card = 'qqmusic-status') {
     catch (err) {
         logWarn(`[qqmusic-plugin] direct 截图失败 (${card}): ${err.message}`);
     }
-    // Karin：交给宿主渲染器（用户在插件市场装的 @karinjs/plugin-puppeteer 等）截图。
-    // 复用同一份已落盘的 HTML，样式与直连路径完全一致。
-    try {
-        const cache = await loadKarinRender();
-        if (cache) {
-            const { outFile } = renderHtmlFile(data, card, theme, { bgUrl });
-            const img = await toSegmentImageFromBase64(await cache.renderHtml(outFile));
-            if (img) {
-                logInfo(`[qqmusic-plugin] ${card} 截图成功 (karin · 主题 ${theme.id}${theme.dark ? '·深色' : ''})`);
-                return img;
-            }
-        }
-    }
-    catch (err) {
-        logWarn(`[qqmusic-plugin] karin 截图失败 (${card}): ${err.message}`);
-    }
     return null;
+}
+/**
+ * Karin 官方渲染器出图：node-karin 的 render 管理器（宿主装了 @karinjs/plugin-puppeteer 等）。
+ * 复用已落盘的 HTML；参数对齐直连路径：视口宽、3x DPR、.page 元素、jpeg 质量、waitUntil load。
+ * 没有注册任何渲染器时返回 null（不抛错），由调用方回落到直连截图。
+ */
+async function screenshotViaKarin(outFile, { viewportWidth = 640, format = 'jpeg', quality = IMAGE_QUALITY } = {}) {
+    const cache = await loadKarinRender();
+    if (!cache || typeof cache.render !== 'function')
+        return null;
+    if ((await karinRenderCount()) <= 0)
+        return null;
+    const type = format === 'png' ? 'png' : 'jpeg';
+    const result = await cache.render({
+        file: outFile,
+        name: 'qqmusic',
+        selector: '.page',
+        type,
+        ...(type === 'jpeg' ? { quality: Math.min(100, Math.max(60, Number(quality) || IMAGE_QUALITY)) } : {}),
+        setViewport: { width: viewportWidth, height: 2200, deviceScaleFactor: 3 },
+        pageGotoParams: { waitUntil: 'load' },
+    });
+    const b64 = Array.isArray(result) ? result[0] : result;
+    if (!b64)
+        return null;
+    return await toSegmentImageFromBase64(b64);
 }
 /**
  * 清掉全部模板编译缓存 + 主题缓存（#qqm界面 重载）
@@ -420,8 +438,8 @@ function browserLaunchOptions() {
 // 同一进程内的视频任务串行执行，避免低内存机器上多个卡片同时启动浏览器/FFmpeg 叠加爆内存。
 let videoQueue = Promise.resolve();
 function withVideoSlot(task) {
-    const next = videoQueue.then(task, task);
-    videoQueue = next.then(() => { }, () => { });
+    const next = videoQueue.then(task, task); // async-ok: videoQueue 恒为 Promise（Promise.resolve() 起，next.then 回填）
+    videoQueue = next.then(() => { }, () => { }); // async-ok: 同上，next 是 .then 的返回值（Promise）
     return next;
 }
 /** 视频 worker 浏览器：主页面加载的同时并行预热，歌词视频开始时直接可用 */

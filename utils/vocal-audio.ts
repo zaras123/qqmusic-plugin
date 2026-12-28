@@ -7,6 +7,7 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { ffmpegBin, ffprobeBin } from './ffmpeg.js'
 
 const run = promisify(execFile)
 const processOptions = { windowsHide: true, timeout: 180000, maxBuffer: 2 * 1024 * 1024 }
@@ -24,7 +25,7 @@ function failure(message, cause) {
 
 async function probeSeconds(file, expected = 0) {
   try {
-    const { stdout } = await run('ffprobe', [
+    const { stdout } = await run(await ffprobeBin(), [
       '-v', 'error', '-select_streams', 'a:0', '-show_entries',
       'stream=duration:format=duration', '-of', 'json', file,
     ], processOptions)
@@ -66,15 +67,16 @@ function isFlacTailError(filePath, error) {
 }
 
 async function runFfmpegStrict(abs, args) {
+  const ffmpeg = await ffmpegBin()
   try {
-    return await run('ffmpeg', args, processOptions)
+    return await run(ffmpeg, args, processOptions)
   } catch (firstError) {
     if (!isFlacTailError(abs, firstError)) throw firstError
     const debugArgs = ['-nostdin', '-hide_banner', '-v', 'debug', '-xerror', '-i', abs,
       '-map', '0:a:0', '-vn', '-f', 'null', '-']
     let debugStderr = ''
     try {
-      await run('ffmpeg', debugArgs, processOptions)
+      await run(ffmpeg, debugArgs, processOptions)
     } catch (debugError) {
       debugStderr = String(debugError?.stderr || '')
     }
@@ -90,7 +92,7 @@ async function runFfmpegStrict(abs, args) {
     try {
       const buf = fs.readFileSync(abs)
       fs.writeFileSync(tmp, buf.subarray(0, buf.length - trim))
-      return await run('ffmpeg', args.map((arg) => (arg === abs ? tmp : arg)), processOptions)
+      return await run(ffmpeg, args.map((arg) => (arg === abs ? tmp : arg)), processOptions)
     } finally {
       try { fs.unlinkSync(tmp) } catch {}
     }

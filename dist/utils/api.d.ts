@@ -200,6 +200,7 @@ export declare function normalizeSearchItem(item: any, idx?: number): {
     cover: any;
     duration: string;
     interval: number;
+    durationSeconds: number;
     payplay: any;
     msgid: any;
     raw: any;
@@ -255,6 +256,7 @@ export declare function libraryItemPlay(id: any, { userKey }?: {
     purl: any;
     quality: any;
     tried: any;
+    durationSeconds: number;
     qualityOptions: any;
     qualityNote: any;
     mediaId: any;
@@ -317,6 +319,7 @@ export declare function songUrl(songmid: any, { type, quality, fallback, mediaId
     purl: any;
     quality: any;
     tried: any;
+    durationSeconds: number;
     qualityOptions: any;
     qualityNote: any;
     mediaId: any;
@@ -439,6 +442,7 @@ export declare function songlistDetail(disstid: any, userKey?: string): Promise<
         cover: any;
         duration: string;
         interval: number;
+        durationSeconds: number;
         payplay: any;
         msgid: any;
         raw: any;
@@ -479,6 +483,7 @@ export declare function recommendFeed(userKey?: string): Promise<{
     cover: any;
     duration: string;
     interval: number;
+    durationSeconds: number;
     payplay: any;
     msgid: any;
     raw: any;

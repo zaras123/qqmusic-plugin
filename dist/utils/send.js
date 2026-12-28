@@ -1146,6 +1146,8 @@ export async function deliverSong(e, song, play, options = {}) {
     let repairState = options.libraryRecovery || null;
     let localRecoveryAttempted = false;
     let downloadedSha = '';
+    // API 明确拒绝下载（401/403，例如 Token 不一致或 IP 被拉黑）时记录原因，catch 里单独提示。
+    let apiRejectReason = '';
     async function takeLocalFallback(badSha256 = '') {
         if (localRecoveryAttempted)
             throw new Error('local recovery already attempted');
@@ -1321,6 +1323,10 @@ export async function deliverSong(e, song, play, options = {}) {
                     ? `${provider.label} 音频下载失败，请检查该音源账号权益、链接有效期和服务器网络，或换音质重试。`
                     : '请检查 QQ 音乐账号权益、链接有效期和服务器网络；账号失效时可 #qqm登录 后重试。';
         const status = /HTTP (\d{3})/.exec(String(err.message || ''))?.[1];
+        if (apiRejectReason) {
+            await e.reply(`音频下载被 API 服务拒绝（HTTP ${status || '403'}）\n这是 API 拒绝了请求，不是音源账号问题。请检查插件的 API Token 是否与 API 端一致，以及 API 的 IP 白名单或自动封禁列表里是否拉黑了机器人 IP。`);
+            return publishMcpDelivery(e, { ok: false, reason: 'download_fail', error: 'api_rejected_http_' + (status || '403'), adapter: adapter.kind });
+        }
         await e.reply(`下载音频失败${status ? `：HTTP ${status}` : ''}\n${hint}`);
         /**
          * 拿原链兜底当语音：**只对明文链有意义**。
@@ -1346,7 +1352,7 @@ export async function deliverSong(e, song, play, options = {}) {
         const prepareOptions = {
             directExt: adapter.kind === 'qqbot' ? QQBOT_DIRECT_AUDIO_EXT : VOCAL_DIRECT_EXT,
             lowQuality: cfg.sendVocal && cfg.disableHighQualityVocal === true,
-            expectedSeconds: Number(repairState?.song?.interval) || Number(song.interval) || Number(song.durationSeconds) || 0,
+            expectedSeconds: Number(repairState?.song?.interval) || Number(song.interval) || Number(song.durationSeconds) || Number(play?.durationSeconds) || 0,
             // File-only delivery validates the original stream without creating an MP3.
             ...(cfg.sendVocal === false && adapter.kind !== 'onebot' ? {
                 directExt: new Set([path.extname(localPath).slice(1).toLowerCase()]), maxBytes: Infinity,

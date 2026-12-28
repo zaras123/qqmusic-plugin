@@ -11,7 +11,7 @@
  * @returns {{
  *   id: string,
  *   name: string,
- *   kind: 'icqq' | 'onebot' | 'qqbot' | 'unknown',
+ *   kind: 'icqq' | 'onebot' | 'qqbot' | 'milky' | 'satori' | 'comwechat' | 'unknown',
  *   selfId: string|number|undefined,
  *   supportsNativeMusic: boolean,
  *   supportsRecord: boolean,
@@ -43,6 +43,13 @@ export function detectAdapter(e) {
     standard === 'oicq'
   ) {
     kind = 'icqq'
+  } else if (standard === 'milky' || protocol === 'milky') {
+    // node-karin AdapterStandard 支持 milky / satori；与 OneBot 分开标注，能力判断保持保守
+    kind = 'milky'
+  } else if (standard === 'satori' || protocol === 'satori') {
+    kind = 'satori'
+  } else if (protocol === 'conwechat' || protocol === 'comwechat') {
+    kind = 'comwechat'
   } else if (
     ['gocq-http', 'napcat', 'llonebot', 'lagrange', 'yogurt'].includes(protocol) ||
     standard === 'onebot11' ||

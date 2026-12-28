@@ -24,6 +24,7 @@ import { logError } from '../utils/log.js';
 import { parseScheduleTime, chorusSegment, pickLyricLines } from '../utils/extras.js';
 import { loadStore, saveStore, updateStore, newId } from '../utils/store.js';
 import { appendSubscription } from '../utils/subscription-state.js';
+import { ffmpegBin, ffprobeBin } from '../utils/ffmpeg.js';
 const execFileAsync = promisify(execFile);
 const RE_PREVIEW = /^#?(?:qq|QQ)m\s*试听(?:\s*(\S.*))?$/;
 const RE_POSTER = /^#?(?:qq|QQ)m\s*海报(?:\s*(\S.*))?$/;
@@ -51,7 +52,7 @@ function ffmpegDetail(err) {
  */
 async function probeDuration(file) {
     try {
-        const r = await execFileAsync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file], { windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024 });
+        const r = await execFileAsync(await ffprobeBin(), ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file], { windowsHide: true, timeout: 20000, maxBuffer: 1024 * 1024 });
         const v = Number(String(r.stdout || '').trim());
         if (v > 0)
             return v;
@@ -60,7 +61,7 @@ async function probeDuration(file) {
         /* ffprobe 不一定随 ffmpeg 一起装了，走下面的土办法 */
     }
     try {
-        await execFileAsync('ffmpeg', ['-i', file, '-f', 'null', '-'], {
+        await execFileAsync(await ffmpegBin(), ['-i', file, '-f', 'null', '-'], {
             windowsHide: true,
             timeout: 20000,
             maxBuffer: 1024 * 1024,
@@ -76,7 +77,7 @@ async function probeDuration(file) {
 }
 /** 用 ffmpeg 截一段重编成紧凑 mp3（语音通道友好；-ss 放 -i 前走关键帧快seek） */
 async function cutAudio(src, out, startSec, durSec) {
-    await execFileAsync('ffmpeg', [
+    await execFileAsync(await ffmpegBin(), [
         '-y',
         '-ss', String(startSec),
         '-i', src,

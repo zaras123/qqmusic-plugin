@@ -468,7 +468,8 @@ function normalizeLocalLibraryItem(item, idx = 0) {
     const source = String(item.source || 'library');
     if (['apple', 'subsonic'].includes(source.toLowerCase()))
         return null;
-    const rawDur = Number(item.interval || item.duration) || 0;
+    // 旧条目的 duration 可能是 0（未验收时长），API 现在会带 expectedSeconds（原曲时长）兜底
+    const rawDur = Number(item.interval || item.duration || item.expectedSeconds) || 0;
     const interval = rawDur > 3600 ? Math.round(rawDur / 1000) : Math.round(rawDur);
     return {
         index: idx + 1,
@@ -492,6 +493,7 @@ function normalizeLocalLibraryItem(item, idx = 0) {
         cover: item.cover || '',
         duration: interval > 0 ? `${String(Math.floor(interval / 60)).padStart(2, '0')}:${String(interval % 60).padStart(2, '0')}` : '',
         interval,
+        durationSeconds: interval,
         payplay: 0,
         msgid: undefined,
         raw: item,
@@ -708,6 +710,7 @@ export function normalizeSearchItem(item, idx = 0) {
         cover,
         duration,
         interval,
+        durationSeconds: Number(raw.durationSeconds || raw.expectedSeconds) || interval,
         payplay: raw.pay?.payplay ?? raw.pay?.pay_play ?? raw.payplay,
         msgid: raw.msgid,
         raw: item,
@@ -757,6 +760,8 @@ function mapSongUrlBody(body, type, realMedia) {
             tried: d.tried || body.tried || undefined, // API 侧音质阶梯的逐档记录
             // 外部平台补充曲带回来的标记：来源与档位要能显示出来（别谎报 FLAC）
             qualityLabel: d.qualityLabel || '',
+            // 原曲完整时长（秒）：交付前用它校验音频完整性，30/45s 试听片段会被拒绝发送
+            durationSeconds: Number(d.durationSeconds ?? body.durationSeconds) || 0,
             qualityOptions: Array.isArray(d.qualityOptions) ? d.qualityOptions : [],
             qualityNote: d.qualityNote || '',
             source: d.source || '',
@@ -799,6 +804,7 @@ export async function libraryItemPlay(id, { userKey = '' } = {}) {
     return mapSongUrlBody({ data: item.fileUrl, local: true, libraryId: item.id,
         source: item.source, quality: item.quality || 'unknown', ext: item.ext,
         playChannel: 'library', channelKind: 'local', matchedSongmid: item.songmid,
+        durationSeconds: Number(item.expectedSeconds || item.duration) || 0,
     }, item.quality || 'unknown', item.songmid);
 }
 /** 单次指定音质 */

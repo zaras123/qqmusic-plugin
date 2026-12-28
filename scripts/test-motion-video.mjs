@@ -46,6 +46,19 @@ assert.equal(cardOutputModeFor('qqmusic-detail', { cardOutputMode: true }), 'sta
 assert.equal(cardOutputModeFor('qqmusic-player', { cardOutputMode: 'video' }), 'video')
 assert.equal(cardOutputModeFor('qqmusic-player', { cardOutputMode: 'motion' }), 'motion')
 assert.equal(cardOutputModeFor('qqmusic-player', { cardOutputMode: 'static' }), 'static')
+// 渲染入口兜底：即使 theme.js 还是旧版（增量热更漏掉 theme.js），详情卡也不会被渲成视频
+{
+  const renderSrc = fs.readFileSync(path.join(runtime, 'utils/render.js'), 'utf8')
+  assert.match(
+    renderSrc,
+    /const outputMode = card === 'qqmusic-player' \? cardOutputModeFor\(card, cfg\) : 'static'/,
+    'render.js must force non-player cards to static by card name'
+  )
+  assert.ok(
+    !renderSrc.includes("card === 'qqmusic-detail' && data?.songmid"),
+    'detail-card video branch must be removed'
+  )
+}
 
 const columns = [
   [

@@ -3,6 +3,7 @@
  * 失败时由 render.js 回退静态图片；需要 Chromium（Puppeteer）与支持 libx264 的 FFmpeg。
  */
 import { pluginPath } from './path.js'
+import { ffmpegCandidates } from './ffmpeg.js'
 import fs from 'node:fs'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -84,14 +85,8 @@ async function filterScriptOptionFor(exe) {
 
 export async function findEncoder() {
   if (cachedEncoder) return cachedEncoder
-  const candidates = []
-  if (process.env.FFMPEG_PATH) candidates.push(process.env.FFMPEG_PATH)
-  // 先试 PATH 里的 ffmpeg 本身：绝大多数环境一次就命中，避免逐个 PATH 目录试错
-  candidates.push('ffmpeg')
-  for (const dir of new Set((process.env.PATH || '').split(path.delimiter))) {
-    if (!path.isAbsolute(dir)) continue
-    candidates.push(path.join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'))
-  }
+  // Karin 官方来源优先：@karinjs/plugin-ffmpeg → .env 的 FFMPEG_PATH → PATH 里的 ffmpeg
+  const candidates = await ffmpegCandidates()
   const seen = new Set()
   for (const exe of candidates) {
     if (seen.has(exe)) continue

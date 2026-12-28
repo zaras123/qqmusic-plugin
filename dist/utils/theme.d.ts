@@ -54,7 +54,7 @@ export declare const IMAGE_QUALITY = 92;
 export declare function imageFormatOf(cfg?: {}): "jpeg" | "png";
 /**
  * 卡片输出方式归一：
- *   static 静态图片 / motion 实况照片（列表、详情、播放器） / video 歌词视频（播放器带音频 MP4，列表详情无声 MP4）
+ *   static 静态图片 / motion 实况照片 / video 歌词视频（仅歌词播放器卡；其他卡片始终静态图片）
  * 兼容旧配置里的布尔值（true = 实况照片）与历史中文值。
  */
 export declare function cardOutputModeOf(cfg?: {}): "motion" | "static" | "video";

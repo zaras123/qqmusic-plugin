@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { getCfg } from './common.js'
 import { deliverSong, downloadAudio, downloadUrlFor, getTempDir } from './send.js'
+import { ffmpegBin } from './ffmpeg.js'
 
 const run = promisify(execFile)
 const labels = new Map([['gateway','AI 翻唱'], ['rvc','AI 翻唱'], ['mimo','AI 歌词演唱'], ['speech','AI 歌词朗读']])
@@ -87,7 +88,7 @@ async function generate(cfg, song, lyrics, resolve, dir, signal) {
     else args.push('-map','0:a:0')
     args.push('-vn','-t',String(duration),'-ar','44100','-ac','2','-map_metadata','-1')
     if (dst === output) args.push('-b:a','192k')
-    await run('ffmpeg',[...args,dst],{signal, windowsHide:true})
+    await run(await ffmpegBin(),[...args,dst],{signal, windowsHide:true})
     if ((await fs.stat(dst)).size < 1024) throw new Problem('片段为空，请检查起点和音频')
   }
   if (cfg.aiSingProvider !== 'rvc') {

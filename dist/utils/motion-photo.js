@@ -1,31 +1,11 @@
 import { pluginPath } from './path.js';
-import { selectVideoEncoder, videoEncoderOutputArgs } from './motion-video.js';
+import { findEncoder, selectVideoEncoder, videoEncoderOutputArgs } from './motion-video.js';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 const run = promisify(execFile);
-let cachedEncoder;
-async function findEncoder() {
-    if (cachedEncoder)
-        return cachedEncoder;
-    // Some environments put a minimal FFmpeg without H.264 first on PATH.
-    for (const dir of new Set((process.env.PATH || '').split(path.delimiter))) {
-        if (!path.isAbsolute(dir))
-            continue;
-        const exe = path.join(dir, process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg');
-        try {
-            const { stdout } = await run(exe, ['-hide_banner', '-encoders'], { windowsHide: true, timeout: 2000 });
-            if (stdout.includes(' libx264 ')) {
-                cachedEncoder = exe;
-                return exe;
-            }
-        }
-        catch { /* try next PATH entry */ }
-    }
-    throw new Error('需要支持 libx264 的 FFmpeg');
-}
 // Motion Photo 1.0: APP1 describes the video appended after the JPEG EOI.
 export function packMotionPhoto(jpg, video) {
     if (jpg.readUInt16BE(0) !== 0xffd8 || jpg.readUInt16BE(jpg.length - 2) !== 0xffd9 ||

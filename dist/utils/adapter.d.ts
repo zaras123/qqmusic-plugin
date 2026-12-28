@@ -10,7 +10,7 @@
  * @returns {{
  *   id: string,
  *   name: string,
- *   kind: 'icqq' | 'onebot' | 'qqbot' | 'unknown',
+ *   kind: 'icqq' | 'onebot' | 'qqbot' | 'milky' | 'satori' | 'comwechat' | 'unknown',
  *   selfId: string|number|undefined,
  *   supportsNativeMusic: boolean,
  *   supportsRecord: boolean,

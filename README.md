@@ -66,6 +66,8 @@ pnpm build
 
 完成后重启 Karin。npm 与 Git 安装选一种即可，避免重复加载。
 
+Karin 分支的渲染与 FFmpeg 走 Karin 官方来源：静态卡片优先用 Karin 插件市场安装的渲染器（如 `@karinjs/plugin-puppeteer`）出图，没有注册渲染器时回落插件自带的 Puppeteer / Chromium；FFmpeg / FFprobe 优先用 `@karinjs/plugin-ffmpeg` 导出的路径，其次 `.env` 的 `FFMPEG_PATH` / `FFPROBE_PATH`，最后才找 PATH。实况照片与歌词视频需要页面级操作，仍用直连 Puppeteer。
+
 [Yunzai / TRSS-Yunzai 分支](https://github.com/zaras123/qqmusic-plugin/tree/main) · [Karin 分支](https://github.com/zaras123/qqmusic-plugin/tree/karin)
 
 ## 配置与开始使用
