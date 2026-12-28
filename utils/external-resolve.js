@@ -17,6 +17,7 @@ const LABELS = {
   spotify: 'Spotify',
   apple: 'Apple Music',
   bilibili: 'B站',
+  qishui: '汽水音乐',
 }
 
 const SPOTIFY_KINDS = new Set(['track', 'album', 'playlist'])
@@ -103,9 +104,34 @@ function bilibiliRefFromUrl(raw) {
   }
 }
 
+/** 汽水音乐链接识别（长链/分享页/短链均交给 API /qishui/resolve 做官方域名内跳转与提取） */
+function qishuiRefFromUrl(raw) {
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    return null
+  }
+  const host = url.hostname.toLowerCase()
+  const isQishuiHost = host === 'qishui.com' || host.endsWith('.qishui.com') || host === 'qishui.douyin.com'
+  const isMusicDouyin =
+    (host === 'music.douyin.com' || host === 'www.douyin.com') && /\/qishui\//i.test(url.pathname)
+  if (!isQishuiHost && !isMusicDouyin) return null
+  // 汽水短链常以 qishui.com / qishui.douyin.com / music.douyin.com/qishui/share 开头
+  const trackId = String(url.searchParams.get('track_id') || '').trim()
+  const plId = String(url.searchParams.get('playlist_id') || '').trim()
+  if (trackId && /^\d+$/.test(trackId)) {
+    return { platform: 'qishui', kind: 'track', id: trackId, url: url.toString() }
+  }
+  if (plId && /^\d+$/.test(plId)) {
+    return { platform: 'qishui', kind: 'playlist', id: plId, url: url.toString() }
+  }
+  return { platform: 'qishui', kind: 'link', id: '', url: url.toString() }
+}
+
 /**
  * Find the first supported external music reference in message text.
- * @returns {{platform:'spotify'|'apple'|'bilibili',kind:string,id:string,url:string}|null}
+ * @returns {{platform:'spotify'|'apple'|'bilibili'|'qishui',kind:string,id:string,url:string}|null}
  */
 export function detectExternalRef(text = '') {
   const source = String(text || '')
@@ -117,7 +143,7 @@ export function detectExternalRef(text = '') {
   const urls = source.match(/https?:\/\/[^\s<>"'`，。；：！？、（）【】《》]+/gi) || []
   for (const raw of urls) {
     const url = cleanUrl(raw)
-    const found = spotifyRefFromUrl(url) || appleRefFromUrl(url) || bilibiliRefFromUrl(url)
+    const found = spotifyRefFromUrl(url) || appleRefFromUrl(url) || bilibiliRefFromUrl(url) || qishuiRefFromUrl(url)
     if (found) return found
   }
   const video = source.match(/\b(BV[1-9A-Za-z]{9,11}|av\d{5,})\b/)
@@ -201,6 +227,7 @@ export function externalCandidateToSong(candidate = {}, metadata = {}, ref = {})
     libraryId: match.libraryId || '',
     version: match.version || '',
     versionLabel: match.versionLabel || '',
+    payplay: Number(match.payplay ?? meta.payplay ?? (match.vip || meta.vip ? 1 : 0)) || 0,
     external: match.external === true || Boolean(match.source && match.source !== 'qq'),
     matchedBy: match.matchedBy || match.matchTried?.[0] || '',
     _detailFetched: true,
@@ -242,6 +269,63 @@ function commonResult(ref, extra = {}) {
 export async function resolveExternalRef(ref, { userKey = '', limit = EXTERNAL_LIMIT, local = true } = {}) {
   if (!ref?.platform || !ref?.url) throw new Error('外部音乐链接无效')
   const safeLimit = Math.min(100, Math.max(1, Math.trunc(Number(limit) || EXTERNAL_LIMIT)))
+
+  if (ref.platform === 'qishui') {
+    // 1) API 侧做短链跳转与分享文案提取（只跟随官方域名，防 SSRF）
+    const rBody = await request('/qishui/resolve', { url: ref.url }, 'get', userKey)
+    const r = rBody?.data || rBody || {}
+    if (r.type === 'playlist' || (ref.kind === 'playlist' && r.id)) {
+      const pid = String(r.id || ref.id || '')
+      const plBody = await request('/qishui/playlist', { id: pid, all: 1 }, 'get', userKey)
+      const plData = plBody?.data || plBody || {}
+      const rows = Array.isArray(plData.tracks) ? plData.tracks : []
+      const songs = rows.map((t) => externalCandidateToSong({
+        ...t,
+        songmid: t.songmid || `qs_${t.id}`,
+        songid: t.id,
+        songName: t.name || t.songName || '',
+        singerName: t.artists || t.singerName || '',
+        albumName: t.album || t.albumName || '',
+        source: 'qishui',
+        external: true,
+      }, {}, ref)).filter(Boolean).slice(0, safeLimit * 2)
+      const playlist = plData.playlist || {}
+      return commonResult({ ...ref, kind: 'playlist' }, {
+        kind: 'playlist',
+        id: pid,
+        songs,
+        matched: songs.length,
+        total: Number(playlist.trackCount || rows.length || songs.length),
+        truncated: rows.length > songs.length,
+        title: playlist.title || '',
+        cover: playlist.cover || '',
+      })
+    }
+    const tid = String(r.id || ref.id || '')
+    if (!tid) throw new Error('API 未从汽水链接中解析出歌曲或歌单 ID')
+    const t = r.track || {}
+    const candidate = {
+      songmid: r.songmid || `qs_${tid}`,
+      songid: tid,
+      songName: t.name || t.songName || `汽水歌曲 ${tid}`,
+      singerName: t.artists || t.artist || t.singerName || '汽水音乐',
+      albumName: t.album || t.albumName || '',
+      cover: t.cover || '',
+      duration: t.duration || 0,
+      payplay: t.vip || t.payplay ? 1 : 0,
+      source: 'qishui',
+      external: true,
+    }
+    const song = externalCandidateToSong(candidate, candidate, { ...ref, kind: 'track', id: tid })
+    return commonResult({ ...ref, kind: 'track' }, {
+      kind: 'track',
+      id: tid,
+      songs: song ? [song] : [],
+      matched: song ? 1 : 0,
+      total: 1,
+      title: song?.songName || '',
+    })
+  }
 
   if (ref.platform === 'bilibili') {
     const body = await request(

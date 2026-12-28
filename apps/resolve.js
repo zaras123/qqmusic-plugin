@@ -194,7 +194,7 @@ export class qqmusicResolve extends (await loadPluginBase()) {
       rule: [
         {
           // 尽量只匹配 QQ 音乐相关，避免全量 .* 抢其它命令
-          reg: '^(?!#?\\s*(?:qqm|qms|QQ状态)).*?(?:y\\.qq\\.com|c6\\.y\\.qq\\.com|i\\.y\\.qq\\.com|qqmusic|QQ音乐|100497308|music\\.lua|structmsg|songmid|sdkshare_music|open\\.spotify\\.com|spotify:(track|album|playlist):|music\\.apple\\.com|itunes\\.apple\\.com)',
+          reg: '^(?!#?\\s*(?:qqm|qms|QQ状态)).*?(?:y\\.qq\\.com|c6\\.y\\.qq\\.com|i\\.y\\.qq\\.com|qqmusic|QQ音乐|100497308|music\\.lua|structmsg|songmid|sdkshare_music|open\\.spotify\\.com|spotify:(track|album|playlist):|music\\.apple\\.com|itunes\\.apple\\.com|qishui\\.com|qishui\\.douyin\\.com|music\\.douyin\\.com/qishui)',
           fnc: 'resolve',
           log: false,
         },
@@ -268,13 +268,15 @@ export class qqmusicResolve extends (await loadPluginBase()) {
             await e.reply(`${label}链接未匹配到可用音源${reason}`)
             return true
           }
-          if (ref.kind !== 'track') {
+          // 用 API 解析后的 kind（汽水分享短链可能是 track 也可能是 playlist，ref 初值只有 link）
+          const resolvedKind = result.kind || ref.kind
+          if (resolvedKind !== 'track') {
             const kindLabel =
-              ref.kind === 'playlist'
+              resolvedKind === 'playlist'
                 ? '歌单'
-                : ref.kind === 'album'
+                : resolvedKind === 'album'
                   ? '专辑'
-                  : ref.kind === 'video'
+                  : resolvedKind === 'video'
                     ? '视频'
                     : '链接'
             const title =
@@ -284,7 +286,7 @@ export class qqmusicResolve extends (await loadPluginBase()) {
               `${label}${kindLabel}`
             const scope = e.group_id || e.user_id
             await setSession(scope, {
-              type: ref.kind,
+              type: resolvedKind,
               preferLocal: true,
               data: result.songs,
               user_id: e.user_id,

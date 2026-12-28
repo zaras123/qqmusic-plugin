@@ -195,11 +195,11 @@ export const PLATFORMS = Object.freeze([
     short: '汽水',
     color: '#00e0c6',
     quality: '256k',
-    // 凭据能力：扫码（API `/qishui/login/qrcode`，抖音 App 扫）+ 粘贴（`POST /qishui/cookies`）
-    //   上游风控（error_code 2046）时不时把扫码这条路掐掉，所以粘贴入口**必须有**
+    // 凭据能力：扫码（API `/qishui/login/qrcode`，后端用无头 Chrome + 官方 bdms 签名）+ 粘贴（`POST /qishui/cookies`）
+    //   上游二次验证（error_code 2046）仍可能出现，所以粘贴入口与车机登录都必须保留
     auth: {
       mode: 'qr',
-      qr: { app: '抖音 App（或汽水音乐）' },
+      qr: { app: '汽水音乐 App' },
       cookie: {
         where: 'PC 客户端或浏览器里复制 qishui.com 的整串 cookie（扫码被风控挡住时走这条）',
         keys: 'sessionid',
