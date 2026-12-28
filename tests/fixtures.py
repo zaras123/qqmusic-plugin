@@ -73,7 +73,8 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             fh.setnchannels(1)
             fh.setsampwidth(2)
             fh.setframerate(8000)
-            fh.writeframes(b"\x00\x00" * 4000)
+            # 180s 静音 wav：与假接口里的 interval=180 对齐（交付前会按原曲时长校验音频完整性）
+            fh.writeframes(b"\x00\x00" * 4000 * 360)
         self.media = wav.getvalue()
         def qr(color):
             output = BytesIO()

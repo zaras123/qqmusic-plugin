@@ -11,17 +11,17 @@ FakeEvent, main = f.FakeEvent, f.main
 
 class CardVideoModelTests(unittest.TestCase):
     def test_video_mode_only_for_animated_cards(self):
-        for kind in ("qqmusic-detail", "qqmusic-player"):
-            for mode in ("video", "mp4", "VIDEO", "motion", "live", True):
-                self.assertTrue(render.video_enabled(kind, {"cardOutputMode": mode}), (kind, mode))
-            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": "static"}))
-            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": False}))
-            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": "video", "renderEngine": "pillow"}))
-        # 点歌列表/解析卡不生成视频（video 档回落静态图）
+        # 只有歌词播放器卡可以出视频；详情/列表/解析/帮助一律静态图（video 档也不生成视频）
         for mode in ("video", "mp4", "VIDEO", "motion", "live", True):
+            self.assertTrue(render.video_enabled("qqmusic-player", {"cardOutputMode": mode}), mode)
             self.assertFalse(render.video_enabled("list", {"cardOutputMode": mode}), mode)
             self.assertFalse(render.video_enabled("qqmusic-list", {"cardOutputMode": mode}), mode)
             self.assertFalse(render.video_enabled("qqmusic-detail", {"cardOutputMode": mode}), mode)
+            self.assertFalse(render.video_enabled("qqmusic-parse", {"cardOutputMode": mode}), mode)
+        for kind in ("qqmusic-detail", "qqmusic-player"):
+            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": "static"}))
+            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": False}))
+            self.assertFalse(render.video_enabled(kind, {"cardOutputMode": "video", "renderEngine": "pillow"}))
         self.assertFalse(render.video_enabled("help", {"cardOutputMode": "video"}))
         self.assertEqual(render.card_video_mode("qqmusic-player", {"cardOutputMode": "video"}), "video")
 

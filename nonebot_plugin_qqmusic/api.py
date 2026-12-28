@@ -424,7 +424,8 @@ def _normalize_local_item(item, idx=0):
     source = str(item.get("source") or "library")
     if source.lower() in {"apple", "subsonic"}:
         return None
-    raw_dur = float(item.get("interval") or item.get("duration") or 0)
+    # 旧条目 duration 可能是 0（未验收时长），API 现在会带 expectedSeconds（原曲时长）兜底
+    raw_dur = float(item.get("interval") or item.get("duration") or item.get("expectedSeconds") or 0)
     interval = int(round(raw_dur / 1000)) if raw_dur > 3600 else int(round(raw_dur))
     duration = f"{interval // 60:02d}:{interval % 60:02d}" if interval > 0 else ""
     songmid = item.get("songmid") or item.get("mid") or library_id
@@ -437,7 +438,7 @@ def _normalize_local_item(item, idx=0):
         "singerName": item.get("artist") or item.get("singerName") or item.get("singername") or "",
         "albumName": item.get("album") or item.get("albumName") or item.get("albumname") or "",
         "albummid": item.get("albummid") or "", "cover": item.get("cover") or "",
-        "duration": duration, "interval": interval, "payplay": 0, "raw": item,
+        "duration": duration, "interval": interval, "durationSeconds": interval, "payplay": 0, "raw": item,
     }
 
 
@@ -607,6 +608,7 @@ def _normalize_search_item(item: dict, idx: int = 0) -> dict | None:
         "cover": cover,
         "duration": duration,
         "interval": interval,
+        "durationSeconds": int(raw.get("durationSeconds") or raw.get("expectedSeconds") or 0) or interval,
         "payplay": payplay,
         "msgid": raw.get("msgid"),
         "raw": item,
@@ -650,8 +652,10 @@ def _map_song_url_body(body: dict, type_: str, real_media: str) -> dict:
         url = data.get("url") or ""
 
     if url:
+        d = data if isinstance(data, dict) else {}
         return {
             "url": url,
+            "durationSeconds": int(d.get("durationSeconds") or body.get("durationSeconds") or 0),
             "relayUrl": data.get("relayUrl") or body.get("relayUrl") or "",
             "file": body.get("file")
             or (data.get("file") if isinstance(data, dict) else None),
@@ -735,11 +739,18 @@ async def song_url_best(
     library_id: str = "",
 ) -> dict:
     if library_id and _cfg().get("localLibrary", True):
-        local = unwrap_data(await request("/library/item", {"id": library_id}, user_key=user_key, shared=True))
+        try:
+            local = unwrap_data(await request("/library/item", {"id": library_id}, user_key=user_key, shared=True))
+        except ApiError as local_error:
+            # 本地这份被 API 判为试听片段/坏文件（409）→ 用同一 songmid 走在线取链，绝不把片段当全曲发
+            if local_error.code != 409 or not songmid or str(songmid).startswith("lib_"):
+                raise
+            local = {}
         url = local.get("fileUrl") if local.get("id") == library_id else ""
         if url:
             return {**local, "url": url, "quality": local.get("quality") or "本地",
-                    "libraryId": library_id, "local": True}
+                    "libraryId": library_id, "local": True,
+                    "durationSeconds": int(local.get("expectedSeconds") or local.get("duration") or 0)}
         if not songmid or str(songmid).startswith("lib_"):
             raise ApiError("本地曲库未返回可用音频")
     # The enhanced API reports the achieved quality after its own fallback
