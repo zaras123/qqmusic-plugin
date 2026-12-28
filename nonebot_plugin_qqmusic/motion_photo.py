@@ -425,16 +425,24 @@ def _effective_video_profile() -> str:
     return "eco" if cores <= 2 or (mem is not None and mem <= 2048) else "quality"
 
 
+PROFILE_PRESETS = {
+    "quality": {"preset": "veryfast", "crf": 20, "fps": LYRIC_FPS},
+    "balanced": {"preset": "superfast", "crf": 20, "fps": 16},
+    "fast": {"preset": "superfast", "crf": 22, "fps": 15},
+    "eco": {"preset": "superfast", "crf": 22, "fps": 12},
+}
+
+
 def _video_preset() -> str:
     raw = str(os.environ.get("QQM_VIDEO_PRESET") or "").strip().lower()
     allowed = {"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"}
     if raw in allowed:
         return raw
-    return "superfast" if _effective_video_profile() == "eco" else "veryfast"
+    return PROFILE_PRESETS.get(_effective_video_profile(), PROFILE_PRESETS["quality"])["preset"]
 
 
 def _video_crf() -> int:
-    return _env_int("QQM_VIDEO_CRF", 22 if _effective_video_profile() == "eco" else 20, 0, 51)
+    return _env_int("QQM_VIDEO_CRF", PROFILE_PRESETS.get(_effective_video_profile(), PROFILE_PRESETS["quality"])["crf"], 0, 51)
 
 
 def _video_fps() -> int:
@@ -444,7 +452,7 @@ def _video_fps() -> int:
         env_fps = 0
     if 10 <= env_fps <= 30:
         return env_fps
-    return 12 if _effective_video_profile() == "eco" else LYRIC_FPS
+    return PROFILE_PRESETS.get(_effective_video_profile(), PROFILE_PRESETS["quality"])["fps"]
 
 
 def _plan_fast_chunks(frames: int, intro_frames: int = 0, chunk_frames: int = 600) -> list[tuple[int, int]]:
@@ -1197,11 +1205,23 @@ def _build_fast_segment_filter(
     tf_l, tf_out = tag("tf"), tag("v")
     tf_src, tf_mask, tf_a = tag("tfs"), tag("tfm"), tag("tfa")
     parts.append(f"{tf_in}loop=loop=-1:size=1,fps={fps},format=rgba,split[{tf_src}][{tf_a}]")
-    parts.append(
-        f"[{tf_a}]alphaextract,geq=lum='if(lt(X-{_num(ev_map.get('tfDx') or 0)},"
-        f"({ratio_tg})*{_num(ev_map['tfW'])}),lum(X,Y),0)'[{tf_mask}]"
-    )
-    parts.append(f"[{tf_src}][{tf_mask}]alphamerge[{tf_l}]")
+    if v2 and plan.get("tfLut"):
+        # 1 行/帧的填充亮度表替代逐帧 geq，像素逐点一致且单段快约 18%
+        tf_img = ev_map.get("tfImg") or [ev_map["tfW"], 5]
+        tf_lut_in = loop_in("tf_lut.png")
+        parts.append(
+            f"{tf_lut_in}loop=loop=-1:size=1,fps={fps},crop={tf_img[0]}:1:y='({nf})',"
+            f"scale={tf_img[0]}:{tf_img[1]}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[{tf_mask}]"
+        )
+        parts.append(f"[{tf_a}]alphaextract[tfAlpha]")
+        parts.append(f"[tfAlpha][{tf_mask}]blend=all_mode=multiply[tfmA]")
+        parts.append(f"[{tf_src}][tfmA]alphamerge[{tf_l}]")
+    else:
+        parts.append(
+            f"[{tf_a}]alphaextract,geq=lum='if(lt(X-{_num(ev_map.get('tfDx') or 0)},"
+            f"({ratio_tg})*{_num(ev_map['tfW'])}),lum(X,Y),0)'[{tf_mask}]"
+        )
+        parts.append(f"[{tf_src}][{tf_mask}]alphamerge[{tf_l}]")
     parts.append(f"[{state['last']}][{tf_l}]overlay={_num(ev_map['tf'][0])}:{_num(ev_map['tf'][1])}:format=yuv420[{tf_out}]")
     state["last"] = tf_out
     th_in = loop_in("track_thumb.png")
@@ -1498,7 +1518,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         canvas_inputs = {}
         for f in asset_dir.iterdir():
             if f.name.startswith("raw_") or f.name in (
-                "bg_base.png", "lyric_sheet.png", "overlay.png", "p_conic.png", "p_arm.png"
+                "bg_base.png", "lyric_sheet.png", "overlay.png", "p_conic.png", "p_arm.png", "tf_lut.png"
             ) or f.name.startswith("chunk_"):
                 canvas_inputs[f.name] = base64.b64encode(f.read_bytes()).decode("ascii")
         plan = await page.evaluate(

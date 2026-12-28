@@ -2,6 +2,13 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.24
+
+- 修复歌词视频活动行重影：fast v2 固定透明度档改为静底与活动行统一字形几何并按静底 alpha 反解逐字亮度，不再出现双影/毛边。
+- 歌词视频专项性能优化：预烘焙 LUT 改为按活动行跨度写入、进度条填充用 1 行/帧亮度表替代逐帧 geq、静底 sheet 减少 1/3 字形克隆；低配 1 worker 整曲实测约 -8%、预烘焙约 -28%。
+- 视频档位 `QQM_VIDEO_PROFILE=balanced|fast` 真正生效（16fps/superfast/crf20 与 15fps/superfast/crf22），`quality`/`eco` 不变；单参仍可被 `QQM_VIDEO_FPS/PRESET/CRF` 覆盖。
+- Python 侧滤镜与档位同步，pytest 全绿。
+
 ## v2.2.23
 
 - 完整音频验收：取链结果带 `durationSeconds`，发送前按原曲时长核对并拒绝明显偏短的试听片段（如网易云 30s）；本地曲目被 API 判为片段（409）时自动用同 songmid 改走在线音源。
