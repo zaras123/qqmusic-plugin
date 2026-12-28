@@ -40,7 +40,7 @@ MEDIA = {
 SHARE = re.compile(
     r"(?:y\.qq\.com|qqmusic://|QQ音乐|100497308|music\.lua|structmsg|songmid=|"
     r"sdkshare_music|playsong\.html|open\.spotify\.com|spotify:(?:track|album|playlist):|"
-    r"music\.apple\.com|itunes\.apple\.com)", re.I
+    r"music\.apple\.com|itunes\.apple\.com|qishui\.com|qishui\.douyin\.com|(?:music|www)\.douyin\.com/qishui)", re.I
 )
 STRUCTURED = {"json", "xml", "share", "music", "ark", "markdown"}
 

@@ -43,6 +43,18 @@ def external_ref(text):
                     track = parse_qs(u.query).get("i", [""])[0]
                     query = urlencode({"i": track}) if re.fullmatch(r"[1-9]\d{0,18}", track) else ""
                     return "apple", "track" if query or path[2] == "song" else "album", u._replace(netloc="music.apple.com", query=query, fragment="").geturl()
+            host = (u.hostname or "").lower()
+            if host == "qishui.com" or host.endswith(".qishui.com") or host == "qishui.douyin.com" or (
+                host in ("music.douyin.com", "www.douyin.com") and re.search(r"/qishui/", u.path, re.I)
+            ):
+                qs = parse_qs(u.query)
+                tid = (qs.get("track_id") or [""])[0].strip()
+                plid = (qs.get("playlist_id") or [""])[0].strip()
+                if re.fullmatch(r"\d+", tid):
+                    return "qishui", "track", u.geturl()
+                if re.fullmatch(r"\d+", plid):
+                    return "qishui", "playlist", u.geturl()
+                return "qishui", "link", u.geturl()
         except ValueError:
             continue
     return None
@@ -55,7 +67,7 @@ WRITE_NAMES = (
 )
 EXTRA_RE = re.compile(
     rf"^#?qqm\s*(?:{TICKET}|(?:平台状态|音源状态|平台(?!任务)|海报|试听|界面|主题|ui|默认点歌|补充曲|"
-    r"一起听|订阅列表|订阅|退订|定时列表|定时|取消定时|听歌榜|听歌状态|官方时长|听歌|"
+    r"汽水(?:音乐)?\s*车机(?:扫码)?(?:登录|登陆)|一起听|订阅列表|订阅|退订|定时列表|定时|取消定时|听歌榜|听歌状态|官方时长|听歌|"
     rf"勋章|成就进度|账号操作|登录帮助|{WRITE_NAMES})(?:\s*[\s\S]*)|"
     rf"(?!(?:{PREFIX})\s*音质)(?:{PREFIX})(?:点歌|播放|歌词|状态|登录|登陆|清ck|ck|cookie|\s)[\s\S]*|(?:{PREFIX}))$",
     re.I,
@@ -178,6 +190,57 @@ def write_request(command, arg):
 class FeatureCommands:
     async def _external_share(self, event, ref):
         provider, kind, url = ref
+        if provider == "qishui":
+            user_key = self._user_key(event)
+            r = api.unwrap_data(await self._api.request("/qishui/resolve", {"url": url}, "get", user_key, shared=True))
+            rtype = str(r.get("type") or kind or "")
+            if rtype == "playlist" or (kind == "playlist" and r.get("id")):
+                pid = str(r.get("id") or "")
+                pl = api.unwrap_data(await self._api.request("/qishui/playlist", {"id": pid, "all": 1}, "get", user_key, shared=True))
+                rows = pl.get("tracks") or []
+                songs = []
+                for i, t in enumerate(rows):
+                    if not isinstance(t, dict):
+                        continue
+                    norm = api._normalize_search_item({
+                        **t,
+                        "songmid": t.get("songmid") or f"qs_{t.get('id', '')}",
+                        "songid": t.get("id") or t.get("songid") or 0,
+                        "songName": t.get("name") or t.get("songName") or "",
+                        "singerName": t.get("artists") or t.get("singerName") or "",
+                        "albumName": t.get("album") or t.get("albumName") or "",
+                        "source": "qishui",
+                        "external": True,
+                    }, i)
+                    if norm and norm.get("songmid"):
+                        songs.append(norm)
+                songs = songs[:50]
+                if not songs:
+                    return await self._reply(event, "已识别分享链接，但未匹配到可播放歌曲。")
+                playlist = pl.get("playlist") or {}
+                title = playlist.get("title") or "汽水歌单"
+                await self._song_list(event, f"{title} · 已匹配 {len(songs)} 首", songs)
+                return
+            tid = str(r.get("id") or "")
+            if not tid:
+                return await self._reply(event, "已识别分享链接，但未匹配到可播放歌曲。")
+            t = r.get("track") or {}
+            norm = api._normalize_search_item({
+                **t,
+                "songmid": r.get("songmid") or t.get("songmid") or f"qs_{tid}",
+                "songid": tid,
+                "songName": t.get("name") or t.get("songName") or f"汽水歌曲 {tid}",
+                "singerName": t.get("artists") or t.get("artist") or t.get("singerName") or "汽水音乐",
+                "albumName": t.get("album") or t.get("albumName") or "",
+                "cover": t.get("cover") or "",
+                "source": "qishui",
+                "external": True,
+                "payplay": 1 if (t.get("vip") or t.get("payplay")) else 0,
+            }, 0)
+            if not norm or not norm.get("songmid"):
+                return await self._reply(event, "已识别分享链接，但未匹配到可播放歌曲。")
+            await self._play_song(event, norm, "分享解析")
+            return
         route = f"/resolve/{provider}" + (f"/{kind}" if kind != "track" else "")
         body = api.unwrap_data(await self._api.request(route, {
             "url": url, "local": int(self._cfg().get("localLibrary", True)),
@@ -209,7 +272,9 @@ class FeatureCommands:
             return
         text = re.sub(r"^#?qqm\s*", "", event.message_str.strip(), flags=re.I)
         try:
-            if re.fullmatch(TICKET, text, re.S):
+            if re.fullmatch(r"汽水(?:音乐)?\s*车机(?:扫码)?(?:登录|登陆)", text):
+                await self._qishui_car_login(event)
+            elif re.fullmatch(TICKET, text, re.S):
                 await self._ticket(event, text)
             elif (match := re.fullmatch(rf"({WRITE_NAMES})(?:\s+([\s\S]*))?", text)):
                 await self._account_write(event, match[1], match[2] or "")
@@ -372,7 +437,7 @@ class FeatureCommands:
         uid = self._user_key(event)
         if not event.is_private_chat():
             return await self._reply(event, "凭据和扫码仅在私聊使用。")
-        if source not in {"netease", "kugou"} and source not in self._enabled_sources():
+        if source not in {"netease", "kugou", "qishui"} and source not in self._enabled_sources():
             return await self._reply(event, "此音源未启用或不在启用列表：请在配置面板的 enabledSources 里勾选它。QQ 音乐请使用 #qqm登录。")
         if source == "apple" and verb in ("登录", "登陆"):
             status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=uid))
@@ -421,16 +486,33 @@ class FeatureCommands:
             self._log_warn(f"外部平台凭据操作失败（{type(exc).__name__}）")
             await self._reply(event, "扫码接口未返回可用二维码，请检查后端。")
 
-    async def _start_provider_qr(self, event, source, uid):
+    async def _qishui_car_login(self, event):
+        uid = self._user_key(event)
+        if not event.is_private_chat():
+            return await self._reply(event, "凭据和扫码仅在私聊使用。")
+        if not event.is_admin():
+            return await self._reply(event, "扫码登录仅限管理员。")
+        try:
+            await self._start_provider_qr(event, "qishui", uid, car=True)
+        except api.ApiError as exc:
+            if exc.code in (403, 429):
+                return await self._reply(event, "扫码受限，请检查 API 权限、在官方客户端完成验证或稍后重试。")
+            await self._reply(event, "获取二维码失败，请检查后端。")
+        except Exception as exc:
+            self._log_warn(f"汽水车机扫码失败（{type(exc).__name__}）")
+            await self._reply(event, "扫码接口未返回可用二维码，请检查后端。")
+
+    async def _start_provider_qr(self, event, source, uid, car=False):
         # 同一账号只允许一个发码/轮询任务，旧请求返回后不再投递。
-        record = {"platform": source}
+        record = {"platform": "qishui-car" if car else source}
         self._register_task(uid, record)
         started = time.monotonic()
         try:
             # 管理员 + API 支持共享登录 → 不传 userKey，让 API 写进「全站共享」那份（data/<平台>.json）；
             # 成员/老 API 仍写自己那份。任务与轮询状态始终按本人 uid 记录。
             scope_uid = await api.login_scope_user_key(uid, event.is_admin())
-            data = api.unwrap_data(await self._api.request(f"/{source}/login/qrcode", user_key=scope_uid))
+            start_path = "/qishui/car/login/qrcode" if car else f"/{source}/login/qrcode"
+            data = api.unwrap_data(await self._api.request(start_path, user_key=scope_uid))
             image = next((data[k] for k in ("img", "qrcode", "qrcodeBase64", "qrimg", "base64") if data.get(k)), "")
             key = next((data[k] for k in ("token", "qrcodeID", "key", "qrcode_key", "unikey") if data.get(k)), "")
             if not image or not key:
@@ -446,32 +528,42 @@ class FeatureCommands:
             if not remaining and data.get("expireAt"):
                 expiry = float(data["expireAt"])
                 remaining = (expiry / 1000 if expiry > 1e12 else expiry) - time.time()
-            deadline = started + (min(300, remaining or 240) if source == "qishui" else 180)
-            if source == "qishui":
-                await self._reply(event, "请用抖音 App 扫码，在手机上确认登录。")
+            deadline = started + (min(300, remaining or 240) if (source == "qishui" or car) else 180)
+            minutes = max(1, int(((remaining or (300 if car else 240)) + 59) // 60))
+            if car:
+                await self._reply(event, "\n".join([
+                    f"请用「抖音 App」扫码授权汽水车机登录（{minutes} 分钟内有效）",
+                    "票证支持自动续期，扫一次长期可用；在手机上确认汽水音乐授权即可",
+                ]))
+            elif source == "qishui":
+                await self._reply(event, "\n".join([
+                    f"请用「汽水音乐 App」扫码登录 汽水（{minutes} 分钟内有效）",
+                    "扫码入口：汽水音乐 App → 首页搜索 → 右上角「扫一扫」（若提示链接不认识，换「抖音 App」扫）",
+                    "扫完在手机上点「确认登录」；API 端已启用官方安全组件签名，确认后自动写入凭据",
+                ]))
             if not record.get("stopped"):
-                record["task"] = self._run_login_task(self._poll_provider(event, source, uid, record, key, deadline, scope_uid))
+                record["task"] = self._run_login_task(self._poll_provider(event, source, uid, record, key, deadline, scope_uid, car=car))
         finally:
             if "task" not in record:
                 self._pop_task_if_current(uid, record)
 
-    async def _poll_provider(self, event, source, uid, record, key, deadline, scope_uid=None):
+    async def _poll_provider(self, event, source, uid, record, key, deadline, scope_uid=None, car=False):
         soda = source == "qishui"
         api_user_key = uid if scope_uid is None else scope_uid
-        path = "/qishui/login/status" if soda else f"/{source}/login/qrcode/check"
-        delay, failures, warned, scanned = (5 if soda else 3), 0, False, False
+        path = "/qishui/car/login/status" if car else ("/qishui/login/status" if soda else f"/{source}/login/qrcode/check")
+        delay, failures, warned, scanned = (2 if car else 5 if soda else 3), 0, False, False
         try:
             while not record.get("stopped") and time.monotonic() < deadline:
                 await asyncio.sleep(min(delay, max(0, deadline - time.monotonic())))
                 if time.monotonic() >= deadline:
                     break
                 try:
-                    body = await self._api.request(path, {"token" if soda else "key": key}, user_key=api_user_key)
+                    body = await self._api.request(path, {"token" if (soda or car) else "key": key}, user_key=api_user_key)
                     failures = 0
                 except api.ApiError as exc:
                     if exc.code == 410:
                         break
-                    if soda and exc.code in (502, 503, 504) and failures < 3:
+                    if (soda or car) and exc.code in (502, 503, 504) and failures < 3:
                         failures += 1
                         delay = max(delay, 5 * failures)
                         continue
@@ -479,15 +571,33 @@ class FeatureCommands:
                 status = api.unwrap_data(body)
                 state = str(status.get("status") or status.get("code") or "").lower()
                 if status.get("needVerify") or state == "verify_required":
+                    if soda:
+                        return await self._reply(event, "\n".join([
+                            "汽水 提示需要官方二次安全验证，本次扫码未完成",
+                            "可改用免二次验证的车机授权：发 #qqm汽水车机登录（抖音 App 扫码）",
+                            "或粘贴 PC Cookie（私聊我）：#qqm汽水ck <cookie>",
+                        ]))
                     return await self._reply(event, "请先在官方客户端完成安全验证，再重新扫码。")
                 if state in ("expired", "expire", "800"):
                     break
                 if status.get("failed") or state in ("failed", "fail", "cancelled", "canceled", "cancel", "rejected", "refused", "invalid"):
-                    return await self._reply(event, "扫码已取消或被拒绝，请重新获取二维码。")
+                    msg = str(status.get("message") or status.get("tip") or "")
+                    return await self._reply(event, "扫码已取消或被拒绝，请重新获取二维码。" if not msg else f"扫码未完成：{msg}")
                 # 汽水可能先返回 success，稍后才有登录凭据；以 API 落盘确认为准。
-                if status.get("loggedIn") is True or (not soda and status.get("loggedIn") is not False
+                if status.get("loggedIn") is True or (not soda and not car and status.get("loggedIn") is not False
                         and (status.get("success") is True or state in ("803", "success"))):
                     scope_text = str(status.get("scopeText") or "")
+                    if car:
+                        account = status.get("account") if isinstance(status.get("account"), dict) else {}
+                        nick = str(account.get("nick") or "")
+                        vip = " · 会员有效" if account.get("isVip") else ""
+                        who = f"（{nick}{vip}）" if nick else ""
+                        return await self._reply(event, "\n".join([
+                            f"✅ 汽水车机授权成功{who}",
+                            f"票证已保存{('（' + scope_text + '）') if scope_text else ''}并自动续期，已可用于全库搜索、我的喜欢、最近播放和喜欢/歌单操作",
+                            "提示：汽水无损 / Hi-Res 取流仍走 PC Cookie；如需无损可另发 #qqm汽水登录 或私聊 #qqm汽水ck 配置",
+                            "查看状态：/qishui/car/me；登出本通道：API 的 POST /qishui/car/logout",
+                        ]))
                     return await self._reply(event, f"{PLATFORMS[source][0]}扫码成功" + (f"：凭据已写入{scope_text}" if scope_text else ""))
                 delay = max(2, min(20, float(status.get("retryAfterMs") or (5000 if soda else 3000)) / 1000))
                 if status.get("rateLimited") and not warned:

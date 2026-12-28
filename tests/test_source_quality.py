@@ -63,7 +63,9 @@ class SourceQualityTests(unittest.IsolatedAsyncioTestCase):
                    f.main.qqapi.ApiError("temporary", code=502),
                    {"status": "scanned", "rateLimited": True, "retryAfterMs": 16000},
                    {"status": "success", "loggedIn": False}, {"status": "success", "loggedIn": True}]
-        with patch.object(self.star._api, "request", AsyncMock(side_effect=replies)) as request, \
+        request = AsyncMock(side_effect=replies)
+        with patch.object(self.star._api, "request", request), \
+                patch.object(f.main.qqapi, "request", request), \
                 patch.object(f.features.asyncio, "sleep", AsyncMock()) as sleep:
             await self.star._start_provider_qr(event, "qishui", "uid")
             await self.star._active_logins["uid"]["task"]
