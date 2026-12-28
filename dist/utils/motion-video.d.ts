@@ -38,8 +38,38 @@ export declare function audioInputArgs(audio: any, duration: any, videoMap?: str
     args: any[];
     duration: any;
 };
+/** 把 CPU ID 列表压成 taskset 可识别的区间串，如 [4,5,6,7] -> "4-7"。 */
+export declare function formatCpuList(ids: any): string;
+/**
+ * 从 cpu_capacity 选出大核簇（不写死任何 CPU 编号）：
+ * 先取 capacity >= max/1.5 的核（可同时覆盖中核+大核，如 SD855 的 4-7）；
+ * 若不足 2 核则放宽到 max/2；仍不足 2 核则不启用亲和性，避免把 ffmpeg 饿死在单核。
+ */
+export declare function selectBigCores(ids: any, capacityById: any): any;
+/** Linux CPU 拓扑：读取允许 CPU 列表与 cpu_capacity，识别 Android 真异构并推导大核簇。 */
+export declare function cpuTopology(): {
+    allowed: number;
+    ids: any[];
+    caps: {};
+    bigIds: any[];
+    bigList: string;
+    capacityVerified: boolean;
+    hetero: boolean;
+    android: boolean;
+};
 /** 有效 CPU 核数：考虑进程亲和性与 Docker/cgroup v2 配额（容器/Win 亲和性下 os.cpus() 往往是宿主机核数）。 */
 export declare function effectiveCpuCount(): number;
+/**
+ * 手机 CPU 调度兼容：Android 真异构（cpu_capacity 证实 max>=min*1.5）自动把 FFmpeg 绑到大核簇，
+ * 避免 EAS/WALT（sched_boost=0、schedtune boost 0）把线程长期丢到小核导致渲染翻数倍。
+ * - QQM_VIDEO_CPUS 未设：仅 Android 自动绑大核；普通 x86 Linux / Windows / macOS 原样 spawn。
+ * - QQM_VIDEO_CPUS=auto：任意 Linux 真异构机器自动绑大核；=0/off/none 关闭自动绑定。
+ * - QQM_VIDEO_CPUS=4-7：显式覆盖（仍要求 Linux 真异构 + taskset 可用）。
+ * 所有条件不满足时安静回退（显式设置才打 warn），绝不写死 CPU 编号。
+ */
+export declare function resolveVideoCpus(): any;
+/** Linux/Termux 下给 ffmpeg 降调度优先级；手机真异构默认不降 nice，避免 EAS 把渲染线程踢回小核。 */
+export declare function resolveNiceLevel(): any;
 /** 分段计划：开场段单独隔离，其余按固定步长切块，保证连续且完整覆盖 [0, frames)。 */
 export declare function planFastChunks(frames: any, introFrames?: number, chunkFrames?: number): {
     f0: number;

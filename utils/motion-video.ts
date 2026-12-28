@@ -684,15 +684,46 @@ function windowsAffinityCount() {
   return cachedWinAffinity
 }
 
-/** Linux CPU 拓扑：读取允许 CPU 列表；只有全部 CPU 的 cpu_capacity 可读时才认定异构大小核。 */
-function cpuTopology() {
-  const result = { allowed: 0, ids: [], capacityVerified: false, hetero: false }
+/** 把 CPU ID 列表压成 taskset 可识别的区间串，如 [4,5,6,7] -> "4-7"。 */
+export function formatCpuList(ids) {
+  const sorted = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n >= 0))].sort((a, b) => a - b)
+  if (!sorted.length) return ''
+  const parts = []
+  let start = sorted[0], end = sorted[0]
+  for (let i = 1; i <= sorted.length; i++) {
+    if (i < sorted.length && sorted[i] === end + 1) { end = sorted[i]; continue }
+    parts.push(start === end ? `${start}` : `${start}-${end}`)
+    if (i < sorted.length) { start = end = sorted[i] }
+  }
+  return parts.join(',')
+}
+
+/**
+ * 从 cpu_capacity 选出大核簇（不写死任何 CPU 编号）：
+ * 先取 capacity >= max/1.5 的核（可同时覆盖中核+大核，如 SD855 的 4-7）；
+ * 若不足 2 核则放宽到 max/2；仍不足 2 核则不启用亲和性，避免把 ffmpeg 饿死在单核。
+ */
+export function selectBigCores(ids, capacityById) {
+  const valid = ids.filter((id) => Number(capacityById[id]) > 0)
+  if (!valid.length) return []
+  const maxCap = Math.max(...valid.map((id) => Number(capacityById[id])))
+  const minCap = Math.min(...valid.map((id) => Number(capacityById[id])))
+  if (maxCap < minCap * 1.5) return []
+  let big = valid.filter((id) => Number(capacityById[id]) >= maxCap / 1.5)
+  if (big.length < 2) big = valid.filter((id) => Number(capacityById[id]) >= maxCap / 2)
+  return big.length >= 2 ? big.sort((a, b) => a - b) : []
+}
+
+/** Linux CPU 拓扑：读取允许 CPU 列表与 cpu_capacity，识别 Android 真异构并推导大核簇。 */
+export function cpuTopology() {
+  const result = { allowed: 0, ids: [], caps: {}, bigIds: [], bigList: '', capacityVerified: false, hetero: false, android: false }
   try {
     if (process.platform === 'win32') {
       result.allowed = windowsAffinityCount()
       return result
     }
     if (process.platform !== 'linux') return result
+    result.android = Boolean(process.env.ANDROID_ROOT) || fs.existsSync('/system/build.prop')
     let ids = []
     try {
       const status = fs.readFileSync('/proc/self/status', 'utf8')
@@ -702,19 +733,45 @@ function cpuTopology() {
     result.allowed = ids.length
     result.ids = ids
     if (!ids.length) return result
-    const caps = []
+    const caps = {}
     for (const id of ids) {
       try {
         const v = Number(fs.readFileSync(`/sys/devices/system/cpu/cpu${id}/cpu_capacity`, 'utf8').trim())
-        if (v > 0) caps.push(v)
+        if (v > 0) caps[id] = v
       } catch { /* ignore */ }
     }
-    if (caps.length === ids.length) {
+    result.caps = caps
+    if (Object.keys(caps).length === ids.length) {
       result.capacityVerified = true
-      result.hetero = Math.max(...caps) >= Math.min(...caps) * 1.5
+      result.hetero = Math.max(...Object.values(caps)) >= Math.min(...Object.values(caps)) * 1.5
+      if (result.hetero) {
+        result.bigIds = selectBigCores(ids, caps)
+        result.bigList = formatCpuList(result.bigIds)
+      }
     }
   } catch { /* ignore */ }
   return result
+}
+
+/** 缓存 taskset 风格：util-linux 用 -c <list>，Termux toybox 只支持十六进制 mask。 */
+let cachedTasksetMode = undefined
+export function tasksetMode() {
+  if (cachedTasksetMode !== undefined) return cachedTasksetMode
+  try {
+    const v = spawnSync('taskset', ['--version'], { encoding: 'utf8', timeout: 2000, windowsHide: true })
+    const out = `${v.stdout || ''}\n${v.stderr || ''}`.toLowerCase()
+    if (v.status === 0 && out.includes('util-linux')) return (cachedTasksetMode = 'c')
+    const h = spawnSync('taskset', ['--help'], { encoding: 'utf8', timeout: 2000, windowsHide: true })
+    const help = `${h.stdout || ''}\n${h.stderr || ''}`.toLowerCase()
+    if (help.includes('mask') || help.includes('hex')) return (cachedTasksetMode = 'mask')
+  } catch { /* ignore */ }
+  return (cachedTasksetMode = null)
+}
+
+function cpuMaskHex(ids) {
+  let mask = 0n
+  for (const id of ids) mask |= 1n << BigInt(id)
+  return mask.toString(16)
 }
 
 /** 有效 CPU 核数：考虑进程亲和性与 Docker/cgroup v2 配额（容器/Win 亲和性下 os.cpus() 往往是宿主机核数）。 */
@@ -747,31 +804,39 @@ export function effectiveCpuCount() {
 }
 
 /**
- * 可选：Linux 真实大小核机器通过 QQM_VIDEO_CPUS 指定 FFmpeg 的 CPU 列表（例如 4-7），
- * 用 util-linux 的 taskset 绑定；任何条件不满足都返回 null，按原样 spawn(encoder,args)。
+ * 手机 CPU 调度兼容：Android 真异构（cpu_capacity 证实 max>=min*1.5）自动把 FFmpeg 绑到大核簇，
+ * 避免 EAS/WALT（sched_boost=0、schedtune boost 0）把线程长期丢到小核导致渲染翻数倍。
+ * - QQM_VIDEO_CPUS 未设：仅 Android 自动绑大核；普通 x86 Linux / Windows / macOS 原样 spawn。
+ * - QQM_VIDEO_CPUS=auto：任意 Linux 真异构机器自动绑大核；=0/off/none 关闭自动绑定。
+ * - QQM_VIDEO_CPUS=4-7：显式覆盖（仍要求 Linux 真异构 + taskset 可用）。
+ * 所有条件不满足时安静回退（显式设置才打 warn），绝不写死 CPU 编号。
  */
-function resolveVideoCpus() {
-  const raw = String(process.env.QQM_VIDEO_CPUS || '').trim()
-  if (!raw) return null
+export function resolveVideoCpus() {
+  const raw = String(process.env.QQM_VIDEO_CPUS || '').trim().toLowerCase()
+  if (process.platform !== 'linux') return null
+  const topo = cpuTopology()
+  const explicit = raw && raw !== 'auto'
+  const disabled = ['0', 'off', 'none', 'false', 'disable', 'disabled'].includes(raw)
   const fail = (why) => {
-    console.warn(`[qqmusic] QQM_VIDEO_CPUS=${raw} 未启用: ${why}`)
+    if (explicit) console.warn(`[qqmusic] QQM_VIDEO_CPUS=${raw} 未启用: ${why}`)
     return null
   }
-  if (process.platform !== 'linux') return fail('仅支持 Linux')
-  if (!/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(raw)) return fail('CPU 列表格式无效')
-  const topo = cpuTopology()
+  if (disabled) return null
   if (!topo.capacityVerified || !topo.hetero) return fail('未检测到真实大小核 cpu_capacity')
-  const want = parseCpuList(raw)
-  if (!want.length) return fail('CPU 列表为空')
-  if (topo.ids.length && want.some((id) => !topo.ids.includes(id))) return fail('包含当前进程不可用的 CPU')
-  try {
-    const probe = spawnSync('taskset', ['--version'], { encoding: 'utf8', timeout: 2000, windowsHide: true })
-    const out = `${probe.stdout || ''}\n${probe.stderr || ''}`.toLowerCase()
-    if (probe.status !== 0 || !out.includes('util-linux')) return fail('未找到 util-linux 版 taskset')
-  } catch {
-    return fail('未找到 util-linux 版 taskset')
+  if (!explicit && !topo.android) return null
+  let ids = []
+  if (explicit) {
+    if (!/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(raw)) return fail('CPU 列表格式无效')
+    ids = parseCpuList(raw)
+    if (!ids.length) return fail('CPU 列表为空')
+    if (topo.ids.length && ids.some((id) => !topo.ids.includes(id))) return fail('包含当前进程不可用的 CPU')
+  } else {
+    ids = topo.bigIds
+    if (!ids.length) return null
   }
-  return raw
+  const mode = tasksetMode()
+  if (!mode) return fail('未找到支持 -c 或十六进制 mask 的 taskset')
+  return { cpus: formatCpuList(ids), mask: cpuMaskHex(ids), mode, auto: !explicit }
 }
 
 /**
@@ -797,8 +862,13 @@ function planFastWorkers(frameCount) {
     workers = Math.min(12, Math.max(2, Math.floor(cores / 2)))
   }
   workers = Math.min(workers, frameCap, framesMin(frameCount))
+  const topo = cpuTopology()
+  const mobileHetero = topo.android && topo.hetero && topo.bigIds.length >= 2
   const memReserveMb = envInt('QQM_VIDEO_MEM_RESERVE_MB', 450, 0, 65536)
-  const workerMemMb = envInt('QQM_VIDEO_WORKER_MEM_MB', 800, 64, 65536)
+  // 手机异构大核簇通常只有 2~4 核，单 ffmpeg 峰值 RSS 约 0.6GB；2G 内存机型按 650MB/worker
+  // 可自动跑 2 并发（实测 K20 Pro 1969MB 下 2 worker + 大核亲和比 1 worker 快约 46%）。
+  const defaultWorkerMem = mobileHetero && (memMb ?? 0) >= 1500 ? 650 : 800
+  const workerMemMb = envInt('QQM_VIDEO_WORKER_MEM_MB', defaultWorkerMem, 64, 65536)
   const memWorkers = memMb ? Math.max(1, Math.floor((memMb - memReserveMb) / workerMemMb)) : 1
   if (envWorkersSet) {
     if (workers > memWorkers) {
@@ -809,8 +879,9 @@ function planFastWorkers(frameCount) {
   }
   const ftEnv = Number(process.env.QQM_VIDEO_FILTER_THREADS)
   // 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
-  // 每个 worker 至少能分到 3 核时，把滤镜线程提高到 4 以内（2 核机型保持 1，避免反向抢线程）。
-  const coresPerWorker = cores / Math.max(1, workers)
+  // 手机绑大核时按「大核数 / worker」计算，避免滤镜线程过多把任务重新扩散到小核。
+  const threadsCores = mobileHetero ? Math.min(cores, topo.bigIds.length) : cores
+  const coresPerWorker = threadsCores / Math.max(1, workers)
   const ftDefault = coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1
   const ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault
   const x264Threads = envInt('QQM_VIDEO_X264_THREADS', 2, 1, 16)
@@ -822,13 +893,22 @@ function framesMin(frames) {
 }
 
 let cachedNiceLevel = undefined
-/** Linux/Termux 下给 ffmpeg 降调度优先级，让前台/抢 CPU 的任务优先，降低被 OOM/超时击杀的概率。 */
-function resolveNiceLevel() {
+/** Linux/Termux 下给 ffmpeg 降调度优先级；手机真异构默认不降 nice，避免 EAS 把渲染线程踢回小核。 */
+export function resolveNiceLevel() {
   if (cachedNiceLevel !== undefined) return cachedNiceLevel
   if (process.platform !== 'linux') return (cachedNiceLevel = null)
+  const raw = String(process.env.QQM_VIDEO_NICE ?? '').trim().toLowerCase()
+  if (['0', 'off', 'none', 'false'].includes(raw)) return (cachedNiceLevel = null)
+  const explicit = /^\d+$/.test(raw) ? Number(raw) : null
+  if (explicit !== null && explicit > 19) return (cachedNiceLevel = null)
+  if (explicit === null) {
+    const topo = cpuTopology()
+    if (topo.android && topo.hetero) return (cachedNiceLevel = null)
+  }
+  const n = explicit === null ? 10 : explicit
   try {
-    const r = spawnSync('nice', ['-n', '10', 'true'], { encoding: 'utf8', timeout: 1500, windowsHide: true })
-    cachedNiceLevel = r.status === 0 ? '10' : null
+    const r = spawnSync('nice', ['-n', String(n), 'true'], { encoding: 'utf8', timeout: 1500, windowsHide: true })
+    cachedNiceLevel = r.status === 0 ? String(n) : null
   } catch {
     cachedNiceLevel = null
   }
@@ -849,12 +929,14 @@ export function planFastChunks(frames, introFrames = 0, chunkFrames = 600) {
   return sorted.slice(0, -1).map((f0, i) => ({ f0, f1: sorted[i + 1] }))
 }
 
-/** CPU 已被其他任务占满时，主动收窄并发，避免多线程互相抢核导致整首失败。 */
+/** CPU 已被其他任务占满时，主动收窄并发；Android 异构机 loadavg 常虚高，放宽阈值避免误降为单并发。 */
 function cpuUnderPressure(cores) {
   if (process.platform !== 'linux') return false
   try {
     const [l1] = os.loadavg()
-    return Number.isFinite(l1) && l1 > cores * 1.5
+    const topo = cpuTopology()
+    const limit = cores * (topo.android && topo.hetero ? 2.5 : 1.5)
+    return Number.isFinite(l1) && l1 > limit
   } catch {
     return false
   }
@@ -1465,8 +1547,9 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
       .map((x) => x.file)
     const poolTasks = tasks.map((t, i) => ({ ...t, w: i })).filter((t) => t.w !== probeIdx)
     const affinity = cpuTopology().allowed || tier.cores
-    console.log(`[qqmusic] 视频渲染参数: profile=${profile} cores=${tier.cores} affinity=${affinity} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} cpus=${videoCpus || '-'} nice=${niceLevel || '-'}`)
-    onStage?.('tier', { ...tier, profile, affinity, workers: active, chunks: chunks.length, chunkFrames, fps, videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware })
+    const cpusLabel = videoCpus ? `${videoCpus.cpus}${videoCpus.auto ? '(auto)' : ''}` : '-'
+    console.log(`[qqmusic] 视频渲染参数: profile=${profile} cores=${tier.cores} affinity=${affinity} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} cpus=${cpusLabel} nice=${niceLevel || '-'}`)
+    onStage?.('tier', { ...tier, profile, affinity, workers: active, chunks: chunks.length, chunkFrames, fps, videoCpus: cpusLabel, nice: niceLevel || '-', videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware })
 
     let nextChunk = 0
     let poolSize = probeIdx >= 0 ? active - 1 : active
@@ -1484,7 +1567,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
       let commandArgs = args
       if (videoCpus) {
         command = 'taskset'
-        commandArgs = ['-c', videoCpus, encoder, ...args]
+        commandArgs = (videoCpus.mode === 'mask' ? [videoCpus.mask] : ['-c', videoCpus.cpus]).concat([encoder, ...args])
       }
       if (niceLevel) {
         commandArgs = ['-n', String(niceLevel), command, ...commandArgs]
