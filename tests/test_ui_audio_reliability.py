@@ -49,7 +49,7 @@ class UIAudioReliabilityTests(unittest.IsolatedAsyncioTestCase):
         client = SimpleNamespace(song_url=AsyncMock(return_value={
             "url": "https://cdn.example/fresh", "quality": "standard"}))
         plugin = SimpleNamespace(_api=client, _user_key=lambda e: "u", _reply=AsyncMock(),
-            _send_chain=AsyncMock(), _plain=lambda s: s, _log_warn=lambda s: None,
+            _send_chain=AsyncMock(), _plain=lambda s: s, _log_warn=lambda s: None, _log_info=lambda s: None,
             _runtime_record=AsyncMock())
         event = SimpleNamespace(get_platform_name=lambda: "webchat")
         with tempfile.TemporaryDirectory() as tmp:
@@ -107,7 +107,7 @@ class UIAudioReliabilityTests(unittest.IsolatedAsyncioTestCase):
             song_url=AsyncMock(return_value={"url": "https://cdn.example/low-403", "quality": "standard"}),
         )
         plugin = SimpleNamespace(_api=client, _user_key=lambda e: "u", _reply=AsyncMock(),
-            _send_chain=AsyncMock(), _plain=lambda s: s, _log_warn=lambda s: None,
+            _send_chain=AsyncMock(), _plain=lambda s: s, _log_warn=lambda s: None, _log_info=lambda s: None,
             _runtime_record=AsyncMock())
         event = SimpleNamespace(get_platform_name=lambda: "webchat")
         downloaded = []
@@ -135,7 +135,7 @@ class UIAudioReliabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.song_url.await_args.kwargs["source"], "netease")
 
     async def test_api_rejected_hint_never_leaks_secret_and_points_to_token(self):
-        plugin = SimpleNamespace(_user_key=lambda e: "u", _reply=AsyncMock(), _log_warn=lambda s: None)
+        plugin = SimpleNamespace(_user_key=lambda e: "u", _reply=AsyncMock(), _log_warn=lambda s: None, _log_info=lambda s: None)
         event = SimpleNamespace(get_platform_name=lambda: "webchat")
         with patch.object(delivery, "download_audio", new=AsyncMock(
             side_effect=RuntimeError("下载失败 HTTP 403（API 拒绝访问：token=SECRET_IP_BAN）")
@@ -150,7 +150,7 @@ class UIAudioReliabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("API Token", joined)
 
     async def test_delivery_returns_safe_failure_stage(self):
-        plugin = SimpleNamespace(_user_key=lambda e: "u", _reply=AsyncMock(), _log_warn=lambda s: None)
+        plugin = SimpleNamespace(_user_key=lambda e: "u", _reply=AsyncMock(), _log_warn=lambda s: None, _log_info=lambda s: None)
         event = SimpleNamespace(get_platform_name=lambda: "webchat")
         with tempfile.TemporaryDirectory() as tmp, patch.object(
             delivery, "download_audio", side_effect=RuntimeError("HTTP 403 token=SECRET")

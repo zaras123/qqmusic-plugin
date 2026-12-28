@@ -4,6 +4,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 from tests import test_astrbot as f
+main = f.main
 
 
 class KugouFallbackTests(f.AstrBotTests):

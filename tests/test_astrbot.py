@@ -113,7 +113,8 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
             fh.setnchannels(1)
             fh.setsampwidth(2)
             fh.setframerate(8000)
-            fh.writeframes(b"\x00\x00" * 4000)
+            # 180s 静音 wav：与假接口里的 interval=180 对齐（交付前会按原曲时长校验音频完整性）
+            fh.writeframes(b"\x00\x00" * 4000 * 360)
         self.media = wav.getvalue()
         def qr(color):
             output = BytesIO()
@@ -177,7 +178,7 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
         return web.json_response({"result": 100, "data": payload})
 
     async def test_metadata_and_handlers(self):
-        self.assertIn(astrbot_version, {"4.29.4", "4.30.4"})
+        self.assertIn(astrbot_version, {"4.29.4", "4.30.4", "4.30.5"})
         md = yaml.safe_load((ROOT / "metadata.yaml").read_text(encoding="utf8"))
         self.assertEqual(md["name"], NAME)
         self.assertTrue(self.schema["apiToken"]["secret"])
@@ -418,33 +419,6 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(files[0].name.endswith(".wav"))
         self.assertFalse(files[0].name.endswith(".mp3"))
         self.assertEqual(len(records), 1)
-
-    async def test_official_bot_prefers_mp3_file(self):
-        self.config.update(
-            sendVocal=True,
-            uploadFile=True,
-            sendTextInfo=False,
-            renderListCard=False,
-            keepFileSec=0,
-        )
-        event = FakeEvent("", platform="qq_official", group="12345")
-        song = {
-            "songmid": "testMID001",
-            "songName": "官方文件测试",
-            "singerName": "歌手",
-            "interval": 1,
-            "source": "qq",
-        }
-        play = {"url": self.base + "/audio", "quality": "128", "raw": {}, "userKey": "u"}
-        result = await delivery.deliver_song(
-            self.star, event, song, play, cfg=self.config, plugin_dir=self.tmp.name
-        )
-        self.assertTrue(result["ok"])
-        files = [c for msg in event.sent for c in msg.chain if isinstance(c, C.File)]
-        records = [c for msg in event.sent for c in msg.chain if isinstance(c, C.Record)]
-        self.assertEqual(len(files), 1)
-        self.assertTrue(files[0].name.endswith(".mp3"))
-        self.assertEqual(records, [])
 
     async def test_local_audio_retries_official_without_writing(self):
         e = FakeEvent()

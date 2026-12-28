@@ -31,7 +31,10 @@ class PrimaryProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(search.await_args_list[1].kwargs["sources"], ["kuwo"])
         await self.star._session_set(event, {"keyword": "测试", "data": rows})
         resolve = AsyncMock(return_value={"url": self.base + "/audio", "quality": "lossless"})
-        async def player(*args):
+        async def player(*args, **kwargs):
+            gate = kwargs.get("send_gate")
+            if gate is not None:
+                await gate.wait()  # 播放器卡与音频投递并行，gate 放行后再检查语音/文件已发出
             parts = [c for msg in event.sent for c in msg.chain]
             self.assertTrue(any(isinstance(c, f.C.Record) for c in parts))
             self.assertTrue(any(isinstance(c, f.C.File) for c in parts))

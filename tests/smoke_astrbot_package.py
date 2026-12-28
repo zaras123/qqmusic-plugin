@@ -20,11 +20,11 @@ async def smoke():
     from astrbot.core.star.star_manager import PluginManager
     from astrbot.dashboard.services.plugin_service import PluginService
 
-    assert __version__ in {"4.29.4", "4.30.4"}
+    assert __version__ in {"4.29.4", "4.30.4", "4.30.5"}
     await db_helper.initialize()
     await sp.initialize()
     context = SimpleNamespace(get_all_stars=lambda: tuple(star_map.values()))
-    if __version__ == "4.30.4":
+    if __version__ in {"4.30.4", "4.30.5"}:
         from astrbot.core.star.plugin_service import PluginServiceRegistry
         context.service = PluginServiceRegistry()
     manager = PluginManager(context, astrbot_config)

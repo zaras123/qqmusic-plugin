@@ -89,9 +89,13 @@ class MCPPlayFlowTests(f.unittest.IsolatedAsyncioTestCase):
                         return False
             return await original(event, chain)
 
+        # 这里只测「大文件发送被拒后重试小文件」；3 秒合成音频与假接口的 180 秒元数据不符，
+        # 时长验收（另测）在这条用例里不参与
         with patch.object(f.FakeEvent, "send", new=capped), patch.object(
             delivery, "download_audio", new=AsyncMock(return_value={"filePath": str(path)})
-        ), patch.object(self.star, "_send_detail_card", new=AsyncMock()):
+        ), patch.object(self.star, "_send_detail_card", new=AsyncMock()), patch.object(
+            delivery, "_duration_ok", new=AsyncMock(return_value=True)
+        ):
             _, _, result = await self.request_play()
         self.assertTrue(result["audioSent"], (sizes, result))
         self.assertEqual(len(sizes), 2)
