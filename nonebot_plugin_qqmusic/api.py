@@ -656,7 +656,7 @@ def _map_song_url_body(body: dict, type_: str, real_media: str) -> dict:
         return {
             "url": url,
             "durationSeconds": int(d.get("durationSeconds") or body.get("durationSeconds") or 0),
-            "relayUrl": data.get("relayUrl") or body.get("relayUrl") or "",
+            "relayUrl": d.get("relayUrl") or body.get("relayUrl") or "",
             "file": body.get("file")
             or (data.get("file") if isinstance(data, dict) else None),
             "domain": body.get("domain")
