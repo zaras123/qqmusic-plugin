@@ -186,3 +186,15 @@ class ExternalLyricTests(unittest.TestCase):
         yrc = ls.parse_word_level_lyric("[00:05.00]hello(0,200)world(250,300)")
         self.assertEqual(yrc["source"], "yrc")
         self.assertTrue(yrc["enhanced"])
+        cascade = "[00:01.00]If I can\n[00:01.40]If I can give them all the execution\n[00:03.00]Then I can\n[00:03.40]Then I can be your only execution"
+        cp = list(ll.player_pages({"songName": "T", "duration": "0:10"}, cascade))
+        ll.attach_translations(cp, [
+            {"time": 1.4, "text": "如果我能给他们所有执行"},
+            {"time": 3.4, "text": "那么我就能成为你唯一的指令"},
+        ])
+        crows = [r for page in cp for col in (page.get("columns") or []) for r in col]
+        self.assertNotIn("trans", crows[0])
+        self.assertEqual(crows[1].get("trans"), "如果我能给他们所有执行")
+        self.assertNotIn("trans", crows[2])
+        self.assertEqual(crows[3].get("trans"), "那么我就能成为你唯一的指令")
+

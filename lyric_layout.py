@@ -141,7 +141,9 @@ def is_foreign_lyrics(rows) -> bool:
 
 
 def attach_translations(pages, trans_rows, trans_offset_ms: float = 0) -> None:
-    """把翻译行按时间对齐到歌词行（仅外语歌显示小字译文），原地写入 row["trans"]。"""
+    """把翻译行按时间对齐到歌词行（仅外语歌显示小字译文），原地写入 row["trans"]。
+    用保持先后顺序的单调 DP 对齐，避免重复前缀行或缺译文时贪心抢走下一行译文、造成后续全部错位。
+    """
     if not trans_rows or not pages:
         return
     all_rows = [row for page in pages for row in _page_rows(page)]
@@ -159,26 +161,50 @@ def attach_translations(pages, trans_rows, trans_offset_ms: float = 0) -> None:
             timed.append({"time": time, "text": text})
     if not timed:
         return
-    used = set()
+    timed.sort(key=lambda r: r["time"])
+    lyrics = []
     for row in all_rows:
         if row.get("credit") or row.get("time") is None:
             continue
-        best, best_gap = -1, 0.6
         try:
-            row_time = float(row.get("time"))
+            lyrics.append((float(row["time"]), row))
         except (TypeError, ValueError):
             continue
-        for index, item in enumerate(timed):
-            if index in used:
+    if not lyrics:
+        return
+    lyrics.sort(key=lambda pair: pair[0])
+    n, m = len(lyrics), len(timed)
+    skip, max_gap, inf = 0.35, 0.75, 1e9
+    dp = [[inf] * (m + 1) for _ in range(n + 1)]
+    prev = [[-1] * (m + 1) for _ in range(n + 1)]
+    dp[0][0] = 0.0
+    for i in range(n + 1):
+        for j in range(m + 1):
+            if i == 0 and j == 0:
                 continue
-            gap = abs(item["time"] - row_time)
-            if gap < best_gap:
-                best_gap, best = gap, index
-        if best >= 0:
-            used.add(best)
-            row["trans"] = timed[best]["text"]
-
-
+            best, mode = inf, -1
+            if i > 0 and dp[i - 1][j] + skip < best:
+                best, mode = dp[i - 1][j] + skip, 1
+            if j > 0 and dp[i][j - 1] + skip < best:
+                best, mode = dp[i][j - 1] + skip, 2
+            if i > 0 and j > 0 and dp[i - 1][j - 1] < inf:
+                gap = abs(timed[j - 1]["time"] - lyrics[i - 1][0])
+                if gap <= max_gap and dp[i - 1][j - 1] + gap < best:
+                    best, mode = dp[i - 1][j - 1] + gap, 3
+            dp[i][j], prev[i][j] = best, mode
+    i, j = n, m
+    while i > 0 and j > 0:
+        mode = prev[i][j]
+        if mode == 3:
+            lyrics[i - 1][1]["trans"] = timed[j - 1]["text"]
+            i -= 1
+            j -= 1
+        elif mode == 1:
+            i -= 1
+        elif mode == 2:
+            j -= 1
+        else:
+            break
 def video_window_start(page, song=None) -> float:
     """视频窗口起点：跳过开头「歌名 - 歌手」标题行与作词/作曲等制作信息，从第一句真正唱的歌词开始。"""
     if not page:

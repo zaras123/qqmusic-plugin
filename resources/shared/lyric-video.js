@@ -64,7 +64,8 @@
         transition:none!important; }
       .lyric-column p .tr { display:block; font:400 14px/1.45 "Microsoft YaHei","QQM CJK",sans-serif;
         color:rgba(255,255,255,.42); opacity:1!important; -webkit-text-fill-color:rgba(255,255,255,.42);
-        margin-top:2px; letter-spacing:.01em; }
+        margin-top:3px; letter-spacing:.01em; }
+      .lyric-column p:has(.tr) { margin-bottom:12px; }
       .lyric-column p.qm-active .tr, .lyric-column p.qm-past .tr { color:rgba(255,255,255,.56); -webkit-text-fill-color:rgba(255,255,255,.56); }
       /* 情绪只反映在进度条：填充色=心情，副歌/高潮段用情绪色高亮带标出；背景与其它 UI 不变 */
       .track { position:relative!important; overflow:visible!important; }
