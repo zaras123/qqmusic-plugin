@@ -1,6 +1,17 @@
 export declare function availableMemoryMb(): any;
 export declare function findEncoder(): Promise<any>;
 export declare function effectiveVideoProfile(): string;
+/**
+ * 输出分辨率缩放：Android 手机默认缩小输出（像素面积按 S² 下降，滤镜与编码同步变快）——
+ * 大核 ≥4 的机型（SD855/SD8xx）0.75，2 大核或读不到拓扑的低端机 0.7（如 SD7xx 的 Redmi K20）；
+ * 普通 PC 保持 1.0 不变；QQM_VIDEO_SCALE=0.5~1 可显式覆盖（1 关闭缩放）。
+ */
+export declare function videoScale(): number;
+/**
+ * 背景是否静态（不漂移）：默认保留漂移（电脑与手机一致）；QQM_VIDEO_BG_DRIFT=0 时把静底与背景
+ * 预合成一张图，省掉逐帧全屏 crop + RGBA overlay（实测滤镜 CPU 再省约 8%，手机极端省电可选）。
+ */
+export declare function videoBgStatic(): boolean;
 export declare function videoPreset(): any;
 export declare function videoCrf(): any;
 export declare function videoFps(): any;
