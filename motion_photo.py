@@ -197,8 +197,21 @@ def _cpu_mask_hex(ids) -> str:
     return format(mask, "x")
 
 
+def _resolve_cpu_budget(cores: int, reserve: int) -> dict:
+    """CPU 预算：默认留 1 核给系统/临时响应（≤2 核不预留）；QQM_VIDEO_CPU_RESERVE 可调。"""
+    c = max(1, int(cores))
+    r = 0 if c <= 2 else max(0, min(c - 1, int(reserve)))
+    return {"cores": c, "reserve": r, "usable": c - r}
+
+
+def _select_render_cores(ids, capacity_by_id, usable: int) -> list[int]:
+    """按 cpu_capacity 从高到低选 usable 个核（优先大核，再中核/小核），不写死 CPU 编号。"""
+    ordered = sorted(ids, key=lambda cid: (-(int(capacity_by_id.get(cid) or 0)), int(cid)))
+    return sorted(ordered[: max(1, min(int(usable), len(ordered)))])
+
+
 def _resolve_video_cpus() -> dict | None:
-    """手机 CPU 调度兼容：Android 真异构自动绑大核簇；QQM_VIDEO_CPUS 可显式覆盖或关闭。"""
+    """全核拉满 + 预留响应核：电脑与手机统一用「可用核 - 1」做亲和与线程预算。"""
     if not sys.platform.startswith("linux"):
         return None
     raw = str(os.environ.get("QQM_VIDEO_CPUS") or "").strip().lower()
@@ -211,21 +224,23 @@ def _resolve_video_cpus() -> dict | None:
         return None
     if disabled:
         return None
-    if not topo["capacity_verified"] or not topo["hetero"]:
-        return fail("未检测到真实大小核 cpu_capacity")
-    if not explicit and not topo["android"]:
-        return None
+    ids: list[int] = []
     if explicit:
-        want = _parse_cpu_list(raw)
-        if not want:
-            return fail("CPU 列表格式无效")
-        if topo["ids"] and any(cid not in topo["ids"] for cid in want):
-            return fail("包含当前进程不可用的 CPU")
-        ids = want
-    else:
-        ids = topo["big_ids"]
+        ids = _parse_cpu_list(raw)
         if not ids:
-            return None
+            return fail("CPU 列表格式无效")
+        if not topo["capacity_verified"] or not topo["hetero"]:
+            return fail("未检测到真实大小核 cpu_capacity")
+        if topo["ids"] and any(cid not in topo["ids"] for cid in ids):
+            return fail("包含当前进程不可用的 CPU")
+    else:
+        cores = _effective_cpu_count()
+        reserve = _env_int("QQM_VIDEO_CPU_RESERVE", 1, 0, 16)
+        usable = _resolve_cpu_budget(cores, reserve)["usable"]
+        pool = topo["ids"] or list(range(cores))
+        ids = _select_render_cores(pool, topo["caps"], usable)
+    if not ids:
+        return None
     mode = _taskset_mode()
     if not mode:
         return fail("未找到支持 -c 或十六进制 mask 的 taskset")
@@ -273,9 +288,16 @@ def _effective_cpu_count() -> int:
     return max(1, int(cores))
 
 
+def _mobile_worker_cap(big_core_count: int) -> int:
+    """手机并发上限（保留供显式调优与测试；默认已改为按可用核全拉）。"""
+    return max(2, big_core_count // 2) if big_core_count >= 2 else 1
+
+
 def _plan_fast_workers(frame_count: int) -> dict:
-    """低配友好分档：2C/2G 单 ffmpeg 进程、x264 2 线程；按可用内存与帧数再限流。"""
+    """全核拉满 + 预留 1 核给临时响应；每进程峰值 RSS 约 0.6~0.8GB，受内存上限兜底。"""
     cores = _effective_cpu_count()
+    reserve = _env_int("QQM_VIDEO_CPU_RESERVE", 1, 0, 16)
+    usable = _resolve_cpu_budget(cores, reserve)["usable"]
     mem_mb = _available_memory_mb()
     topo = _cpu_topology()
     mobile_hetero = topo["android"] and topo["hetero"] and len(topo["big_ids"]) >= 2
@@ -291,14 +313,10 @@ def _plan_fast_workers(frame_count: int) -> dict:
     elif cores <= 4:
         workers = 2
     else:
-        # 高配机器按逻辑核数并行更多 ffmpeg 分段（整首实测 4 进程 ~32s、8 进程 ~22s、11~12 进程 ~21.5s），
-        # 再多收益趋平且内存线性上涨（每进程约 0.7GB），因此封顶 12，内存上限由下方 mem_workers 兜底
-        workers = min(12, max(2, cores // 2))
+        workers = min(12, max(2, usable // 2))
     frame_cap = max(1, max(1, int(frame_count)) // 60)
     workers = min(workers, frame_cap, max(1, int(frame_count)))
     reserve_mb = _env_int("QQM_VIDEO_MEM_RESERVE_MB", 450, 0, 65536)
-    # 手机异构大核簇通常只有 2~4 核，单 ffmpeg 峰值 RSS 约 0.6GB；2G 内存机型按 650MB/worker
-    # 可自动跑 2 并发（实测 K20 Pro 1969MB 下 2 worker + 大核亲和比 1 worker 快约 46%）。
     default_worker_mem = 650 if mobile_hetero and (mem_mb or 0) >= 1500 else 800
     worker_mem_mb = _env_int("QQM_VIDEO_WORKER_MEM_MB", default_worker_mem, 64, 65536)
     mem_workers = max(1, int(math.floor((mem_mb - reserve_mb) / worker_mem_mb))) if mem_mb else 1
@@ -310,17 +328,23 @@ def _plan_fast_workers(frame_count: int) -> dict:
             )
     else:
         workers = max(1, min(workers, mem_workers))
-    # 手机绑大核时按「大核数 / worker」计算滤镜线程，避免线程过多把任务重新扩散到小核。
-    threads_cores = min(cores, len(topo["big_ids"])) if mobile_hetero else cores
-    cores_per_worker = threads_cores / max(1, workers)
-    ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
     try:
         ft_env = int(os.environ.get("QQM_VIDEO_FILTER_THREADS") or 0)
     except ValueError:
         ft_env = 0
+    cores_per_worker = usable / max(1, workers)
+    ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
     ft = ft_env if 1 <= ft_env <= 4 else ft_default
     x264_threads = _env_int("QQM_VIDEO_X264_THREADS", 2, 1, 16)
-    return {"workers": workers, "ft": ft, "x264Threads": x264_threads, "cores": cores, "memMb": mem_mb}
+    if not sys.platform.startswith("linux"):
+        # Windows/macOS 无 taskset：按总线程数不超过可用核留下响应余量
+        thread_cap = max(1, usable // max(1, ft + x264_threads))
+        workers = max(1, min(workers, thread_cap))
+    return {
+        "workers": workers, "ft": ft, "x264Threads": x264_threads,
+        "cores": cores, "reserve": _resolve_cpu_budget(cores, reserve)["reserve"],
+        "usable": usable, "memMb": mem_mb,
+    }
 
 
 _closing_browsers: set = set()
@@ -520,6 +544,10 @@ def _effective_video_profile() -> str:
         return raw
     cores = _effective_cpu_count()
     mem = _available_memory_mb()
+    topo = _cpu_topology()
+    # 手机异构不能沿用 PC 的 quality（20fps/veryfast）：轻档 + 大核亲和 + 2 并发收益远大于画质损失
+    if topo["android"] and topo["hetero"]:
+        return "eco" if cores <= 2 or (mem is not None and mem <= 2048) else "fast"
     return "eco" if cores <= 2 or (mem is not None and mem <= 2048) else "quality"
 
 
@@ -569,18 +597,15 @@ def _plan_fast_chunks(frames: int, intro_frames: int = 0, chunk_frames: int = 60
 
 
 def _resolve_nice_level():
-    """Linux/Termux 下给 ffmpeg 降调度优先级；手机真异构默认不降 nice，避免 EAS 把渲染线程踢回小核。"""
+    """全核拉满默认不降 nice（电脑与手机同优先级）；QQM_VIDEO_NICE=10 可降优先级让前台更流畅。"""
     if sys.platform != "linux":
         return None
     raw = str(os.environ.get("QQM_VIDEO_NICE") or "").strip().lower()
-    if raw in ("0", "off", "none", "false"):
+    if raw in ("0", "off", "none", "false") or not raw.isdigit():
         return None
-    explicit = int(raw) if raw.isdigit() else None
-    if explicit is not None and explicit > 19:
+    level = int(raw)
+    if level > 19:
         return None
-    if explicit is None and _cpu_topology()["android"]:
-        return None
-    level = 10 if explicit is None else explicit
     try:
         r = subprocess.run(["nice", "-n", str(level), "true"], capture_output=True, timeout=1.5, check=False)
         return str(level) if r.returncode == 0 else None
@@ -1754,8 +1779,8 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         chunk_frames = _env_int("QQM_VIDEO_CHUNK_FRAMES", default_chunk_frames, 60, 3000)
         chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
         logger.info(
-            "[qqmusic] 视频渲染参数: profile=%s cores=%s affinity=%s workers=%s chunks=%s(%sf) ft=%s x264Threads=%s memMb=%s encoder=%s preset=%s crf=%s fps=%s cpus=%s nice=%s",
-            profile, tier["cores"], _effective_cpu_count(), active, len(chunks), chunk_frames, tier["ft"], tier["x264Threads"],
+            "[qqmusic] 视频渲染参数: profile=%s cores=%s reserve=%s usable=%s affinity=%s workers=%s chunks=%s(%sf) ft=%s x264Threads=%s memMb=%s encoder=%s preset=%s crf=%s fps=%s cpus=%s nice=%s",
+            profile, tier["cores"], tier.get("reserve", 0), tier.get("usable", tier["cores"]), _effective_cpu_count(), active, len(chunks), chunk_frames, tier["ft"], tier["x264Threads"],
             tier.get("memMb") if tier.get("memMb") is not None else "?",
             video_spec["id"], "-" if video_spec.get("hardware") else _video_preset(), _video_crf(),
             int(plan["fps"]), cpus_label, nice_level or "-",

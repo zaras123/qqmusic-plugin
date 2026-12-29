@@ -20,7 +20,7 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `QQM_VIDEO_FPS` | `20` | 输出帧率（10–30）。设为 `15` 可减少 25% 帧数与渲染耗时，但画面帧率降低。 |
-| `QQM_VIDEO_PROFILE` | `auto` | 视频渲染档位：`auto` / `quality`（20fps / veryfast / crf20）/ `balanced`（16fps / superfast / crf20）/ `fast`（15fps / superfast / crf22）/ `eco`（12fps / superfast / crf22）；`auto` 在 ≤2 核或 ≤2GB 可用内存时自动 `eco`，低配与手机端更快更稳；单项可用 `QQM_VIDEO_FPS/PRESET/CRF` 覆盖。 |
+| `QQM_VIDEO_PROFILE` | `auto` | 视频渲染档位：`auto` / `quality`（20fps / veryfast / crf20）/ `balanced`（16fps / superfast / crf20）/ `fast`（15fps / superfast / crf22）/ `eco`（12fps / superfast / crf22）；`auto` 在 ≤2 核或 ≤2GB 可用内存时自动 `eco`，Android 真异构默认 `fast`（≤2GB 时 `eco`）配合大核亲和与 2 并发压住 EAS 偷懒，普通 PC 为 `quality`；单项可用 `QQM_VIDEO_FPS/PRESET/CRF` 覆盖。 |
 | `QQM_VIDEO_CHUNK_FRAMES` | 自动 | 分段编码每段帧数（60–3000）；调小可缩短 CPU 被抢占时的重试损失，但会增加分段启动开销。 |
 | `QQM_VIDEO_WORKERS` | 自动 | FFmpeg 并行分段数；显式设置时不再被可用内存自动上限压回（仍受帧数分段上限约束，内存不足时谨慎调大）。 |
 | `QQM_VIDEO_FILTER_THREADS` | 自动（1–4） | 每个 FFmpeg 的滤镜线程数。 |
@@ -29,8 +29,9 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 | `QQM_VIDEO_CRF` | `20` | libx264 CRF（0–51），数值越小画质越高、体积/耗时越大。 |
 | `QQM_VIDEO_MEM_RESERVE_MB` | `450` | 自动计算 worker 时给宿主预留的内存 MB。 |
 | `QQM_VIDEO_WORKER_MEM_MB` | `800` | 自动计算 worker 时按每个 worker 估算的内存 MB。 |
-| `QQM_VIDEO_CPUS` | Android 自动 | 手机 CPU 调度兼容：Android 真异构（`cpu_capacity` 证实 max≥min×1.5）且存在 `taskset` 时，自动按容量选大核簇绑定 FFmpeg（不写死 CPU 编号，Termux toybox 自动回退十六进制 mask）；`auto` 可对任意 Linux 真异构机开启，`4-7` 显式指定，`0`/`off` 关闭；普通 x86 Linux / Windows / macOS 原样启动。 |
-| `QQM_VIDEO_NICE` | 自动（Android 异构不降 / 其他 Linux 10） | FFmpeg 调度 nice 值；Android 真异构默认不降 nice，避免 EAS 把渲染线程踢回小核；设为 `0`/`off` 关闭，可填 0–19。 |
+| `QQM_VIDEO_CPU_RESERVE` | `1` | 给系统与临时响应预留的 CPU 核数（≤2 核时自动为 0）；渲染按「可用核 = 总核 - 预留」全核拉满。 |
+| `QQM_VIDEO_CPUS` | Linux 自动 | 全核拉满 + 预留响应核：Linux 下用 taskset 按容量优先选前「可用核」个 CPU（手机优先大核再中/小核，PC 全核参与），留 1 核给临时响应；`4-7` 显式指定（要求真异构），`0`/`off` 关闭亲和；Termux toybox 自动回退十六进制 mask；Windows/macOS 靠线程预算留核。 |
+| `QQM_VIDEO_NICE` | `0` | FFmpeg 调度 nice 值，默认不降优先级（电脑与手机全核全速）；需要给前台留更多响应时设 `10`，可填 0–19。 |
 | `QQM_VIDEO_ENCODER` | `auto` | `auto` / `libx264` / 硬件编码器（`h264_nvenc`、`h264_qsv`、`h264_amf`、`h264_videotoolbox`、`h264_vaapi`、`h264_mediacodec`），探测失败回退 libx264。 |
 | `QQM_FAST_LEGACY` | `0` | 设为 `1` 回退旧 `st_*.png` + `geq` 快速渲染管线。 |
 | `QQM_FAST_EXACT_STATE` | `0` | 设为 `1` 恢复逐 run 精确已唱/未唱透明度（画质更高、预烘焙更慢）。 |
