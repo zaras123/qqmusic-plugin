@@ -198,3 +198,10 @@ class ExternalLyricTests(unittest.TestCase):
         self.assertNotIn("trans", crows[2])
         self.assertEqual(crows[3].get("trans"), "那么我就能成为你唯一的指令")
 
+class ListCardUrlSanitizeTests(unittest.TestCase):
+    def test_url_song_name_is_not_printed(self):
+        import astrbot_plugin_qqmusic.cards as c
+
+        self.assertEqual(c._clean_song_text("https://g.xxx/c0?m=1"), "")
+        self.assertEqual(c._clean_song_text("https://img.xxx/a.jpg", "未知歌手"), "未知歌手")
+        self.assertEqual(c._clean_song_text("茶花开了", "未知歌曲"), "茶花开了")

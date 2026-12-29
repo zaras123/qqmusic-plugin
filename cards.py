@@ -295,6 +295,15 @@ def format_status_text(data: dict) -> str:
 # ──────────── 卡片数据装配 ────────────
 
 
+def _clean_song_text(raw, fallback: str = "") -> str:
+    """过滤误当成歌名/歌手/专辑的 CDN 直链，避免卡片行出现 https://... 乱码"""
+    import re
+    s = str(raw or "").strip()
+    if not s or re.match(r"^(?:https?://|www\.)", s, re.I) or re.search(r"\.(?:mp3|flac|m4a|wav|ogg)(?:\?|$)", s, re.I):
+        return fallback
+    return s
+
+
 def build_list_card_data(
     keyword: str, songs: list, options: dict | None = None, cfg: dict | None = None
 ) -> dict:
@@ -389,9 +398,9 @@ def build_list_card_data(
         "songs": [
             {
                 "index": i + 1,
-                "songName": s.get("songName") or "未知",
-                "singerName": s.get("singerName") or "未知",
-                "albumName": s.get("albumName") or "",
+                "songName": _clean_song_text(s.get("songName"), "未知歌曲"),
+                "singerName": _clean_song_text(s.get("singerName"), "未知歌手"),
+                "albumName": _clean_song_text(s.get("albumName")),
                 "cover": s.get("cover") or "",
                 "duration": s.get("duration") or "",
                 "payplay": bool(s.get("payplay")),
