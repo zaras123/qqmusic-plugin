@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.26
+
+- 手机默认档位放开：Android 真异构 `auto` 默认 `fast`（15fps/superfast/crf22），≤2 核或 ≤2GB 走 `eco`（12fps/superfast/crf22），配合大核亲和与并发提速，解决高内存手机沿用 PC `quality` 档导致提速仅约 40% 的问题。
+- 全核拉满 + 预留响应核：新增 `QQM_VIDEO_CPU_RESERVE`（默认 1 核，≤2 核为 0）；Linux 电脑与手机统一按 `cpu_capacity` 优先选前「可用核」个 CPU 绑定，留 1 核给系统与临时响应；Windows/macOS 按总线程数不超过可用核留余量。
+- 并发与线程按可用核分配（`workers` 上限 12、`ft` 按 `usable/workers`），默认不降 nice（电脑与手机全速同优先级，可用 `QQM_VIDEO_NICE=10` 降优先级）；日志新增 `reserve= / usable=`，配套回归测试与 README 同步。
+
 ## v2.2.25
 
 - 手机 CPU 调度兼容：Android 真异构（cpu_capacity 证实 max≥min×1.5）自动按容量选大核簇绑定 FFmpeg，避免 EAS/WALT（sched_boost=0）把渲染线程长期留在小核导致耗时翻数倍；不写死 CPU 编号，util-linux taskset 用 `-c`，Termux toybox 自动回退十六进制 mask。
