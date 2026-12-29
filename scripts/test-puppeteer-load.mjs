@@ -91,3 +91,50 @@ test('without any puppeteer in host, loader returns null instead of throwing', (
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+/** 子进程里跑：render.js 的 cachedExecutablePath 在模块加载时按 env 定型 */
+function resolveChrome(env) {
+  const code = `
+    import { pathToFileURL } from 'node:url'
+    const m = await import(pathToFileURL(${JSON.stringify(renderEntry)}).href)
+    console.log(JSON.stringify({ exec: m.resolveExecutablePath() || null }))
+    process.exit(0)
+  `
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+    timeout: 30000,
+  })
+  assert.equal(r.status, 0, `child failed: ${r.stderr}`)
+  return JSON.parse(r.stdout.trim().split('\n').pop()).exec
+}
+
+test('puppeteer-core finds cached Chromium in puppeteer cache dirs', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqm-chrome-'))
+  const puppeteerChrome = path.join(tmp, '.cache', 'puppeteer', 'chrome', 'linux-140.0.7339.207', 'chrome-linux64', 'chrome')
+  fs.mkdirSync(path.dirname(puppeteerChrome), { recursive: true })
+  fs.writeFileSync(puppeteerChrome, 'binary')
+  try {
+    const exec = resolveChrome({
+      HOME: tmp,
+      USERPROFILE: tmp,
+      PUPPETEER_EXECUTABLE_PATH: '',
+      QQM_CHROME_CACHE_ROOT: path.join(tmp, '.cache', 'puppeteer'),
+    })
+    assert.equal(exec, puppeteerChrome, 'should locate cached puppeteer chrome')
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('explicit PUPPETEER_EXECUTABLE_PATH overrides cache scan', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qqm-chrome-env-'))
+  const explicit = path.join(tmp, 'my-chrome')
+  fs.writeFileSync(explicit, 'binary')
+  try {
+    const exec = resolveChrome({ HOME: tmp, USERPROFILE: tmp, PUPPETEER_EXECUTABLE_PATH: explicit })
+    assert.equal(exec, explicit)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})

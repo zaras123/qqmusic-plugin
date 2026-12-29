@@ -222,14 +222,31 @@ export function loadPuppeteer() {
   return null
 }
 
+/** 完整版 puppeteer 自带 executablePath()，可直接拿到已下载的 Chromium */
+function rememberExecutablePath(mod: any) {
+  if (cachedExecutablePath !== undefined || typeof mod?.executablePath !== 'function') return
+  try {
+    const p = mod.executablePath()
+    if (p && fs.existsSync(p)) cachedExecutablePath = p
+  } catch {
+    /* ignore */
+  }
+}
+
 /**
  * 异步加载 puppeteer：优先同步 require，失败则逐宿主根动态 import() 真正的 ESM 入口。
  * 这是 Karin 下歌词视频能出卡的保底路径（宿主 puppeteer 25.x 是纯 ESM）。
  */
 export async function loadPuppeteerAsync() {
-  if (cachedPuppeteer?.launch) return cachedPuppeteer
+  if (cachedPuppeteer?.launch) {
+    rememberExecutablePath(cachedPuppeteer)
+    return cachedPuppeteer
+  }
   const sync = loadPuppeteer()
-  if (sync) return sync
+  if (sync) {
+    rememberExecutablePath(sync)
+    return sync
+  }
 
   const roots = puppeteerRoots()
   // 候选入口：先按宿主 package.json 解析真实入口（pnpm 链接 / 嵌套依赖都能找到），
@@ -268,6 +285,7 @@ export async function loadPuppeteerAsync() {
       const p = unwrapPuppeteer(mod)
       if (p) {
         cachedPuppeteer = p
+        rememberExecutablePath(p)
         logInfo(`[qqmusic-plugin] 已通过 ESM 加载 puppeteer: ${entry}`)
         return p
       }
@@ -503,20 +521,74 @@ let sharedBrowserRef = null // 已就绪的 Browser（空闲关闭 / 退出钩�
 let sharedIdleTimer = null
 const BROWSER_IDLE_MS = 5 * 60 * 1000
 
+/** 在 puppeteer / playwright / Karin 缓存目录里找已下载的 Chromium（puppeteer-core 不自带浏览器） */
+function findCachedChrome(extraRoots: string[] = []): string | undefined {
+  const homes = [os.homedir(), process.env.HOME, '/root'].filter(Boolean) as string[]
+  const roots: string[] = [...extraRoots]
+  for (const home of homes) {
+    roots.push(path.join(home, '.cache', 'puppeteer'))
+    roots.push(path.join(home, '.cache', 'ms-playwright'))
+    roots.push(path.join(home, '.local', 'share', 'puppeteer'))
+  }
+  if (karinPath) {
+    roots.push(path.join(karinPath, '.cache', 'puppeteer'))
+    roots.push(path.join(karinPath, '@karinjs', 'cache', 'puppeteer'))
+  }
+  const rels = [
+    ['chrome-linux64', 'chrome'],
+    ['chrome-linux', 'chrome'],
+    ['chrome-mac', 'Chromium.app', 'Contents', 'MacOS', 'Chromium'],
+    ['chrome-win64', 'chrome.exe'],
+    ['chrome-win', 'chrome.exe'],
+    ['chrome-linux', 'headless_shell'],
+    ['chrome-linux64', 'headless_shell'],
+  ]
+  for (const root of roots) {
+    let dirs: string[] = []
+    try {
+      dirs = fs.readdirSync(root).sort().reverse()
+    } catch {
+      continue
+    }
+    for (const dir of dirs) {
+      const sub = path.join(root, dir)
+      let nested: string[] = []
+      try {
+        nested = fs.readdirSync(sub).sort().reverse()
+      } catch {
+        /* ignore */
+      }
+      for (const base of [sub, ...nested.map((n) => path.join(sub, n))]) {
+        for (const rel of rels) {
+          const p = path.join(base, ...rel)
+          if (fs.existsSync(p)) return p
+        }
+      }
+    }
+  }
+  return undefined
+}
+
 /** 解析一次 Chrome 路径就够（原来每张卡都要 fs.existsSync 六遍） */
 let cachedExecutablePath
-function resolveExecutablePath() {
+export function resolveExecutablePath() {
   if (cachedExecutablePath !== undefined) return cachedExecutablePath
-  cachedExecutablePath = [
-    process.env.PUPPETEER_EXECUTABLE_PATH,
-    'C:/Program Files/Google/Chrome/Application/chrome.exe',
-    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ]
-    .filter(Boolean)
-    .find((p) => fs.existsSync(p))
+  const explicitCacheRoot = String(process.env.QQM_CHROME_CACHE_ROOT || '').trim()
+  cachedExecutablePath =
+    [process.env.PUPPETEER_EXECUTABLE_PATH, process.env.QQM_CHROME_PATH, process.env.CHROME_PATH]
+      .filter(Boolean)
+      .find((p) => fs.existsSync(p)) ||
+    (explicitCacheRoot ? findCachedChrome([explicitCacheRoot]) : undefined) ||
+    [
+      'C:/Program Files/Google/Chrome/Application/chrome.exe',
+      'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/opt/google/chrome/chrome',
+    ].find((p) => fs.existsSync(p)) ||
+    findCachedChrome()
   return cachedExecutablePath
 }
 
@@ -582,9 +654,11 @@ function browserLaunchOptions() {
       ? false
       : lowResourceMode()
   if (disableGpu && !args.includes('--disable-gpu')) args.push('--disable-gpu')
+  const executablePath = resolveExecutablePath()
   return {
     headless: 'new',
-    executablePath: resolveExecutablePath(),
+    // puppeteer-core 不接受 executablePath: undefined；找不到时留空让它用自身默认路径
+    ...(executablePath ? { executablePath } : {}),
     args,
   }
 }
@@ -784,9 +858,13 @@ export async function screenshotDirect(
   // 歌词播放器视频不需要先截一张 3x 静态大图：成功时 buf 根本不会被用到，失败再补截
   const lyricVideo = Boolean(video?.target && video.card === 'qqmusic-player')
   let workerPool = null
-  if (lyricVideo) {
+  // 快速视频引擎（默认）只用当前页面预烘焙 + FFmpeg 合成，完全不消费 workerPool；
+  // 提前预热最多 11 个 Chromium 会与预烘焙/编码抢 CPU 和内存，推迟到真正回退逐帧管线时再创建。
+  const ensureWorkerPool = () => {
+    if (workerPool) return workerPool
     const extra = Math.max(0, Math.min(11, (os.cpus()?.length || 4) - 2))
     if (extra > 0) workerPool = createWorkerPool(puppeteer, pathToFileURL(htmlFile).href, extra)
+    return workerPool
   }
   const browser = await acquireBrowser(puppeteer)
   mark('browser')
@@ -917,7 +995,7 @@ export async function screenshotDirect(
               // 并行渲染歌词视频时每个 worker 用独立浏览器，避免后台标签页被 Chrome 冻结；
               // 优先取主页面加载期间已经预热好的 worker
               launchWorker: () => {
-                const queued = workerPool?.next()
+                const queued = ensureWorkerPool()?.next()
                 if (queued) return queued
                 return (async () => {
                   const workerBrowser = await puppeteer.launch(browserLaunchOptions())

@@ -37,6 +37,7 @@ export declare function renderCard(e: any, data: any, card?: string): Promise<an
  * 平时靠 mtime 自动失效；这条用于一次改了一批文件后强制重来。
  */
 export declare function reloadTemplates(): void;
+export declare function resolveExecutablePath(): any;
 /** 直连 Chrome 截图（导出给本地预览复用，保证与真机同一套参数） */
 export { DEFAULT_IMAGE_FORMAT, IMAGE_QUALITY, imageFormatOf } from './theme.js';
 /**
