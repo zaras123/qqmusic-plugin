@@ -2,6 +2,13 @@
 
 这里只记录本框架分支的近期改动，不复制其他框架的历史。
 
+## v2.2.29
+
+- 修复 Yunzai / pnpm 隔离宿主下 puppeteer 25.x 纯 ESM 解析失败导致歌词视频卡不出：`loadPuppeteerAsync` 扫描宿主根与 `.pnpm` 包目录、按真实 ESM 入口加载，移除裸 `import('puppeteer')` 兜底并给出明确提示。
+- 外部音源把 CDN 直链误当歌名/歌手/专辑时过滤，列表卡不再打印 `https://...` 乱码；配套回归测试。
+- 歌词播放器卡在释放临时音频前等待声学分析读完，避免 `qqmv_*.flac` 被提前删除导致高潮检测报 `No such file or directory`。
+- apple 主题标签行限宽并省略溢出，避免长标签撑破卡片。
+
 ## v2.2.28
 
 - 双列歌词小字译文级联错位修复：`attachTranslations` 改为保持时间顺序的单调 DP 对齐，重复前缀行（如 `If I can` / `If I can give them all the execution`）或某行缺译文时不再抢走下一行译文，消除从该行往下全部错位。
