@@ -1078,8 +1078,8 @@ export async function songUrlBest(songmid, { quality = 'flac', mediaId, fallback
     err.tried = tried;
     throw err;
 }
-export async function lyric(songmid, userKey = '') {
-    const body = await request('/lyric', { songmid }, 'get', userKey);
+export async function lyric(songmid, userKey = '', extra = {}) {
+    const body = await request('/lyric', { songmid, ...extra }, 'get', userKey);
     return body?.data || body;
 }
 export async function hotKeys(userKey = '') {

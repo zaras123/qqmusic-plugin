@@ -11,8 +11,12 @@ import { downloadAudio, downloadUrlFor, getTempDir } from './send.js';
 import { logWarn } from './log.js';
 import { findEncoder } from './motion-video.js';
 import { decodeAudioPcm, detectOnsets, buildWordTimings, classifyMood, detectChorus, } from './lyric-align.js';
-import { fetchQrc } from './qrc.js';
+import { fetchQrc, parseTransLrcPlain } from './qrc.js';
 import { parseWordLevelLyric } from './lyric-sources.js';
+/** 非 QQ 音源 mid 带 ne_/kw_/kg_/qs_/ss_ 等前缀，直接调 QQ QRC 接口只会白等超时 */
+function isQqSongMid(mid) {
+    return /^[0-9A-Za-z]{10,}$/.test(String(mid || ''));
+}
 function withTimeout(promise, ms, label) {
     let timer;
     return Promise.race([
@@ -67,14 +71,16 @@ export function applyAcousticConfidence(words, { enhanced = false } = {}) {
         confidence: enhanced ? 1 : Math.min(Number(row.confidence) || 0, cap),
     }));
 }
-/** 只依赖歌词的快速部分：QRC 逐字时间 + 纯歌词情绪（不碰网络音频） */
-export async function prepareLyricMeta({ songmid, rawLyric = '' }) {
+/** 只依赖歌词的快速部分：QRC / YRC 逐字时间 + 纯歌词情绪（不碰网络音频） */
+export async function prepareLyricMeta({ songmid, rawLyric = '', transLyric = '', yrc = '' }) {
     let qrc = null;
-    try {
-        qrc = await fetchQrc(songmid, { timeout: 2600 });
-    }
-    catch {
-        qrc = null;
+    if (isQqSongMid(songmid)) {
+        try {
+            qrc = await fetchQrc(songmid, { timeout: 2600 });
+        }
+        catch {
+            qrc = null;
+        }
     }
     let parsed;
     let words = null;
@@ -87,9 +93,10 @@ export async function prepareLyricMeta({ songmid, rawLyric = '' }) {
         wordScope = 'song';
     }
     else {
-        // QRC 不可用时优先解析自带字级时间的歌词源（TTML / YRC / 增强 LRC），
-        // 避免明明有逐字时间却退化成整行高亮；纯 LRC 仍走行级时间轴。
-        parsed = parseWordLevelLyric(rawLyric);
+        // QRC 不可用时优先用外部音源自带的 YRC（网易云/汽水逐字），再退 TTML / 增强 LRC / 纯 LRC
+        parsed = yrc ? parseWordLevelLyric(yrc) : { rows: [], enhanced: false, source: 'lrc' };
+        if (!parsed.rows.length)
+            parsed = parseWordLevelLyric(rawLyric);
         if (parsed.enhanced) {
             words = rowsToWords(parsed.rows);
             timingMode = parsed.source;
@@ -98,7 +105,11 @@ export async function prepareLyricMeta({ songmid, rawLyric = '' }) {
     }
     const text = parsed.rows.map((r) => r.text).join('\n') || String(rawLyric || '');
     const mood = classifyMood({ text });
-    return { rows: parsed.rows, enhanced: parsed.enhanced, words, transRows: qrc?.transRows || null, mood, timingMode, wordScope, text };
+    return {
+        rows: parsed.rows, enhanced: parsed.enhanced, words,
+        transRows: qrc?.transRows || parseTransLrcPlain(transLyric),
+        mood, timingMode, wordScope, text,
+    };
 }
 /** 从已下载的音频窗口提取声学线索、强度曲线与高潮点，并据此修正情绪 */
 export async function analyzeAudioWindow(file, { start = 0, duration = 8, text = '', title = '' } = {}) {
@@ -154,10 +165,10 @@ function startAudioJob(options) {
     };
 }
 /** 歌词播放器卡：QRC/歌词情绪先返回，音频在后台准备，渲染帧时并行下载 */
-export async function prepareLyricVideo({ songmid, mediaId, userKey = '', start = 0, duration = 8, rawLyric = '', cfg = {}, }) {
+export async function prepareLyricVideo({ songmid, mediaId, userKey = '', start = 0, duration = 8, rawLyric = '', transLyric = '', yrc = '', cfg = {}, }) {
     if (!songmid)
         return null;
-    const meta = await prepareLyricMeta({ songmid, rawLyric });
+    const meta = await prepareLyricMeta({ songmid, rawLyric, transLyric, yrc });
     const audio = startAudioJob({ songmid, mediaId, userKey, cfg });
     // 音频下载与帧渲染并行；下载完成后补做声学分析，编码前有界等待即可拿到真实强度曲线与修正情绪
     // 同时做全曲高潮检测（8kHz 全曲解码约 0.4s），让进度条鼓包落在整首歌真正的副歌位置

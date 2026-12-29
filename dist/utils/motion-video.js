@@ -180,21 +180,21 @@ function videoEncoderSpec(id) {
     }
     if (id === 'h264_nvenc') {
         return {
-            id, hardware: true, maxWorkers: 3, preInputArgs: [], filterSuffix: '',
+            id, hardware: true, maxWorkers: 10, preInputArgs: [], filterSuffix: '',
             baseArgs: ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'hq', '-rc', 'vbr', '-pix_fmt', 'yuv420p', '-b:v', '0'],
             rateArgs: (crf) => ['-cq', String(Number(crf) + 2)],
         };
     }
     if (id === 'h264_qsv') {
         return {
-            id, hardware: true, maxWorkers: 2, preInputArgs: [], filterSuffix: 'format=nv12',
+            id, hardware: true, maxWorkers: 6, preInputArgs: [], filterSuffix: 'format=nv12',
             baseArgs: ['-c:v', 'h264_qsv', '-preset', 'veryfast'],
             rateArgs: (crf) => ['-global_quality', String(crf)],
         };
     }
     if (id === 'h264_amf') {
         return {
-            id, hardware: true, maxWorkers: 2, preInputArgs: [], filterSuffix: '',
+            id, hardware: true, maxWorkers: 6, preInputArgs: [], filterSuffix: '',
             baseArgs: ['-c:v', 'h264_amf', '-quality', 'balanced', '-rc', 'cqp', '-pix_fmt', 'yuv420p'],
             rateArgs: (crf) => {
                 const q = String(crf);
@@ -204,7 +204,7 @@ function videoEncoderSpec(id) {
     }
     if (id === 'h264_videotoolbox') {
         return {
-            id, hardware: true, maxWorkers: 4, preInputArgs: [], filterSuffix: '',
+            id, hardware: true, maxWorkers: 6, preInputArgs: [], filterSuffix: '',
             baseArgs: ['-c:v', 'h264_videotoolbox', '-allow_sw', '0', '-pix_fmt', 'yuv420p'],
             rateArgs: (crf) => ['-q:v', String(Math.max(1, Math.min(100, Math.round(100 - Number(crf) * 1.65))))],
         };
@@ -930,7 +930,7 @@ export function resolveVideoCpus() {
 export function mobileWorkerCap(bigCoreCount) {
     return bigCoreCount >= 2 ? Math.max(2, Math.floor(bigCoreCount / 2)) : 1;
 }
-export function planFastWorkers(frameCount) {
+export function planFastWorkers(frameCount, { hardware = false } = {}) {
     const cores = effectiveCpuCount();
     const reserve = envInt('QQM_VIDEO_CPU_RESERVE', 1, 0, 16);
     const { usable } = resolveCpuBudget(cores, reserve);
@@ -976,9 +976,10 @@ export function planFastWorkers(frameCount) {
     const ftDefault = coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1;
     let ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault;
     const x264Threads = envInt('QQM_VIDEO_X264_THREADS', 2, 1, 16);
-    // Windows/macOS 没有 taskset：按总线程数不超过可用核留下响应余量；Linux 由亲和性保证预留核
-    if (process.platform !== 'linux') {
-        const threadCap = Math.max(1, Math.floor(usable / Math.max(1, ft + x264Threads)));
+    // Windows/macOS 没有 taskset：按总线程数不超过可用核留下响应余量；Linux 由亲和性保证预留核。
+    // 硬件编码不占 x264 线程，每 worker 只算 ft + 1；显式 QQM_VIDEO_WORKERS 不再被压回。
+    if (!envWorkersSet && process.platform !== 'linux') {
+        const threadCap = Math.max(1, Math.floor(usable / Math.max(1, ft + (hardware ? 1 : x264Threads))));
         workers = Math.max(1, Math.min(workers, threadCap));
     }
     return { workers, ft, x264Threads, cores, reserve, usable, memMb, memReserveMb, workerMemMb };
@@ -1589,7 +1590,12 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         const fps = plan.fps;
         const frames = plan.frames;
         const duration = frames / fps;
-        const tier = planFastWorkers(frames);
+        // Windows 自动探测 NVENC/QSV/AMF（实测高并行 NVENC 比 libx264 快约 20%）；Linux/Android
+        // 仍只在 ≤4 核时自动硬编，避免反馈中 Android VAAPI 失败与普通 x86 调度问题。
+        const videoEncoder = await selectVideoEncoder(encoder, {
+            autoHardware: effectiveCpuCount() <= 4 || process.platform === 'win32',
+        });
+        const tier = planFastWorkers(frames, { hardware: videoEncoder.hardware });
         // 音频后台预编码（AAC 完成后混流只需 copy）
         audioJob = (async () => {
             let audioInfo = data?.videoAudio;
@@ -1614,7 +1620,6 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
             return out;
         })().catch(() => null); // async-ok: async IIFE 返回 Promise
         const filterScriptOption = await filterScriptOptionFor(encoder);
-        const videoEncoder = await selectVideoEncoder(encoder, { autoHardware: tier.cores <= 4 });
         const profile = effectiveVideoProfile();
         const hardwareCap = Number(process.env.QQM_VIDEO_WORKERS) > 0 ? tier.workers : (videoEncoder.maxWorkers || tier.workers);
         let active = Math.min(tier.workers, hardwareCap, frames);

@@ -6,7 +6,7 @@
  * 可直接经 rowsToWords 转成 videoWords 喂给 mask_lut.png 的 worded 分支。
  */
 import { parseQrc } from './qrc.js'
-import { parseEnhancedLrc } from './lyric-align.js'
+import { applyLrcOffset, lrcOffsetMs, parseEnhancedLrc } from './lyric-align.js'
 
 const LRC_TIME_TAG = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/
 const YRC_CHAR = /\((-?\d+),(\d+)\)/g
@@ -54,7 +54,7 @@ export function parseYrc(raw) {
     if (!total.trim()) continue
     rows.push({ time: lineStart, end: lastEnd, text: total.trim(), chars })
   }
-  return { rows, enhanced: rows.some((r) => r.chars.length > 1 && r.chars[1].time > r.chars[0].time), source: 'yrc' }
+  return { rows, enhanced: rows.some((r) => r.chars.some((c) => Math.abs(c.time - r.time) > 1e-6)), source: 'yrc' }
 }
 
 /** TTML（NeriPlayer / Apple）：<p begin="..." end="..."><span begin="..." end="...">字</span></p> */
@@ -96,7 +96,7 @@ export function parseTtml(raw) {
       chars,
     })
   }
-  return { rows, enhanced: rows.some((r) => r.chars.length > 1 && r.chars[1].time > r.chars[0].time), source: 'ttml' }
+  return { rows, enhanced: rows.some((r) => r.chars.some((c) => Math.abs(c.time - r.time) > 1e-6)), source: 'ttml' }
 }
 
 /**

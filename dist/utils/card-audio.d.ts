@@ -3,10 +3,12 @@ export declare function acousticConfidenceCap(): number;
 export declare function applyAcousticConfidence(words: any, { enhanced }?: {
     enhanced?: boolean;
 }): any;
-/** 只依赖歌词的快速部分：QRC 逐字时间 + 纯歌词情绪（不碰网络音频） */
-export declare function prepareLyricMeta({ songmid, rawLyric }: {
+/** 只依赖歌词的快速部分：QRC / YRC 逐字时间 + 纯歌词情绪（不碰网络音频） */
+export declare function prepareLyricMeta({ songmid, rawLyric, transLyric, yrc }: {
     rawLyric?: string;
     songmid: any;
+    transLyric?: string;
+    yrc?: string;
 }): Promise<{
     rows: any;
     enhanced: any;
@@ -221,14 +223,16 @@ export declare function analyzeAudioWindow(file: any, { start, duration, text, t
 /** 整首歌解码为 8kHz 单声道 PCM 做全曲高潮检测，返回全曲绝对秒数的副歌峰 */
 export declare function analyzeFullChorus(file: any): Promise<any[]>;
 /** 歌词播放器卡：QRC/歌词情绪先返回，音频在后台准备，渲染帧时并行下载 */
-export declare function prepareLyricVideo({ songmid, mediaId, userKey, start, duration, rawLyric, cfg, }: {
+export declare function prepareLyricVideo({ songmid, mediaId, userKey, start, duration, rawLyric, transLyric, yrc, cfg, }: {
     cfg?: {};
     duration?: number;
     mediaId: any;
     rawLyric?: string;
     songmid: any;
     start?: number;
+    transLyric?: string;
     userKey?: string;
+    yrc?: string;
 }): Promise<{
     rows: any;
     enhanced: any;

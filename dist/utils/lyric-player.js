@@ -3,7 +3,9 @@ import { renderCard } from './render.js';
 import { logInfo, logWarn } from './log.js';
 import { cardOutputModeOf } from './theme.js';
 const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
-const META = /\[(?:ar|al|ti|by|offset|length|re|ve|ver|id|language|kana|hash|sign|tool|encoding|au|composer|publisher|bpm|total):[^\]]*\]/gi;
+// 非 QQ 音源 LRC 头里常见 [QQ：...] / [来源:...] / [by:...] 等元信息，必须剔除，否则会显示在歌词开头
+const META = /\[(?:ar|al|ti|by|qq|source|from|provider|url|offset|length|re|ve|ver|id|language|kana|hash|sign|tool|encoding|au|composer|publisher|bpm|total|lyricist|writer|producer|arranger|mixer|master|label|来源|歌词|版权|QQ音乐)[:：][^\]]*\]/gi;
+const WATERMARK = /^(?:QQ音乐|网易云音乐|酷狗音乐|酷我音乐|汽水音乐|LRCLib|歌词由[^\n]{0,40}提供)$/i;
 const WIDTHS = [920, 1120, 1440];
 const TWO_COLUMN_LIMIT = 88;
 function decodeEntities(raw) {
@@ -16,17 +18,22 @@ function decodeEntities(raw) {
     });
 }
 export function lyricRecords(raw) {
-    const text = decodeEntities(String(raw || '')).replace(/\ufeff/g, '').replace(/<br\s*\/?>/gi, '\n').replace(META, '');
+    const source = decodeEntities(String(raw || '')).replace(/\ufeff/g, '').replace(/<br\s*\/?>/gi, '\n');
+    const offsetMatch = source.match(/\[offset\s*[:：]\s*([+-]?\d+)\s*\]/i);
+    const offset = offsetMatch ? (Number(offsetMatch[1]) || 0) / 1000 : 0;
+    const text = source.replace(META, '');
     const records = [];
     for (let line of text.split(/\r\n?|\n/)) {
         line = line.trim();
         const times = [];
         let m;
         while ((m = line.match(/^\[(\d{1,4}):(\d{2})(?:[.:](\d{1,3}))?\]/))) {
-            times.push(+m[1] * 60 + +m[2] + Number('0.' + (m[3] || '0')));
+            times.push(+m[1] * 60 + +m[2] + Number('0.' + (m[3] || '0')) + offset);
             line = line.slice(m[0].length).trimStart();
         }
         line = line.replace(/<\d+,\d+(?:,\d+)?>|<\d{1,4}:\d{2}(?:[.:]\d{1,3})?>/g, '').replace(/<\/?(?:font|span|b|i)(?:\s[^>]*)?>/gi, '').trim();
+        if (!line || WATERMARK.test(line))
+            continue;
         if (line)
             for (const time of times.length ? times : [null])
                 records.push({ time, text: line });
@@ -125,13 +132,16 @@ function isForeignLyrics(rows) {
     return foreign > 0 && foreign / Math.max(1, han + foreign) >= 0.45;
 }
 /** 把翻译行按时间对齐到歌词行，仅外语歌显示小字译文 */
-export function attachTranslations(pages, transRows) {
+export function attachTranslations(pages, transRows, transOffsetMs = 0) {
     if (!Array.isArray(transRows) || !transRows.length || !pages.length)
         return;
     const allRows = pages.flatMap((p) => p.columns || [p.left || []]).flat();
     if (!isForeignLyrics(allRows))
         return;
-    const timed = transRows.filter((r) => Number.isFinite(Number(r.time)) && String(r.text || '').trim());
+    const delta = (Number(transOffsetMs) || 0) / 1000;
+    const timed = transRows
+        .map((r) => ({ ...r, time: Number(r.time) + delta }))
+        .filter((r) => Number.isFinite(r.time) && String(r.text || '').trim());
     if (!timed.length)
         return;
     // 每行歌词找时间最接近且误差 < 0.6s 的译文；重复副歌按出现次序消耗，避免重复贴同一句
@@ -252,14 +262,31 @@ export async function sendLyricPlayer(e, song, cfg, { sendGate = null } = {}) {
     const stages = [];
     const lap = (name) => stages.push(`${name}=${((Date.now() - tAll) / 1000).toFixed(1)}s`);
     let raw = song.lyric || '';
-    if (!raw && song.songmid && !song.local) {
+    let transRaw = song.trans || '';
+    let yrcRaw = song.yrc || '';
+    let transOffsetMs = 0;
+    if (song.songmid && !song.local) {
         let timer;
         try {
+            // 带上歌名/歌手/时长：外部音源缺歌词时后端才能走酷狗/LRCLib 兜底；qrc=1 可拿 QQ 逐字与翻译
             const result = await Promise.race([
-                lyric(song.songmid, String(e.user_id || '')),
-                new Promise(resolve => { timer = setTimeout(() => resolve(null), 2500); })
+                lyric(song.songmid, String(e.user_id || ''), {
+                    title: song.songName || '',
+                    artist: song.singerName || '',
+                    duration: song.interval || '',
+                    qrc: 1,
+                }),
+                new Promise(resolve => { timer = setTimeout(() => resolve(null), 4000); })
             ]);
-            raw = result?.lyric || '';
+            if (!raw)
+                raw = result?.lyric || '';
+            if (!transRaw)
+                transRaw = result?.trans || '';
+            if (!yrcRaw)
+                yrcRaw = result?.yrc || '';
+            const om = String(result?.lyric || '').match(/\[offset\s*[:：]\s*([+-]?\d+)\s*\]/i);
+            if (om)
+                transOffsetMs = Number(om[1]) || 0;
         }
         catch { /* 无歌词时仍展示封面和播放信息 */ }
         finally {
@@ -288,14 +315,18 @@ export async function sendLyricPlayer(e, song, cfg, { sendGate = null } = {}) {
                     start: analysisStart,
                     duration: windowOf(pages[0], analysisStart),
                     rawLyric: raw,
+                    transLyric: transRaw,
+                    yrc: yrcRaw,
                     cfg,
                 });
             }
             catch {
                 /* 无声视频兜底 */
             }
-            if (audio?.transRows)
-                attachTranslations(pages, audio.transRows);
+            // 非 QQ 音源也能拿到后端 trans 轨：优先用 QRC 自带 base64 翻译，否则用明文 trans LRC
+            const transRows = audio?.transRows || (await import('./qrc.js')).parseTransLrcPlain(transRaw);
+            if (transRows)
+                attachTranslations(pages, transRows, audio?.transRows ? 0 : transOffsetMs);
         }
         lap('audio');
         try {

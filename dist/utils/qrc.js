@@ -125,6 +125,24 @@ export function parseQrc(input) {
     return { rows, enhanced: rows.some((row) => row.chars.length > 1) };
 }
 const LRC_LINE = /^\[(\d{1,4}):(\d{2})(?:[.:](\d{1,3}))?\](.*)$/;
+function parseTransLrcText(text) {
+    if (!/\[\d{1,4}:\d{2}/.test(text))
+        return null;
+    const offsetMatch = text.match(/\[offset\s*[:：]\s*([+-]?\d+)\s*\]/i);
+    const offset = offsetMatch ? (Number(offsetMatch[1]) || 0) / 1000 : 0;
+    const rows = [];
+    for (const raw of text.replace(/\ufeff/g, '').split(/\r?\n/)) {
+        const m = raw.trim().match(LRC_LINE);
+        if (!m)
+            continue;
+        const time = Number(m[1]) * 60 + Number(m[2]) + Number('0.' + (m[3] || '0').padEnd(3, '0')) + offset;
+        const content = m[4].replace(/<\d+,\d+(?:,\d+)?>/g, '').trim();
+        if (!content || content === '//')
+            continue;
+        rows.push({ time, text: content });
+    }
+    return rows.length ? rows : null;
+}
 /** 解析 base64 编码的行级 LRC 翻译，返回 [{ time, text }]；失败返回 null */
 export function parseTransLrc(input) {
     let text = '';
@@ -134,20 +152,16 @@ export function parseTransLrc(input) {
     catch {
         return null;
     }
-    if (!/\[\d{1,4}:\d{2}/.test(text))
+    return parseTransLrcText(text);
+}
+/** 解析明文 LRC 翻译（网易云 / 酷狗 / LRCLib 等外部音源），也兼容 base64 */
+export function parseTransLrcPlain(input) {
+    const raw = String(input || '').trim();
+    if (!raw)
         return null;
-    const rows = [];
-    for (const raw of text.replace(/\ufeff/g, '').split(/\r?\n/)) {
-        const m = raw.trim().match(LRC_LINE);
-        if (!m)
-            continue;
-        const time = Number(m[1]) * 60 + Number(m[2]) + Number('0.' + (m[3] || '0').padEnd(3, '0'));
-        const content = m[4].replace(/<\d+,\d+(?:,\d+)?>/g, '').trim();
-        if (!content || content === '//')
-            continue;
-        rows.push({ time, text: content });
-    }
-    return rows.length ? rows : null;
+    if (/\[\d{1,4}:\d{2}/.test(raw))
+        return parseTransLrcText(raw);
+    return parseTransLrc(raw);
 }
 const cache = new Map();
 const CACHE_LIMIT = 24;

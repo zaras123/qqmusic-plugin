@@ -347,7 +347,7 @@ export declare function songUrlBest(songmid: any, { quality, mediaId, fallback, 
     quality?: string;
     userKey?: string;
 }): Promise<any>;
-export declare function lyric(songmid: any, userKey?: string): Promise<any>;
+export declare function lyric(songmid: any, userKey?: string, extra?: {}): Promise<any>;
 export declare function hotKeys(userKey?: string): Promise<any>;
 export declare function parseQQMusicIds(text?: string): {
     songmid: string;

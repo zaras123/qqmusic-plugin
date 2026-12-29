@@ -1091,8 +1091,8 @@ export async function songUrlBest(
   throw err
 }
 
-export async function lyric(songmid, userKey = '') {
-  const body = await request('/lyric', { songmid }, 'get', userKey)
+export async function lyric(songmid, userKey = '', extra = {}) {
+  const body = await request('/lyric', { songmid, ...extra }, 'get', userKey)
   return body?.data || body
 }
 

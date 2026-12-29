@@ -11,6 +11,8 @@ export declare function parseQrc(input: any): {
 };
 /** 解析 base64 编码的行级 LRC 翻译，返回 [{ time, text }]；失败返回 null */
 export declare function parseTransLrc(input: any): any[];
+/** 解析明文 LRC 翻译（网易云 / 酷狗 / LRCLib 等外部音源），也兼容 base64 */
+export declare function parseTransLrcPlain(input: any): any[];
 /**
  * 从 QQ 音乐公开接口获取 QRC 逐字歌词（无需登录 Cookie）。
  * 优先内存 → 落盘缓存（默认 7 天）→ 网络（失败重试一次）→ 过期缓存兜底。

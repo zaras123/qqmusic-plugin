@@ -11,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -475,6 +475,31 @@ assert.equal(skippedIntro.frames, 80)
   assert.deepEqual(resolveCpuBudget(22, 1), { cores: 22, reserve: 1, usable: 21 })
   assert.deepEqual(selectRenderCores(ids, sd855, 7), [0, 1, 2, 4, 5, 6, 7], 'reserve one little core, use all others')
   assert.deepEqual(selectRenderCores(ids, sd855, 4), [4, 5, 6, 7], 'capacity-first selection')
+  const prevW = process.env.QQM_VIDEO_WORKERS
+  process.env.QQM_VIDEO_WORKERS = '9'
+  assert.equal(planFastWorkers(4300, { hardware: true }).workers, 9, 'explicit workers not capped by thread budget')
+  if (prevW === undefined) delete process.env.QQM_VIDEO_WORKERS
+  else process.env.QQM_VIDEO_WORKERS = prevW
+}
+
+// 外部音源歌词：[QQ：] 元信息剔除、[offset] 校准、明文 trans LRC 小字译文
+{
+  const { lyricRecords, attachTranslations, playerPages, addTimelineBounds } = await import(pathToFileURL(path.join(runtime, 'utils/lyric-player.js')).href)
+  const { parseTransLrcPlain } = await import(pathToFileURL(path.join(runtime, 'utils/qrc.js')).href)
+  const { parseWordLevelLyric } = await import(pathToFileURL(path.join(runtime, 'utils/lyric-sources.js')).href)
+  const dirty = '[QQ：网易云]\n[qq:]\n[offset:1500]\n[00:01.00]Hello world\n[00:03.00]Second line'
+  const recs = lyricRecords(dirty)
+  assert.equal(recs.length, 2, 'QQ/qq tags stripped')
+  assert.equal(recs[0].time, 2.5, 'LRC offset applied')
+  assert.equal(parseWordLevelLyric(dirty).rows[0].time, 2.5)
+  const trans = parseTransLrcPlain('[by:译者]\n[00:02.50]你好世界\n[00:04.50]第二句')
+  assert.equal(trans.length, 2)
+  const pages = addTimelineBounds(playerPages({ songName: 'Test', duration: '3:00' }, dirty), 180)
+  attachTranslations(pages, trans)
+  assert.ok(pages.flatMap((p) => p.left || []).some((r) => r.trans === '你好世界'), 'plain trans LRC attached')
+  const yrc = parseWordLevelLyric('[00:05.00]hello(0,200)world(250,300)')
+  assert.equal(yrc.source, 'yrc')
+  assert.equal(yrc.enhanced, true, 'YRC word-level timing detected')
 }
 
 console.log('PASS card output mode, real-time timeline, word alignment, mood recognition, translations, low-end chunk plan and audio map')

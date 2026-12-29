@@ -78,7 +78,9 @@ export declare function selectRenderCores(ids: any, capacityById: any, usable: a
 export declare function resolveVideoCpus(): any;
 /** 手机并发上限（保留旧纯函数供显式调优与回归测试；默认已改为按可用核全拉）。 */
 export declare function mobileWorkerCap(bigCoreCount: any): number;
-export declare function planFastWorkers(frameCount: any): {
+export declare function planFastWorkers(frameCount: any, { hardware }?: {
+    hardware?: boolean;
+}): {
     workers: any;
     ft: number;
     x264Threads: any;

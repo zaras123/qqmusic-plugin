@@ -58,7 +58,7 @@ export function parseYrc(raw) {
             continue;
         rows.push({ time: lineStart, end: lastEnd, text: total.trim(), chars });
     }
-    return { rows, enhanced: rows.some((r) => r.chars.length > 1 && r.chars[1].time > r.chars[0].time), source: 'yrc' };
+    return { rows, enhanced: rows.some((r) => r.chars.some((c) => Math.abs(c.time - r.time) > 1e-6)), source: 'yrc' };
 }
 /** TTML（NeriPlayer / Apple）：<p begin="..." end="..."><span begin="..." end="...">字</span></p> */
 export function parseTtml(raw) {
@@ -102,7 +102,7 @@ export function parseTtml(raw) {
             chars,
         });
     }
-    return { rows, enhanced: rows.some((r) => r.chars.length > 1 && r.chars[1].time > r.chars[0].time), source: 'ttml' };
+    return { rows, enhanced: rows.some((r) => r.chars.some((c) => Math.abs(c.time - r.time) > 1e-6)), source: 'ttml' };
 }
 /**
  * 从任意歌词文本中解析字级时间；无字级时间时返回行级 rows 与 enhanced=false。

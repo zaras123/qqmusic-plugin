@@ -33,9 +33,12 @@ export declare function detectOnsets(pcm: any, sampleRate?: number): {
         variationOk: boolean;
     };
 };
-/** 解析增强 LRC：<mm:ss.xx> 插在字前或字后，给出每个字的真实时间戳 */
+/** 读取 LRC 的 [offset:±ms]（非 QQ 音源常用它校准歌词与音频的偏差） */
+export declare function lrcOffsetMs(raw: any): number;
+/** 把 [offset:±ms] 应用到行级/字级时间轴上 */
+export declare function applyLrcOffset(rows: any, offsetMs: any): any;
 export declare function parseEnhancedLrc(raw: any): {
-    rows: any[];
+    rows: any;
     enhanced: boolean;
 };
 /** 把音频解码为单声道 s16le PCM（默认 16kHz 取几秒；全曲高潮分析可传低采样率与长时长） */

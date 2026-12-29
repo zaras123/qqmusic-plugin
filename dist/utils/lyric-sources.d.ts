@@ -15,7 +15,7 @@ export declare function parseTtml(raw: any): {
  * 识别顺序：QRC → TTML → YRC → 增强 LRC → 普通 LRC。
  */
 export declare function parseWordLevelLyric(raw: any): {
-    rows: any[];
+    rows: any;
     enhanced: boolean;
     source: string;
 };
