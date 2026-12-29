@@ -745,10 +745,27 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
         _lap = lambda name: _stages.append(f"{name}={time.monotonic() - _t_all:.1f}s")
         try:
             raw = song.get("lyric") or ""
-            if not raw and song.get("songmid") and not song.get("local"):
+            trans_raw = song.get("trans") or ""
+            yrc_raw = song.get("yrc") or ""
+            trans_offset_ms = 0
+            if song.get("songmid") and not song.get("local"):
                 try:
-                    result = await asyncio.wait_for(self._api.lyric(song["songmid"], self._user_key(event)), 2.5)
-                    raw = (result or {}).get("lyric") or ""
+                    result = await asyncio.wait_for(
+                        self._api.lyric(song["songmid"], self._user_key(event), {
+                            "title": song.get("songName") or "",
+                            "artist": song.get("singerName") or "",
+                            "duration": song.get("interval") or "",
+                            "qrc": 1,
+                        }), 4.0)
+                    if not raw:
+                        raw = (result or {}).get("lyric") or ""
+                    if not trans_raw:
+                        trans_raw = (result or {}).get("trans") or ""
+                    if not yrc_raw:
+                        yrc_raw = (result or {}).get("yrc") or ""
+                    om = re.search(r"\[offset\s*[:：]\s*([+-]?\d+)\s*\]", str((result or {}).get("lyric") or ""), re.I)
+                    if om:
+                        trans_offset_ms = float(om.group(1)) or 0
                 except Exception:
                     pass  # 无歌词时仍展示封面与播放信息
             pages = list(player_pages(song, raw))
@@ -758,14 +775,15 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
             audio_task = None
             if video:
                 from .lyric_layout import attach_translations, video_window_start
-                from .qrc import fetch_qrc
+                from .qrc import fetch_qrc, parse_trans_lrc_plain
 
                 songmid = str(song.get("songmid") or song.get("media_mid") or "")
                 meta = None
-                try:
-                    meta = await fetch_qrc(songmid, timeout=2.6)
-                except Exception:  # noqa: BLE001
-                    meta = None
+                if re.match(r"^[0-9A-Za-z]{10,}$", songmid):
+                    try:
+                        meta = await fetch_qrc(songmid, timeout=2.6)
+                    except Exception:  # noqa: BLE001
+                        meta = None
                 text = ""
                 words = None
                 trans_rows = None
@@ -784,11 +802,12 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                         for row in meta["rows"]
                     ]
                     trans_rows = meta.get("trans_rows")
-                elif raw:
-                    # QRC 不可用时直接消费自带字级时间的歌词源（TTML / YRC / 增强 LRC），
-                    # 避免明明有逐字时间却退化成整行高亮
+                else:
+                    # QRC 不可用时优先外部音源 YRC，再退 TTML / 增强 LRC
                     from .lyric_sources import parse_word_level_lyric, rows_to_words
-                    src = parse_word_level_lyric(raw)
+                    src = parse_word_level_lyric(yrc_raw) if yrc_raw else {"rows": [], "enhanced": False}
+                    if not src["rows"] and raw:
+                        src = parse_word_level_lyric(raw)
                     if src["enhanced"]:
                         text = "\n".join(r["text"] for r in src["rows"])
                         words = rows_to_words(src["rows"])
@@ -798,8 +817,10 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Storage):
                         for column in page.get("columns") or [page.get("left") or []]:
                             rows.extend(str(row.get("text") or "") for row in column or [])
                     text = "\n".join(rows)
+                if not trans_rows:
+                    trans_rows = parse_trans_lrc_plain(trans_raw)
                 if trans_rows:
-                    attach_translations(pages, trans_rows)
+                    attach_translations(pages, trans_rows, 0 if meta else trans_offset_ms)
                 for index, page in enumerate(pages):
                     # 完整歌曲视频从 0:00 开始（进度条 0%、歌词从第一行起）；
                     # 声学分析仍从第一句真正唱的歌词开始，避免把前奏/制作信息当成人声。

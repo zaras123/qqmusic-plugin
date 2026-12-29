@@ -38,8 +38,38 @@ def _lrc_stamp(m: re.Match) -> float:
     return _round3(int(m.group(1)) * 60 + int(m.group(2)) + float("0." + (m.group(3) or "0").ljust(3, "0")))
 
 
+OFFSET = re.compile(r"\[offset\s*[:：]\s*([+-]?\d+)\s*\]", re.I)
+
+
+def lrc_offset_ms(raw: str) -> float:
+    m = OFFSET.search(str(raw or ""))
+    return float(m.group(1)) if m else 0.0
+
+
+def apply_lrc_offset(rows: list[dict], offset_ms: float) -> list[dict]:
+    delta = float(offset_ms or 0) / 1000
+    if not delta:
+        return rows
+    out = []
+    for row in rows:
+        r = dict(row)
+        if r.get("time") is not None:
+            r["time"] = float(r["time"]) + delta
+        if r.get("end") is not None:
+            r["end"] = float(r["end"]) + delta
+        if isinstance(r.get("chars"), list):
+            r["chars"] = [
+                {**c, **({"time": float(c["time"]) + delta} if c.get("time") is not None else {}),
+                 **({"end": float(c["end"]) + delta} if c.get("end") is not None else {})}
+                for c in r["chars"]
+            ]
+        out.append(r)
+    return out
+
+
 def parse_enhanced_lrc(raw: str) -> dict:
     text = str(raw or "").replace("\ufeff", "").replace("<br>", "\n").replace("<br/>", "\n")
+    offset = lrc_offset_ms(text)
     rows = []
     for line in text.splitlines():
         line = line.strip()
@@ -68,7 +98,7 @@ def parse_enhanced_lrc(raw: str) -> dict:
         c["text"].strip() and abs(c["time"] - row["time"]) > 1e-6
         for row in rows for c in row["chars"]
     )
-    return {"rows": rows, "enhanced": enhanced, "source": "enhanced" if enhanced else "lrc"}
+    return {"rows": apply_lrc_offset(rows, offset), "enhanced": enhanced, "source": "enhanced" if enhanced else "lrc"}
 
 
 def parse_yrc(raw: str) -> dict:
@@ -101,7 +131,7 @@ def parse_yrc(raw: str) -> dict:
         if not total.strip():
             continue
         rows.append({"time": line_start, "end": last_end, "text": total.strip(), "chars": chars})
-    enhanced = any(len(r["chars"]) > 1 and r["chars"][1]["time"] > r["chars"][0]["time"] for r in rows)
+    enhanced = any(any(abs(c["time"] - r["time"]) > 1e-6 for c in r["chars"]) for r in rows)
     return {"rows": rows, "enhanced": enhanced, "source": "yrc"}
 
 
@@ -138,7 +168,7 @@ def parse_ttml(raw: str) -> dict:
             "text": total.strip(),
             "chars": chars,
         })
-    enhanced = any(len(r["chars"]) > 1 and r["chars"][1]["time"] > r["chars"][0]["time"] for r in rows)
+    enhanced = any(any(abs(c["time"] - r["time"]) > 1e-6 for c in r["chars"]) for r in rows)
     return {"rows": rows, "enhanced": enhanced, "source": "ttml"}
 
 
@@ -152,18 +182,19 @@ def parse_word_level_lyric(raw: str) -> dict:
     text = str(raw or "").replace("\ufeff", "")
     if not text.strip():
         return {"rows": [], "enhanced": False, "source": "lrc"}
+    offset = lrc_offset_ms(text)
     if re.search(r"\[-?\d+,-?\d+\][^\n]*\(-?\d+,\d+\)", text):
         qrc = _parse_qrc_text(text)
         if qrc["rows"]:
-            return qrc
+            return {**qrc, "rows": apply_lrc_offset(qrc["rows"], offset)}
     if "<tt" in text and re.search(r"<p\b[^>]*begin=\"", text):
         ttml = parse_ttml(text)
         if ttml["rows"]:
-            return ttml
+            return {**ttml, "rows": apply_lrc_offset(ttml["rows"], offset)}
     if re.search(r"\[\d{1,2}:\d{2}[.:]\d{1,3}\][^\n]*\(-?\d+,\d+\)", text):
         yrc = parse_yrc(text)
         if yrc["rows"]:
-            return yrc
+            return {**yrc, "rows": apply_lrc_offset(yrc["rows"], offset)}
     return parse_enhanced_lrc(text)
 
 

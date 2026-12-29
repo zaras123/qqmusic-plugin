@@ -768,8 +768,9 @@ async def song_url_best(
 # ──────────── 歌词/热搜 ────────────
 
 
-async def lyric(songmid: str, user_key: str = "") -> Any:
-    body = await request("/lyric", {"songmid": songmid}, "get", user_key)
+async def lyric(songmid: str, user_key: str = "", extra: dict | None = None) -> Any:
+    params = {"songmid": songmid, **(extra or {})}
+    body = await request("/lyric", params, "get", user_key)
     return (body or {}).get("data") or body
 
 

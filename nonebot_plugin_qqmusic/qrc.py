@@ -134,26 +134,40 @@ def _push_char(chars: list, text: str, start_ms: int, duration_ms: int) -> None:
     chars.append({"text": text, "time": start, "end": end})
 
 
-def parse_trans_lrc(raw: str | None) -> list[dict] | None:
-    """解析 base64 编码的行级 LRC 翻译，返回 [{time, text}]；失败返回 None。"""
-    try:
-        text = base64.b64decode(str(raw or ""), validate=False).decode("utf-8", errors="replace")
-    except Exception:  # noqa: BLE001
-        return None
+def _parse_trans_lrc_text(text: str) -> list[dict] | None:
     if not re.search(r"\[\d{1,4}:\d{2}", text):
         return None
+    om = re.search(r"\[offset\s*[:：]\s*([+-]?\d+)\s*\]", text, re.I)
+    offset = (float(om.group(1)) if om else 0.0) / 1000
     rows = []
     for raw_line in text.replace("\ufeff", "").splitlines():
         match = _LRC_LINE.match(raw_line.strip())
         if not match:
             continue
         fraction = (match.group(3) or "0").ljust(3, "0")
-        time = int(match.group(1)) * 60 + int(match.group(2)) + int(fraction) / 1000
+        time = int(match.group(1)) * 60 + int(match.group(2)) + int(fraction) / 1000 + offset
         content = re.sub(r"<\d+,\d+(?:,\d+)?>", "", match.group(4)).strip()
         if not content or content == "//":
             continue
         rows.append({"time": time, "text": content})
     return rows or None
+
+
+def parse_trans_lrc(raw: str | None) -> list[dict] | None:
+    """解析 base64 编码的行级 LRC 翻译，返回 [{time, text}]；失败返回 None。"""
+    try:
+        text = base64.b64decode(str(raw or ""), validate=False).decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        return None
+    return _parse_trans_lrc_text(text)
+
+
+def parse_trans_lrc_plain(raw: str | None) -> list[dict] | None:
+    """解析外部音源的明文 LRC 翻译（网易云 / 酷狗 / LRCLib），也兼容 base64。"""
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    return _parse_trans_lrc_text(s) if re.search(r"\[\d{1,4}:\d{2}", s) else parse_trans_lrc(s)
 
 
 _QRC_CACHE: dict[str, dict | None] = {}
