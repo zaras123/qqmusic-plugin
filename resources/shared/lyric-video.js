@@ -2,6 +2,53 @@
 // Opening/playing deck motion follows resources/shared/media-motion.js; the mood-colored
 // progress bar and chorus position markers follow NeriPlayer's progress-bar design.
 (() => {
+  const rgbOf = (hex) => {
+    const h = String(hex || '').replace('#', '')
+    const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.padEnd(6, '0').slice(0, 6)
+    const n = parseInt(full, 16)
+    return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`
+  }
+  // 音频分析在后台完成时用它原地刷新进度条/高潮带/情绪标签色，无需重跑 qqmCardVideo 或重烘焙其它图层
+  window.qqmUpdateChorusAndChips = (opts = {}) => {
+    const mood = opts.mood && typeof opts.mood === 'object' ? opts.mood : {}
+    const accent = mood.accent || '#f0f4ff'
+    const accent2 = mood.accent2 || accent
+    const root = document.documentElement
+    root.style.setProperty('--qqm-acc-rgb', rgbOf(accent))
+    root.style.setProperty('--qqm-acc2-rgb', rgbOf(accent2))
+    for (const chip of document.querySelectorAll('.mood-chip')) {
+      const key = chip.dataset.mood || ''
+      const chipDef = (Array.isArray(mood.chips) ? mood.chips : []).find((m) => m && m.key === key)
+      chip.style.setProperty('--mood', (chipDef && chipDef.accent) || accent)
+    }
+    const track = document.querySelector('.track')
+    if (!track) return
+    track.querySelectorAll('.qm-hp').forEach((m) => m.remove())
+    const start = Number(opts.start) || 0
+    const total = Number(opts.total) || Math.max(Number(opts.end) || 1, 1)
+    const chorus = Array.isArray(opts.chorus) && opts.chorus.length
+      ? opts.chorus.map((hp) => ({
+          start: Number(hp && (hp.start ?? hp.peak)),
+          end: Number(hp && (hp.end ?? hp.peak)),
+          strength: Number(hp && hp.strength) || 0.5,
+        }))
+      : (Array.isArray(opts.highPoints) ? opts.highPoints : []).map((hp) => ({
+          start: start + Number(hp && (hp.start ?? hp.peak)),
+          end: start + Number(hp && (hp.end ?? hp.peak)),
+          strength: Number(hp && hp.strength) || 0.5,
+        }))
+    for (const hp of chorus) {
+      if (!Number.isFinite(hp.start) || !Number.isFinite(hp.end) || total <= 0) continue
+      const from = Math.min(100, Math.max(0, (hp.start / total) * 100))
+      const to = Math.min(100, Math.max(0, (hp.end / total) * 100))
+      const widthPct = Math.max(1.2, to - from)
+      const mark = document.createElement('span')
+      mark.className = 'qm-hp'
+      mark.style.left = from.toFixed(2) + '%'
+      mark.style.width = widthPct.toFixed(2) + '%'
+      track.append(mark)
+    }
+  }
   window.qqmCardVideo = opts => {
     const lines = Array.isArray(opts.lines) ? opts.lines : []
     const start = Number(opts.start) || 0
@@ -18,14 +65,6 @@
     const tempo = Number(mood.tempo) || 1
     const accent = mood.accent || '#f0f4ff'
     const accent2 = mood.accent2 || accent
-    const rgbOf = (hex) => {
-      const h = String(hex || '').replace('#', '')
-      const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h.padEnd(6, '0').slice(0, 6)
-      const n = parseInt(full, 16)
-      return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`
-    }
-    const accentRgb = rgbOf(accent)
-    const accent2Rgb = rgbOf(accent2)
     // NeriPlayer PlayingBarsMotion 的 FastOutSlowIn（cubic-bezier .4,0,.2,1）往返曲线
     const fastOutSlowIn = (() => {
       const cx = (s) => 3 * (1 - s) * (1 - s) * s * 0.4 + 3 * (1 - s) * s * s * 0.2 + s * s * s
@@ -69,14 +108,14 @@
       .lyric-column p.qm-active .tr, .lyric-column p.qm-past .tr { color:rgba(255,255,255,.56); -webkit-text-fill-color:rgba(255,255,255,.56); }
       /* 情绪只反映在进度条：填充色=心情，副歌/高潮段用情绪色高亮带标出；背景与其它 UI 不变 */
       .track { position:relative!important; overflow:visible!important; }
-      .track > i { background:linear-gradient(90deg, rgba(${accentRgb},1), rgba(${accent2Rgb},1))!important;
+      .track > i { background:linear-gradient(90deg, rgba(var(--qqm-acc-rgb),1), rgba(var(--qqm-acc2-rgb),1))!important;
         transition:none!important; }
       .track > i:after { transition:none!important; transform-origin:center; }
       .qm-hp { position:absolute; top:50%; pointer-events:none; border-radius:999px;
         transform:translateY(-50%); transition:none!important; height:7px;
-        background:linear-gradient(90deg, rgba(${accentRgb},0) 0%, rgba(${accentRgb},.85) 14%,
-          rgba(${accent2Rgb},1) 50%, rgba(${accentRgb},.85) 86%, rgba(${accentRgb},0) 100%);
-        box-shadow:0 0 10px rgba(${accentRgb},.45); }
+        background:linear-gradient(90deg, rgba(var(--qqm-acc-rgb),0) 0%, rgba(var(--qqm-acc-rgb),.85) 14%,
+          rgba(var(--qqm-acc2-rgb),1) 50%, rgba(var(--qqm-acc-rgb),.85) 86%, rgba(var(--qqm-acc-rgb),0) 100%);
+        box-shadow:0 0 10px rgba(var(--qqm-acc-rgb),.45); }
     `
     document.head.append(style)
     nodes.forEach((node, i) => {
@@ -144,34 +183,8 @@
 
     const track = document.querySelector('.track')
     const trackFill = document.querySelector('.track > i') || document.querySelector('.track i')
-    if (track) {
-      track.style.position = 'relative'
-      track.style.overflow = 'visible'
-      // 全曲高潮检测给出整首歌绝对秒数的副歌范围；没有全曲数据时退回 8 秒窗口高潮点（相对 start）
-      const chorus = Array.isArray(opts.chorus) && opts.chorus.length
-        ? opts.chorus.map((hp) => ({
-            start: Number(hp && (hp.start ?? hp.peak)),
-            end: Number(hp && (hp.end ?? hp.peak)),
-            strength: Number(hp && hp.strength) || 0.5,
-          }))
-        : (Array.isArray(opts.highPoints) ? opts.highPoints : []).map((hp) => ({
-            start: start + Number(hp && (hp.start ?? hp.peak)),
-            end: start + Number(hp && (hp.end ?? hp.peak)),
-            strength: Number(hp && hp.strength) || 0.5,
-          }))
-      // 在副歌/高潮段画情绪色高亮带（只标出那一段，不做膨胀/呼吸动画）
-      for (const hp of chorus) {
-        if (!Number.isFinite(hp.start) || !Number.isFinite(hp.end) || total <= 0) continue
-        const from = Math.min(100, Math.max(0, (hp.start / total) * 100))
-        const to = Math.min(100, Math.max(0, (hp.end / total) * 100))
-        const widthPct = Math.max(1.2, to - from)
-        const mark = document.createElement('span')
-        mark.className = 'qm-hp'
-        mark.style.left = from.toFixed(2) + '%'
-        mark.style.width = widthPct.toFixed(2) + '%'
-        track.append(mark)
-      }
-    }
+    if (track) { track.style.position = 'relative'; track.style.overflow = 'visible' }
+    window.qqmUpdateChorusAndChips(opts)
     const times = [...document.querySelectorAll('.times span')]
     const fmt = value => {
       const sec = Math.max(0, Math.floor(value + 1e-6))

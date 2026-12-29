@@ -256,11 +256,12 @@ function videoEncoderSpec(id) {
     }
   }
   if (id === 'h264_mediacodec') {
-    // Termux / Android：有 MediaCodec 时把编码卸载到手机硬编，避免纯 CPU 软编被系统抢占
+    // Termux / Android：有 MediaCodec 时把编码卸载到手机硬编，避免纯 CPU 软编被系统抢占；
+    // 2 路并发匹配手机 2 worker，3600k 高码率保证缩放后文字/歌词边缘依旧清晰
     return {
-      id, hardware: true, maxWorkers: 1, preInputArgs: [], filterSuffix: '',
+      id, hardware: true, maxWorkers: 2, preInputArgs: [], filterSuffix: '',
       baseArgs: ['-c:v', 'h264_mediacodec', '-pix_fmt', 'yuv420p'],
-      rateArgs: (crf) => ['-b:v', `${Math.round(2600 * Math.pow(22 / Math.max(10, Number(crf) || 22), 1.6))}k`],
+      rateArgs: (crf) => ['-b:v', `${Math.round(3600 * Math.pow(22 / Math.max(10, Number(crf) || 22), 1.6))}k`],
     }
   }
   return null
@@ -985,11 +986,15 @@ export function planFastWorkers(frameCount, { hardware = false } = {}) {
     workers = Math.max(1, Math.min(workers, memWorkers))
   }
   const ftEnv = Number(process.env.QQM_VIDEO_FILTER_THREADS)
-  // 按可用核（已扣预留核）分配滤镜线程，把所有参与核拉满而不挤占预留核
+  // 按可用核（已扣预留核）分配滤镜线程，把所有参与核拉满而不挤占预留核。
+  // 手机（2 大核 + 多小核）单 worker 串行 overlay 链为主，多线程反而增加锁与调度开销：
+  // 645 帧实测 ft=1/xt=1 的 CPU 总耗时 3.83s vs ft=3/xt=2 的 5.03s（约 −24%），
+  // 且 2 worker × 2 线程恰好占满 2 个大核、编码线程让给小核，画质与内容完全不变。
   const coresPerWorker = usable / Math.max(1, workers)
-  const ftDefault = coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1
+  const mobile = topo.android
+  const ftDefault = mobile ? 1 : (coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1)
   let ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault
-  const x264Threads = envInt('QQM_VIDEO_X264_THREADS', 2, 1, 16)
+  const x264Threads = envInt('QQM_VIDEO_X264_THREADS', mobile ? 1 : 2, 1, 16)
   // Windows/macOS 没有 taskset：每 worker 算 1 个主执行流（ffmpeg 滤镜线程与 x264 线程是流水交替
   // 而非相加并行，硬编更是零 x264 线程）；旧公式 usable/(ft+x264Threads) 在 4 核机只给 1 个 worker，
   // 实测 W=1 43.5s vs W=3 27.3s（慢 59%）。上限取 usable，留 1 核由 usable 已扣除的预留核保证。
@@ -1583,6 +1588,54 @@ function buildFastSegmentFilter(plan, seg, opts) {
 }
 
 /**
+ * 等待后台音频分析（下载 + 全曲 8kHz 高潮检测）并装配高潮带。
+ * 旧版固定 2.5s race：手机上音频下载常需 3~10s，超时后 videoChorus 丢失，进度条高潮段就「经常看不到」；
+ * 现在默认最多等 12s（QQM_VIDEO_ANALYSIS_WAIT_MS 可调），200ms 轮询，一就绪立刻进入预烘焙，
+ * 且若全曲检测确实无峰/无音频，给一个歌词进度兜底高亮带，保证进度条始终有副歌标记。
+ */
+export async function resolveVideoAudioEnrichment(data) {
+  let enriched = data
+  const waitMs = envInt('QQM_VIDEO_ANALYSIS_WAIT_MS', 12000, 500, 60000)
+  const analysis = data?.videoAudio?.analysis
+  let result = null
+  let settled = false
+  if (analysis && typeof analysis.then === 'function') {
+    Promise.resolve(analysis).catch(() => null).then((value) => {
+      result = value
+      settled = true
+      return value
+    })
+    const deadline = Date.now() + waitMs
+    while (!settled && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    }
+    if (result) {
+      enriched = {
+        ...data,
+        ...(result.mood ? { videoMood: result.mood, videoIntensity: result.intensity, videoHighPoints: result.highPoints } : {}),
+        videoChorus: Array.isArray(result.chorus) ? result.chorus : null,
+      }
+    }
+  }
+  const fmt = (sec) => `${Math.floor(Math.max(0, sec) / 60)}:${String(Math.floor(Math.max(0, sec) % 60)).padStart(2, '0')}`
+  const chorus = Array.isArray(enriched.videoChorus) ? enriched.videoChorus : []
+  let source = chorus.length ? 'detectChorus' : ''
+  if (!chorus.length && !(Array.isArray(enriched.videoHighPoints) && enriched.videoHighPoints.length)) {
+    const total = Number(enriched.total) || Number(enriched.interval) || 0
+    const start = total > 0 ? Math.round(total * 0.4) : 60
+    const end = Math.min(total || start + 30, start + 30)
+    enriched = { ...enriched, videoChorus: [{ start, end, peak: (start + end) / 2, strength: 0.5, fallback: true }] }
+    source = 'lyric-fallback'
+  }
+  const ranges = (Array.isArray(enriched.videoChorus) ? enriched.videoChorus : [])
+    .slice(0, 3)
+    .map((hp) => `${fmt(Number(hp?.start ?? hp?.peak) || 0)}-${fmt(Number(hp?.end ?? hp?.peak) || 0)}`)
+    .join(',')
+  console.log(`[qqmusic] 高潮带: source=${source || 'highPoints'} ranges=${ranges || '-'}`)
+  return enriched
+}
+
+/**
  * 纯 ffmpeg 快速歌词视频：浏览器一次性预烘焙精灵 -> 关闭预烘焙 DOM -> ffmpeg 全帧合成 + libx264 + AAC。
  * 2C/2G 默认单 ffmpeg 进程（峰值 RSS 约 0.7GB）；高配机器按核数与可用内存自动并行最多 12 段。
  */
@@ -1594,25 +1647,11 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
   const artStep = Number(process.env.QQM_FAST_ART_STEP || 1) || 1
   const renderScale = videoScale()
   const bgStatic = videoBgStatic()
-  let enriched = data
-  const analysis = data?.videoAudio?.analysis
-  if (analysis && typeof analysis.then === 'function') {
-    const result = await Promise.race([
-      Promise.resolve(analysis).catch(() => null),
-      new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(null), 2500)
-        timer.unref?.()
-      }),
-    ])
-    if (result) {
-      enriched = {
-        ...data,
-        ...(result.mood ? { videoMood: result.mood, videoIntensity: result.intensity, videoHighPoints: result.highPoints } : {}),
-        videoChorus: Array.isArray(result.chorus) ? result.chorus : null,
-      }
-    }
-  }
   const timelineOpts = { fps: videoFps() }
+  // 音频下载 + 全曲高潮检测在后台跑，预烘焙先做不依赖 chorus/mood 的图层，最后才等分析结果并
+  // 原地刷新 track_hp / chips，把手机 3~10s 的纯等待完全重叠进预烘焙，画质与高亮带完全一致。
+  const enrichmentJob = resolveVideoAudioEnrichment(data)
+  let enriched = data
   const tCall = Date.now()
   const dbg = (label) => { if (process.env.QQM_VIDEO_DEBUG) console.info(`[qqmusic] fast-timing ${label}=${Date.now() - tCall}ms`) }
   let timeline = buildLyricTimeline(enriched, timelineOpts)
@@ -1670,9 +1709,25 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
       fps: Number(prepared.meta?.fps) || timeline.fps,
     })
     dbg(`prebakeBegin jobs=${beginInfo.jobs.length}`)
+    // 高潮带与情绪色相关的 5 个图层（track_* 与 chips）依赖后台分析结果，放到最后截：
+    // 其余约 28 个 job 与音频下载并行完成；分析一就绪就原地刷新颜色，剩余图层立刻用最终色。
+    const deferred = new Set(['track_base', 'track_hp', 'track_fill_full', 'track_thumb', 'chips'])
+    const jobs = [
+      ...beginInfo.jobs.filter((j) => !deferred.has(j.id)),
+      ...beginInfo.jobs.filter((j) => deferred.has(j.id)),
+    ]
+    let refreshed = false
+    let enrichmentDone = false
+    enrichmentJob.then(() => { enrichmentDone = true })
     let jobCaptureMs = 0
     let lastViewport = ''
-    for (const job of beginInfo.jobs) {
+    for (const job of jobs) {
+      if (!refreshed && (enrichmentDone || deferred.has(job.id))) {
+        enriched = await enrichmentJob
+        timeline = buildLyricTimeline(enriched, timelineOpts)
+        await page.evaluate((opts) => window.qqmUpdateChorusAndChips(opts), timeline)
+        refreshed = true
+      }
       const tj = Date.now()
       let chunk = 0, chunks = 1
       do {
@@ -1754,10 +1809,10 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     const fps = plan.fps
     const frames = plan.frames
     const duration = frames / fps
-    // Windows 自动探测 NVENC/QSV/AMF（实测高并行 NVENC 比 libx264 快约 20%）；Linux/Android
-    // 仍只在 ≤4 核时自动硬编，避免反馈中 Android VAAPI 失败与普通 x86 调度问题。
+    // Windows 自动探测 NVENC/QSV/AMF；Android 自动探测 MediaCodec（能硬编就卸载 x264，探测失败安静回退软编）；
+    // 普通 Linux 仍只在 ≤4 核时自动硬编，避免 VAAPI 失败与普通 x86 调度问题。
     const videoEncoder = await selectVideoEncoder(encoder, {
-      autoHardware: effectiveCpuCount() <= 4 || process.platform === 'win32',
+      autoHardware: effectiveCpuCount() <= 4 || process.platform === 'win32' || detectAndroid().android,
     })
     const tier = { ...planFastWorkers(frames, { hardware: videoEncoder.hardware }), scale: renderScale }
 
@@ -2000,26 +2055,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
 export async function recordLyricVideoBrowser(page, target, data = {}, { launchWorker = null } = {}) {
   // 音频后台下载完成后会补做声学分析；用有界等待拿到真实强度曲线/高潮点与修正情绪，
   // 超时就用纯歌词情绪继续，避免拖慢首帧渲染。
-  let enriched = data
-  const analysis = data?.videoAudio?.analysis
-  if (analysis && typeof analysis.then === 'function') {
-    const result = await Promise.race([
-      Promise.resolve(analysis).catch(() => null),
-      new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(null), 2500)
-        timer.unref?.()
-      }),
-    ])
-    if (result) {
-      enriched = {
-        ...data,
-        ...(result.mood
-          ? { videoMood: result.mood, videoIntensity: result.intensity, videoHighPoints: result.highPoints }
-          : {}),
-        videoChorus: Array.isArray(result.chorus) ? result.chorus : null,
-      }
-    }
-  }
+  const enriched = await resolveVideoAudioEnrichment(data)
   const envFps = Number(process.env.QQM_VIDEO_FPS)
   const timeline = buildLyricTimeline(
     enriched,
