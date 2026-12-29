@@ -381,9 +381,10 @@ def _plan_fast_workers(frame_count: int, hardware: bool = False) -> dict:
     except ValueError:
         ft_env = 0
     cores_per_worker = usable / max(1, workers)
-    ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
+    # 手机串行 overlay 链 ft=1/xt=1 实测 CPU 总耗时比 ft=3/xt=2 低约 24%
+    ft_default = 1 if topo["android"] else (min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1)
     ft = ft_env if 1 <= ft_env <= 4 else ft_default
-    x264_threads = _env_int("QQM_VIDEO_X264_THREADS", 2, 1, 16)
+    x264_threads = _env_int("QQM_VIDEO_X264_THREADS", 1 if topo["android"] else 2, 1, 16)
     if not env_workers_set and not sys.platform.startswith("linux"):
         # Windows/macOS 无 taskset：每 worker 算 1 个主执行流（ffmpeg 滤镜线程与 x264 线程是流水交替
         # 而非相加并行，硬编更是零 x264 线程）；旧公式 usable/(ft+x264_threads) 在 4 核机只给 1 个 worker，
@@ -816,9 +817,9 @@ def _video_encoder_spec(name: str) -> dict | None:
     if name == "h264_mediacodec":
         # Termux / Android：有 MediaCodec 时把编码卸载到手机硬编，避免纯 CPU 软编被系统抢占
         return {
-            "id": name, "hardware": True, "max_workers": 1, "pre_input": [], "filter_suffix": "",
+            "id": name, "hardware": True, "max_workers": 2, "pre_input": [], "filter_suffix": "",
             "base_args": ["-c:v", "h264_mediacodec", "-pix_fmt", "yuv420p"],
-            "rate": lambda crf: ["-b:v", f"{round(2600 * (22 / max(10, int(crf) or 22)) ** 1.6)}k"],
+            "rate": lambda crf: ["-b:v", f"{round(3600 * (22 / max(10, int(crf) or 22)) ** 1.6)}k"],
         }
     return None
 
@@ -1735,7 +1736,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
     audio_file = None
     if audio_task is not None:
         try:
-            audio_file = await asyncio.wait_for(asyncio.shield(audio_task), timeout=2.5)
+            audio_file = await asyncio.wait_for(asyncio.shield(audio_task), timeout=_env_int("QQM_VIDEO_ANALYSIS_WAIT_MS", 12000, 500, 60000) / 1000.0)
         except Exception:  # noqa: BLE001
             audio_file = None
 
@@ -1794,6 +1795,15 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
                 pass
         if words:
             timeline["words"] = words
+        if not (timeline.get("chorus") or timeline.get("highPoints")):
+            total = float(timeline.get("total") or 0)
+            start = round(total * 0.4) if total > 0 else 60
+            end = min(total or start + 30, start + 30)
+            timeline["chorus"] = [{"start": start, "end": end, "peak": (start + end) / 2, "strength": 0.5, "fallback": True}]
+            logger.info("[qqmusic] 高潮带: source=lyric-fallback ranges=%d:%02d-%d:%02d", int(start // 60), int(start % 60), int(end // 60), int(end % 60))
+        else:
+            rng = ",".join(f"{int(float(h.get('start', h.get('peak', 0))) // 60)}:{int(float(h.get('start', h.get('peak', 0))) % 60):02d}-{int(float(h.get('end', h.get('peak', 0))) // 60)}:{int(float(h.get('end', h.get('peak', 0))) % 60):02d}" for h in (timeline.get("chorus") or [])[:3])
+            logger.info("[qqmusic] 高潮带: source=detectChorus ranges=%s", rng or "-")
         await page.evaluate(lyric_js)
         meta = await page.evaluate("opts => window.qqmCardVideo(opts)", timeline)
         frames = int(meta.get("frames") or timeline["frames"])
@@ -1898,7 +1908,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         except Exception:  # noqa: BLE001
             pass
 
-        video_spec = await _video_encoder(encoder, auto_hardware=_effective_cpu_count() <= 4 or sys.platform == "win32")
+        video_spec = await _video_encoder(encoder, auto_hardware=_effective_cpu_count() <= 4 or sys.platform == "win32" or _cpu_topology()["android"])
         render_scale = _video_scale()
         tier = _plan_fast_workers(frames, hardware=bool(video_spec.get("hardware")))
         tier["scale"] = render_scale
@@ -2218,7 +2228,7 @@ async def _record_lyric_browser(page, target: Path, data: dict, extra: dict | No
     # 音频后台下载与页面渲染并行；有界等待后先做声学分析，超时按纯歌词情绪继续
     if audio_task is not None:
         try:
-            audio_file = await asyncio.wait_for(asyncio.shield(audio_task), timeout=2.5)
+            audio_file = await asyncio.wait_for(asyncio.shield(audio_task), timeout=_env_int("QQM_VIDEO_ANALYSIS_WAIT_MS", 12000, 500, 60000) / 1000.0)
         except Exception:  # noqa: BLE001
             audio_file = None
 
@@ -2290,6 +2300,15 @@ async def _record_lyric_browser(page, target: Path, data: dict, extra: dict | No
                 pass  # 声学分析失败时仍用纯歌词情绪与无声兜底
         if words:
             timeline["words"] = words
+        if not (timeline.get("chorus") or timeline.get("highPoints")):
+            total = float(timeline.get("total") or 0)
+            start = round(total * 0.4) if total > 0 else 60
+            end = min(total or start + 30, start + 30)
+            timeline["chorus"] = [{"start": start, "end": end, "peak": (start + end) / 2, "strength": 0.5, "fallback": True}]
+            logger.info("[qqmusic] 高潮带: source=lyric-fallback ranges=%d:%02d-%d:%02d", int(start // 60), int(start % 60), int(end // 60), int(end % 60))
+        else:
+            rng = ",".join(f"{int(float(h.get('start', h.get('peak', 0))) // 60)}:{int(float(h.get('start', h.get('peak', 0))) % 60):02d}-{int(float(h.get('end', h.get('peak', 0))) // 60)}:{int(float(h.get('end', h.get('peak', 0))) % 60):02d}" for h in (timeline.get("chorus") or [])[:3])
+            logger.info("[qqmusic] 高潮带: source=detectChorus ranges=%s", rng or "-")
         await page.evaluate(lyric_js)
         meta = await page.evaluate("opts => window.qqmCardVideo(opts)", timeline)
         frames = int(meta.get("frames") or timeline["frames"])
