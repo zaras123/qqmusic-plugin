@@ -236,15 +236,25 @@ class FastVideoNoGhostTests(unittest.TestCase):
         self.assertIn("await saveCanvas(tflC, 'tf_lut.png')", prebake)
         self.assertIn('loop_in("tf_lut.png")', src)
         self.assertEqual(mp.PROFILE_PRESETS["quality"], {"preset": "veryfast", "crf": 20, "fps": mp.LYRIC_FPS})
-        self.assertEqual(mp.PROFILE_PRESETS["eco"], {"preset": "superfast", "crf": 22, "fps": 12})
+        self.assertEqual(mp.PROFILE_PRESETS["eco"], {"preset": "ultrafast", "crf": 22, "fps": 12})
+        self.assertEqual(mp.PROFILE_PRESETS["fast"], {"preset": "ultrafast", "crf": 22, "fps": 15})
         old = os.environ.get("QQM_VIDEO_PROFILE")
         try:
             os.environ["QQM_VIDEO_PROFILE"] = "fast"
             self.assertEqual(mp._video_fps(), 15)
             self.assertEqual(mp._video_crf(), 22)
+            os.environ["QQM_VIDEO_SCALE"] = "0.7"
+            self.assertEqual(mp._video_scale(), 0.7)
+            os.environ["QQM_VIDEO_SCALE"] = "2"
+            self.assertEqual(mp._video_scale(), 1.0, 'out-of-range scale falls back to 1')
+            os.environ["QQM_VIDEO_BG_DRIFT"] = "0"
+            self.assertTrue(mp._video_bg_static())
+            os.environ.pop("QQM_VIDEO_BG_DRIFT", None)
+            self.assertFalse(mp._video_bg_static())
             os.environ["QQM_VIDEO_FPS"] = "18"
             self.assertEqual(mp._video_fps(), 18)
         finally:
+            os.environ.pop("QQM_VIDEO_SCALE", None)
             os.environ.pop("QQM_VIDEO_FPS", None)
             if old is None:
                 os.environ.pop("QQM_VIDEO_PROFILE", None)

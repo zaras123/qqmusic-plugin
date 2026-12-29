@@ -146,8 +146,8 @@ OneBot V11：
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `QQM_VIDEO_FPS` | `20` | 输出帧率（10–30）。设为 `15` 可减少 25% 帧数与渲染耗时，但画面帧率降低。 |
-| `QQM_VIDEO_PROFILE` | `auto` | 视频渲染档位：`auto` / `quality`（20fps / veryfast / crf20）/ `balanced`（16fps / superfast / crf20）/ `fast`（15fps / superfast / crf22）/ `eco`（12fps / superfast / crf22）；`auto` 在 ≤2 核或 ≤2GB 可用内存时自动 `eco`，Android 真异构默认 `fast`（≤2GB 时 `eco`）配合大核亲和与 2 并发压住 EAS 偷懒，普通 PC 为 `quality`；单项可用 `QQM_VIDEO_FPS/PRESET/CRF` 覆盖。 |
+| `QQM_VIDEO_FPS` | `20` | 输出帧率（10–30）。设为 `15` 可减少 25% 帧数与渲染耗时，但画面帧率降低；手机档位见 `QQM_VIDEO_PROFILE`。 |
+| `QQM_VIDEO_PROFILE` | `auto` | 视频渲染档位：`auto` / `quality`（20fps / veryfast / crf20）/ `balanced`（16fps / superfast / crf20）/ `fast`（15fps / ultrafast / crf22）/ `eco`（12fps / ultrafast / crf22）；`fast`/`eco` 用 ultrafast（编码耗时约为 superfast 的 1/5，PSNR 50dB，体积 +12%）。`auto` 在 ≤2 核或 ≤2GB 可用内存时自动 `eco`；Android 手机 4 大核及以上默认 `fast`，2 大核（SD7xx 等）或读不到拓扑时默认 `eco`；普通 PC 为 `quality`；单项可用 `QQM_VIDEO_FPS/PRESET/CRF` 覆盖。 |
 | `QQM_VIDEO_CHUNK_FRAMES` | 自动 | 显式指定分段编码每段帧数（60–3000）；**不设时按 worker 数均分**（每 worker 恰好 1 段、整轮并行），调小可缩短 CPU 被抢占时的重试损失，但会增加分段启动开销。 |
 | `QQM_VIDEO_WORKERS` | 自动 | FFmpeg 并行分段数；显式设置时不再被可用内存自动上限压回（仍受帧数分段上限约束，内存不足时谨慎调大）。默认：硬编取 `可用核`（≤12，NVENC 每进程约 1 核），软编 `≤4 核取可用核、更大取可用核/2`（8 核=4、22 核=11）；Windows/macOS 线程预算按每 worker 1 个主执行流估算。 |
 | `QQM_VIDEO_FILTER_THREADS` | 自动（1–4） | 每个 FFmpeg 的滤镜线程数。 |
@@ -159,6 +159,8 @@ OneBot V11：
 | `QQM_VIDEO_CPU_RESERVE` | `1` | 给系统与临时响应预留的 CPU 核数（≤2 核时自动为 0）；渲染按「可用核 = 总核 - 预留」全核拉满。 |
 | `QQM_VIDEO_CPUS` | Linux 自动 | 全核拉满 + 预留响应核：Linux 下用 taskset 按容量优先选前「可用核」个 CPU（手机优先大核再中/小核，PC 全核参与），留 1 核给临时响应；`4-7` 显式指定（要求真异构），`0`/`off` 关闭亲和；Termux toybox 自动回退十六进制 mask；Windows/macOS 靠线程预算留核。 |
 | `QQM_VIDEO_NICE` | `0` | FFmpeg 调度 nice 值，默认不降优先级（电脑与手机全核全速）；需要给前台留更多响应时设 `10`，可填 0–19。 |
+| `QQM_VIDEO_SCALE` | 手机 `0.7`~`0.75` / PC `1` | 输出分辨率缩放（0.5–1）：Android 手机默认按比例缩小整张滤镜图（背景、精灵、坐标与输出同步缩放，像素面积按 S² 下降，滤镜与编码一起变快；4 大核及以上 0.75、2 大核或读不到拓扑 0.7），普通 PC 默认 1（不缩放）；设为 `1` 可关闭缩放换最高清晰度。 |
+| `QQM_VIDEO_BG_DRIFT` | `1` | 背景是否随播放漂移：默认 `1` 保留；设为 `0` 时把静底与模糊封面背景预合成一张不透明图，省掉逐帧全屏 crop + 叠加（实测滤镜 CPU 再省约 8%，手机极端省电可选，画面背景不再漂移）。 |
 | `QQM_VIDEO_ENCODER` | `auto` | `auto` / `libx264` / 硬件编码器（`h264_nvenc`、`h264_qsv`、`h264_amf`、`h264_videotoolbox`、`h264_vaapi`、`h264_mediacodec`），探测失败回退 libx264；Windows 下 `auto` 会主动探测 NVENC/QSV/AMF 并高并行硬编（实测 215s 整曲快约 15~25%），Linux/Android 仅在 ≤4 核时自动硬编。 |
 | `QQM_FAST_LEGACY` | `0` | 设为 `1` 回退旧 `st_*.png` + `geq` 快速渲染管线。 |
 | `QQM_FAST_EXACT_STATE` | `0` | 设为 `1` 恢复逐 run 精确已唱/未唱透明度（画质更高、预烘焙更慢）。 |
