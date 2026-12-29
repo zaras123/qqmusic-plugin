@@ -164,3 +164,25 @@ class MobileCpuAffinityTests(unittest.TestCase):
         self.assertEqual(mp._resolve_cpu_budget(2, 1), {"cores": 2, "reserve": 0, "usable": 2})
         self.assertEqual(mp._select_render_cores(ids, sd855, 7), [0, 1, 2, 4, 5, 6, 7])
         self.assertEqual(mp._select_render_cores(ids, sd855, 4), [4, 5, 6, 7])
+
+class ExternalLyricTests(unittest.TestCase):
+    def test_qq_tags_offset_and_plain_translation(self):
+        from pathlib import Path
+        import astrbot_plugin_qqmusic.lyric_layout as ll
+        import astrbot_plugin_qqmusic.lyric_sources as ls
+        import astrbot_plugin_qqmusic.qrc as q
+
+        dirty = "[QQ：网易云]\n[qq:]\n[offset:1500]\n[00:01.00]Hello world\n[00:03.00]Second line"
+        recs = ll.lyric_records(dirty)
+        self.assertEqual(len(recs), 2)
+        self.assertEqual(recs[0]["time"], 2.5)
+        self.assertEqual(ls.parse_word_level_lyric(dirty)["rows"][0]["time"], 2.5)
+        trans = q.parse_trans_lrc_plain("[by:译者]\n[00:02.50]你好世界")
+        self.assertEqual(len(trans), 1)
+        pages = list(ll.player_pages({"songName": "Test", "duration": "3:00"}, dirty))
+        ll.attach_translations(pages, trans)
+        rows = [r for page in pages for col in (page.get("columns") or [page.get("left") or []]) for r in (col or [])]
+        self.assertTrue(any(r.get("trans") == "你好世界" for r in rows))
+        yrc = ls.parse_word_level_lyric("[00:05.00]hello(0,200)world(250,300)")
+        self.assertEqual(yrc["source"], "yrc")
+        self.assertTrue(yrc["enhanced"])

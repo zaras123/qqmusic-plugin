@@ -293,7 +293,7 @@ def _mobile_worker_cap(big_core_count: int) -> int:
     return max(2, big_core_count // 2) if big_core_count >= 2 else 1
 
 
-def _plan_fast_workers(frame_count: int) -> dict:
+def _plan_fast_workers(frame_count: int, hardware: bool = False) -> dict:
     """全核拉满 + 预留 1 核给临时响应；每进程峰值 RSS 约 0.6~0.8GB，受内存上限兜底。"""
     cores = _effective_cpu_count()
     reserve = _env_int("QQM_VIDEO_CPU_RESERVE", 1, 0, 16)
@@ -336,9 +336,9 @@ def _plan_fast_workers(frame_count: int) -> dict:
     ft_default = min(4, int(cores_per_worker)) if cores_per_worker >= 3 else 1
     ft = ft_env if 1 <= ft_env <= 4 else ft_default
     x264_threads = _env_int("QQM_VIDEO_X264_THREADS", 2, 1, 16)
-    if not sys.platform.startswith("linux"):
-        # Windows/macOS 无 taskset：按总线程数不超过可用核留下响应余量
-        thread_cap = max(1, usable // max(1, ft + x264_threads))
+    if not env_workers_set and not sys.platform.startswith("linux"):
+        # Windows/macOS 无 taskset：按总线程数不超过可用核留下响应余量；硬编不占 x264 线程
+        thread_cap = max(1, usable // max(1, ft + (1 if hardware else x264_threads)))
         workers = max(1, min(workers, thread_cap))
     return {
         "workers": workers, "ft": ft, "x264Threads": x264_threads,
@@ -1742,8 +1742,8 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         except Exception:  # noqa: BLE001
             pass
 
-        tier = _plan_fast_workers(frames)
-        video_spec = await _video_encoder(encoder, auto_hardware=int(tier["cores"]) <= 4)
+        video_spec = await _video_encoder(encoder, auto_hardware=_effective_cpu_count() <= 4 or sys.platform == "win32")
+        tier = _plan_fast_workers(frames, hardware=bool(video_spec.get("hardware")))
 
         async def prepare_audio():
             af = audio_file

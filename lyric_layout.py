@@ -3,7 +3,10 @@ import html
 import math
 import re
 
-META = re.compile(r"\[(?:ar|al|ti|by|offset|length|re|ve|ver|id|language|kana|hash|sign|tool|encoding|au|composer|publisher|bpm|total):[^\]]*\]", re.I)
+# 非 QQ 音源 LRC 头里常见 [qq:] / [QQ：...] / [来源:...] 等元信息，必须剔除
+META = re.compile(r"\[(?:ar|al|ti|by|qq|source|from|provider|url|offset|length|re|ve|ver|id|language|kana|hash|sign|tool|encoding|au|composer|publisher|bpm|total|lyricist|writer|producer|arranger|mixer|master|label|来源|歌词|版权|QQ音乐)[:：][^\]]*\]", re.I)
+WATERMARK = re.compile(r"^(?:QQ音乐|网易云音乐|酷狗音乐|酷我音乐|汽水音乐|LRCLib|歌词由[^\n]{0,40}提供)$", re.I)
+OFFSET = re.compile(r"\[offset\s*[:：]\s*([+-]?\d+)\s*\]", re.I)
 STAMP = re.compile(r"\[(\d{1,4}):(\d{2})(?:[.:](\d{1,3}))?\]")
 PAGE_UNITS = 384  # Safety bound for pathological inputs; ordinary full songs stay together.
 WIDTHS = (920, 1120, 1440)
@@ -17,6 +20,8 @@ def clock(seconds):
 def lyric_records(raw):
     text = html.unescape(str(raw or "")).replace("\ufeff", "")
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
+    om = OFFSET.search(text)
+    offset = (float(om.group(1)) or 0.0) / 1000 if om else 0.0
     text = META.sub("", text)
     records = []
     for line in text.splitlines():
@@ -24,11 +29,11 @@ def lyric_records(raw):
         times = []
         while match := STAMP.match(line):
             minute, second, fraction = match.groups()
-            times.append(60 * int(minute) + int(second) + int((fraction or "").ljust(3, "0")) / 1000)
+            times.append(60 * int(minute) + int(second) + int((fraction or "").ljust(3, "0")) / 1000 + offset)
             line = line[match.end():].lstrip()
         line = re.sub(r"<\d+,\d+(?:,\d+)?>|<\d{1,4}:\d{2}(?:[.:]\d{1,3})?>", "", line)
         line = re.sub(r"</?(?:font|span|b|i)(?:\s[^>]*)?>", "", line, flags=re.I).strip()
-        if line:
+        if line and not WATERMARK.match(line):
             records.extend({"time": time, "text": line} for time in times or [None])
     if all(row["time"] is not None for row in records):
         records.sort(key=lambda row: row["time"])
@@ -135,17 +140,18 @@ def is_foreign_lyrics(rows) -> bool:
     return foreign > 0 and foreign / max(1, han + foreign) >= 0.45
 
 
-def attach_translations(pages, trans_rows) -> None:
+def attach_translations(pages, trans_rows, trans_offset_ms: float = 0) -> None:
     """把翻译行按时间对齐到歌词行（仅外语歌显示小字译文），原地写入 row["trans"]。"""
     if not trans_rows or not pages:
         return
     all_rows = [row for page in pages for row in _page_rows(page)]
     if not is_foreign_lyrics(all_rows):
         return
+    delta = (float(trans_offset_ms) or 0.0) / 1000
     timed = []
     for row in trans_rows:
         try:
-            time = float(row.get("time"))
+            time = float(row.get("time")) + delta
         except (TypeError, ValueError):
             continue
         text = str(row.get("text") or "").strip()
