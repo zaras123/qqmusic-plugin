@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.33
+
+- 全自动适配策略（无需用户配置环境变量）：新增多重信号 Android 识别（电池 sysfs / 内核版本 / CPU 型号 / 存储 / TERMUX_VERSION / build.prop），解决 Termux/TMOE chroot 未挂 `/system/build.prop` 时把手机误判成 PC 跑 quality 20fps/veryfast/无缩放的问题；渲染参数日志输出 `android=<命中信号>`。
+- CPU 自动亲和修复：`cpu_capacity` 读不到时放弃 taskset（避免按编号误绑小核、漏掉大核），交给内核调度；弱手机自动预合成静态背景（仍由封面模糊图驱动，滤镜 CPU 约 −8%）。
+- 自适应分辨率探针：预烘焙后用 10/40 帧两次 ffmpeg 耗时做差扣掉启动开销，按实测吞吐推算整首耗时，超过 85s 预算自动降 scale（0.7→0.6→0.5），机器富余自动升回 1；只调 scale 不需重烘焙，额外耗时约 2~5s，显式 `QQM_VIDEO_SCALE` 可关闭探针。
+
 ## v2.2.32
 
 - 手机端视频提速约 3 倍（Redmi K20 等 2 大核机型目标 2 分钟内）：`fast` / `eco` 改用 libx264 `ultrafast`（编码耗时约降到 superfast 的 1/5，PSNR 50dB，体积 +12%），Android 大核簇 ≤2 核或读不到拓扑时自动 `eco`（12fps）。
