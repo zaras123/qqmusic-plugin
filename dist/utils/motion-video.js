@@ -942,16 +942,19 @@ export function planFastWorkers(frameCount, { hardware = false } = {}) {
     if (envWorkersSet) {
         workers = Math.round(envW);
     }
-    else if (cores <= 2) {
-        workers = 1;
+    else if (hardware) {
+        // 硬编（NVENC/QSV/AMF/VideoToolbox）滤镜只占 ~1 核、编码走独立硬件：worker 越接近可用核越快
+        // （Win 8 核 NVENC W=7 比 W=4 快 32%，22 核 NVENC W=21 比 W=10 快 18%）。
+        workers = Math.min(12, Math.max(2, usable));
     }
-    else if (cores <= 4) {
-        workers = 2;
+    else if (usable <= 4) {
+        // 小机实测每 worker 占用不到 1.5 核（4 核 libx264 W=3 比 W=2 快 10%，2 核 W=2 比 W=1 快 15%）：
+        // 小机直接每核 1 个 worker；内存不足时由下方 memWorkers 压回 1。
+        workers = Math.min(12, Math.max(2, usable));
     }
     else {
-        // 按「可用核 - 预留核」并行更多 ffmpeg 分段，封顶 12（再多收益趋平且内存线性上涨），
-        // 内存上限由下方 memWorkers 兜底
-        workers = Math.min(12, Math.max(2, Math.floor(usable / 2)));
+        // 软编 x264 大机每 worker 约 2 核（8 核 W=4 最快、22 核 W=10 最快），封顶 12；内存由 memWorkers 兜底。
+        workers = Math.min(12, Math.max(2, Math.ceil(usable / 2)));
     }
     const topo = cpuTopology();
     const mobileHetero = topo.android && topo.hetero && topo.bigIds.length >= 2;
@@ -976,10 +979,11 @@ export function planFastWorkers(frameCount, { hardware = false } = {}) {
     const ftDefault = coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1;
     let ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault;
     const x264Threads = envInt('QQM_VIDEO_X264_THREADS', 2, 1, 16);
-    // Windows/macOS 没有 taskset：按总线程数不超过可用核留下响应余量；Linux 由亲和性保证预留核。
-    // 硬件编码不占 x264 线程，每 worker 只算 ft + 1；显式 QQM_VIDEO_WORKERS 不再被压回。
+    // Windows/macOS 没有 taskset：每 worker 算 1 个主执行流（ffmpeg 滤镜线程与 x264 线程是流水交替
+    // 而非相加并行，硬编更是零 x264 线程）；旧公式 usable/(ft+x264Threads) 在 4 核机只给 1 个 worker，
+    // 实测 W=1 43.5s vs W=3 27.3s（慢 59%）。上限取 usable，留 1 核由 usable 已扣除的预留核保证。
     if (!envWorkersSet && process.platform !== 'linux') {
-        const threadCap = Math.max(1, Math.floor(usable / Math.max(1, ft + (hardware ? 1 : x264Threads))));
+        const threadCap = Math.max(1, Math.floor(usable / 1));
         workers = Math.max(1, Math.min(workers, threadCap));
     }
     return { workers, ft, x264Threads, cores, reserve, usable, memMb, memReserveMb, workerMemMb };
@@ -1023,6 +1027,25 @@ export function planFastChunks(frames, introFrames = 0, chunkFrames = 600) {
     }
     const sorted = [...cuts].sort((a, b) => a - b);
     return sorted.slice(0, -1).map((f0, i) => ({ f0, f1: sorted[i + 1] }));
+}
+/**
+ * 均分分段：把 [0, frames) 切成恰好 segments 段（每段帧数相差 ≤1）。
+ * 段数 = worker 数的整数倍时所有 worker 同轮起跑、同轮结束，不会因尾段只剩 1 个 worker
+ * 而白等一整段（实测 11 段分 10 worker 多等约 25%）。开场帧落在首段内由 ffmpeg 图自然处理。
+ */
+export function planBalancedChunks(frames, segments = 4) {
+    const total = Math.max(1, Math.round(frames));
+    const n = Math.max(1, Math.min(total, Math.round(segments)));
+    const base = Math.floor(total / n);
+    const rem = total - base * n;
+    const out = [];
+    let f0 = 0;
+    for (let i = 0; i < n; i++) {
+        const len = base + (i < rem ? 1 : 0);
+        out.push({ f0, f1: f0 + len });
+        f0 += len;
+    }
+    return out;
 }
 /** CPU 已被其他任务占满时，主动收窄并发；Android 异构机 loadavg 常虚高，放宽阈值避免误降为单并发。 */
 function cpuUnderPressure(cores) {
@@ -1653,15 +1676,32 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
             active = 1;
         const videoCpus = resolveVideoCpus();
         const niceLevel = resolveNiceLevel();
-        // 低并发时切成约 4 段以控制单次失败损失；高并发时按 worker 数切段保持并行度
-        const defaultChunkFrames = Math.max(120, Math.ceil(frames / (active > 2 ? active : 4)));
-        const chunkFrames = envInt('QQM_VIDEO_CHUNK_FRAMES', defaultChunkFrames, 60, 3000);
-        // 固定长度小段（开场单独隔离）：CPU 被抢占时只重试失败小段，已完成小段不丢
-        const chunks = planFastChunks(frames, Number(plan.introFrames) || 0, chunkFrames);
-        const tasks = [...chunks];
-        // 多进程前先单进程跑 120 帧探针，测出本机真实吞吐，用于识别「看不见的 CPU 限制」（亲和性/Job 配额/杀软）
+        // 段数按 worker 数均分：每 worker 恰好 1 段、整轮并行，没有尾段空转
+        // （11 段分 10 worker 要跑 2 轮、第二轮只有 1 段，实测白等约 25%）。
+        // 均分模式下不再额外插 120 帧探针：探针只在还有后续任务可供降档时才有意义，
+        // 每 worker 仅 1 段时它纯亏一次启动（实测 4 核多 4s、22 核多 1.2s）。
+        const envChunkFrames = process.env.QQM_VIDEO_CHUNK_FRAMES;
+        const envWorkersExplicit = Number(process.env.QQM_VIDEO_WORKERS) > 0;
+        let chunks;
+        let chunkFrames;
         let probeIdx = -1;
-        if (active > 1 && !(Number(process.env.QQM_VIDEO_WORKERS) > 0)) {
+        if (envChunkFrames !== undefined && envChunkFrames !== '') {
+            // 显式指定段长：沿用原行为（调优/回归用）
+            chunkFrames = envInt('QQM_VIDEO_CHUNK_FRAMES', 600, 60, 3000);
+            chunks = planFastChunks(frames, Number(plan.introFrames) || 0, chunkFrames);
+        }
+        else if (active >= 2 && frames >= 60 * active) {
+            chunks = planBalancedChunks(frames, active);
+            chunkFrames = Math.round(frames / active);
+        }
+        else {
+            chunkFrames = Math.max(120, Math.ceil(frames / (active > 2 ? active : 4)));
+            chunks = planFastChunks(frames, Number(plan.introFrames) || 0, chunkFrames);
+        }
+        const tasks = [...chunks];
+        // 多于一轮的段池（显式段长或分段碎）才值得先跑 120 帧单进程探针：
+        // 它用于识别「看不见的 CPU 限制」（亲和性/Job 配额/杀软），并在有多余任务时降并发。
+        if (active > 1 && !envWorkersExplicit && tasks.length > active) {
             const pi = tasks.findIndex((c) => c.f1 - c.f0 >= 360);
             if (pi >= 0) {
                 const c = tasks[pi];

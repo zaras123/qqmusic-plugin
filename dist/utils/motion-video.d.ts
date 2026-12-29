@@ -99,6 +99,12 @@ export declare function planFastChunks(frames: any, introFrames?: number, chunkF
     f1: number;
 }[];
 /**
+ * 均分分段：把 [0, frames) 切成恰好 segments 段（每段帧数相差 ≤1）。
+ * 段数 = worker 数的整数倍时所有 worker 同轮起跑、同轮结束，不会因尾段只剩 1 个 worker
+ * 而白等一整段（实测 11 段分 10 worker 多等约 25%）。开场帧落在首段内由 ffmpeg 图自然处理。
+ */
+export declare function planBalancedChunks(frames: any, segments?: number): any[];
+/**
  * 纯 ffmpeg 快速歌词视频：浏览器一次性预烘焙精灵 -> 关闭预烘焙 DOM -> ffmpeg 全帧合成 + libx264 + AAC。
  * 2C/2G 默认单 ffmpeg 进程（峰值 RSS 约 0.7GB）；高配机器按核数与可用内存自动并行最多 12 段。
  */

@@ -11,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, planBalancedChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -389,6 +389,21 @@ assert.equal(skippedIntro.frames, 80)
   assert.equal(noIntro.length, 4)
   assert.equal(noIntro[0].f0, 0)
   assert.equal(noIntro[3].f1, 4300)
+
+  // 均分分段：段数严格等于 worker 数（避免尾段只剩 1 个 worker 白等一轮），边界连续、完整覆盖
+  const bal10 = planBalancedChunks(4300, 10)
+  assert.equal(bal10.length, 10, 'one segment per worker')
+  assert.equal(bal10[0].f0, 0)
+  assert.equal(bal10[bal10.length - 1].f1, 4300)
+  for (let i = 0; i < bal10.length; i++) {
+    const len = bal10[i].f1 - bal10[i].f0
+    assert.ok(len === 430 || len === 431, 'balanced lengths differ by at most 1')
+    if (i > 0) assert.equal(bal10[i].f0, bal10[i - 1].f1, 'segments are contiguous')
+  }
+  assert.equal(planBalancedChunks(4300, 7).length, 7, 'odd worker count still covers all frames')
+  assert.equal(planBalancedChunks(4300, 7).reduce((n, c) => n + (c.f1 - c.f0), 0), 4300)
+  assert.equal(planBalancedChunks(100, 999).length, 100, 'segments never exceed frame count')
+  assert.deepEqual(planBalancedChunks(10, 1), [{ f0: 0, f1: 10 }], 'single worker gets one segment')
 
   const prev = process.env.QQM_VIDEO_PROFILE
   process.env.QQM_VIDEO_PROFILE = 'eco'
