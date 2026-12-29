@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.31
+
+- 视频卡片渲染并发/切块优化（2 核/4 核/8 核小机到 22 线程 AMD 全覆盖）：Windows/macOS 线程预算改为每 worker 计 1 个主执行流（旧公式在 4 核机只给 1 个 worker），硬编按 `min(12, 可用核)`、软编 `≤4 核取可用核 / 更大取 ceil(可用核/2)` 分配 worker，内存上限仍由 `memWorkers` 兜底。
+- 新增 `_plan_balanced_chunks`：默认按 worker 数把帧均分成恰好每 worker 1 段（长度差 ≤1），消除尾段空转；120 帧探针只在段数多于一轮时启用，不再白亏一次启动。同机实测 4 核 NVENC 46s→28.6s（-38%）、8 核 33s→24.5s（-25%）、4 核 libx264 65s→52s（-20%）、8 核 libx264 65s→38s（-41%），CRF0 逐帧 PSNR ≥86.7dB 内容等价。
+- 修复详情卡 `获取播放链接失败：'str' object has no attribute 'get'`：`/song/url` 的 `data` 为纯字符串 URL 时 `_map_song_url_body` 对 `data` 直接调用 `.get()`，改为使用已做字典守卫的 `d` 读取 `relayUrl`；配套回归测试。
+
 ## v2.2.30
 
 - 视频卡片预烘焙素材改为 phase2 结束时一次性批量回传落盘，消除 headless 逐张 `expose_function` 回传约 1.7s/张的节流，整曲渲染显著提速且画质不变。
