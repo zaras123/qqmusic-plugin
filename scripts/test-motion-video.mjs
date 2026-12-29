@@ -515,5 +515,17 @@ assert.equal(skippedIntro.frames, 80)
 
 }
 
+// 列表卡：外部音源把 CDN URL 当歌名时不直接印到卡片上
+{
+  const { normalizeSearchItem } = await import(pathToFileURL(path.join(runtime, 'utils/api.js')).href)
+  const item = normalizeSearchItem({ songName: 'https://g.xxx/c0?m=1', singerName: 'https://img.xxx/a.jpg', songmid: 'kg_ABC' })
+  assert.equal(item.songName, '', 'URL song name filtered')
+  assert.equal(item.singerName, '', 'URL singer name filtered')
+  const { buildListCardData } = await import(pathToFileURL(path.join(runtime, 'utils/card-data.js')).href)
+  const card = buildListCardData('test', [{ songmid: 'kg_ABC', songName: 'https://g.xxx/c0?m=1', singerName: '', sourceLabel: '酷狗' }])
+  assert.equal(card.songs[0].songName, '未知歌曲')
+  assert.equal(card.songs[0].singerName, '酷狗')
+}
+
 console.log('PASS card output mode, real-time timeline, word alignment, mood recognition, translations, low-end chunk plan and audio map')
 process.exit(0)

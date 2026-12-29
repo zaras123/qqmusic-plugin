@@ -14,6 +14,13 @@ import { logoUrl } from './path.js';
 import { resolveTheme, TIME_LABEL, imageFormatOf } from './theme.js';
 import { describeBackground } from './background.js';
 import { enabledPlatforms } from './v2.js';
+/** 卡片显示层再兜一次：老会话/老 API 的 URL 歌名不直接印到卡片上 */
+function cleanDisplayText(raw, fallback = '') {
+    const s = String(raw || '').trim();
+    if (!s || /^https?:\/\//i.test(s) || /^www\./i.test(s) || /\.(mp3|flac|m4a|wav|ogg)(?:\?|$)/i.test(s))
+        return fallback;
+    return s;
+}
 /** 点歌列表卡片 - 统一风格模板，用于歌手/专辑/歌单/排行 */
 export function buildListCardData(keyword, songs, options = {}) {
     const cfg = Config.getConfig('qqmusic') || {};
@@ -90,9 +97,9 @@ export function buildListCardData(keyword, songs, options = {}) {
         albumInfo: options.albumInfo || '',
         songs: songs.map((s, i) => ({
             index: i + 1,
-            songName: s.songName || '未知',
-            singerName: s.singerName || '未知',
-            albumName: s.albumName || '',
+            songName: cleanDisplayText(s.songName, '未知歌曲'),
+            singerName: cleanDisplayText(s.singerName, s.sourceLabel || '未知歌手'),
+            albumName: cleanDisplayText(s.albumName),
             cover: s.cover || '',
             duration: s.duration || '',
             payplay: Boolean(s.payplay),

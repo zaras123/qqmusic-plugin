@@ -193,9 +193,9 @@ export declare function normalizeSearchItem(item: any, idx?: number): {
     quality: any;
     external: boolean;
     media_mid: any;
-    songName: any;
-    singerName: any;
-    albumName: any;
+    songName: string;
+    singerName: string;
+    albumName: string;
     albummid: any;
     cover: any;
     duration: string;
@@ -435,9 +435,9 @@ export declare function songlistDetail(disstid: any, userKey?: string): Promise<
         quality: any;
         external: boolean;
         media_mid: any;
-        songName: any;
-        singerName: any;
-        albumName: any;
+        songName: string;
+        singerName: string;
+        albumName: string;
         albummid: any;
         cover: any;
         duration: string;
@@ -476,9 +476,9 @@ export declare function recommendFeed(userKey?: string): Promise<{
     quality: any;
     external: boolean;
     media_mid: any;
-    songName: any;
-    singerName: any;
-    albumName: any;
+    songName: string;
+    singerName: string;
+    albumName: string;
     albummid: any;
     cover: any;
     duration: string;

@@ -665,6 +665,13 @@ export { SOURCE_META, SOURCE_LABEL } from './platforms.js';
 export function sourceIconOf(source) {
     return platformIcon(source);
 }
+/** 过滤误当成歌名/歌手/专辑的 CDN 直链（部分外部音源缺元数据时会回 https://...） */
+function cleanSongText(raw) {
+    const s = String(raw || '').trim();
+    if (!s || /^https?:\/\//i.test(s) || /^www\./i.test(s) || /\.(mp3|flac|m4a|wav|ogg)(?:\?|$)/i.test(s))
+        return '';
+    return s;
+}
 /** 统一歌曲对象归一化：兼容 /data 包裹、/track_info 包裹、扁平结构 */
 export function normalizeSearchItem(item, idx = 0) {
     // 兼容多种 API 返回结构：/data 包裹、/track_info 包裹、扁平结构
@@ -698,14 +705,14 @@ export function normalizeSearchItem(item, idx = 0) {
         external: Boolean(raw.external),
         ...searchLibraryFields(raw),
         media_mid: raw.media_mid || raw.strMediaMid || raw.songmid || '',
-        songName: raw.songname ||
+        songName: cleanSongText(raw.songname ||
             raw.songName ||
             raw.songname_hilight?.replace(/<[^>]+>/g, '') ||
             raw.name ||
             raw.title ||
-            '',
-        singerName: singer,
-        albumName: raw.albumname || raw.albumName || raw.album?.name || '',
+            ''),
+        singerName: cleanSongText(singer),
+        albumName: cleanSongText(raw.albumname || raw.albumName || raw.album?.name || ''),
         albummid,
         cover,
         duration,
