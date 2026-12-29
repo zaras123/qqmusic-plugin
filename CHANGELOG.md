@@ -2,6 +2,12 @@
 
 这里只记录 AstrBot 分支的版本；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.32
+
+- 手机端视频提速约 3 倍（Redmi K20 等 2 大核机型目标 2 分钟内）：`fast` / `eco` 改用 libx264 `ultrafast`（编码耗时约降到 superfast 的 1/5，PSNR 50dB，体积 +12%），Android 大核簇 ≤2 核或读不到拓扑时自动 `eco`（12fps）。
+- 新增 `QQM_VIDEO_SCALE`（0.5–1）：Android 自动 0.7（2 大核/未知拓扑）/ 0.75（≥4 大核），整张 ffmpeg 滤镜图（背景、精灵、坐标与输出）同步缩放使滤镜与编码工作量按 S² 下降，PC 默认 1 不变；单段 645 帧 CPU 实测 superfast/scale1 10.2s → ultrafast/scale0.75 4.1s。
+- 新增 `QQM_VIDEO_BG_DRIFT=0`（可选）：预烘焙阶段将模糊封面与静态底图合成为单张不透明图，省去逐帧全屏 crop + RGBA 叠加（滤镜 CPU 再省约 8%，背景不再漂移）；`static_base` 预转 `yuva420p` 使滤镜耗时 −18% 且逐帧像素一致。
+
 ## v2.2.31
 
 - 视频卡片渲染并发/切块优化（2 核/4 核/8 核小机到 22 线程 AMD 全覆盖）：Windows/macOS 线程预算改为每 worker 计 1 个主执行流（旧公式在 4 核机只给 1 个 worker），硬编按 `min(12, 可用核)`、软编 `≤4 核取可用核 / 更大取 ceil(可用核/2)` 分配 worker，内存上限仍由 `memWorkers` 兜底。
