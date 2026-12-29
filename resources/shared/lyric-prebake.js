@@ -1055,10 +1055,19 @@
   }
 
   async function saveCanvas(canvas, name) {
-    // 必须同步编码：headless 页面在部分环境下会被按 1Hz 节流异步 toBlob，导致每个素材多等 ~1s
+    // canvas.toDataURL 同步编码本身很快（~5-165ms）；逐张经 exposeFunction 回传会被
+    // headless Chrome 后台节流到 ~1.7s/张。这里先全部攒在页面里，phase2 结束时一次批量返回。
+    const t0 = performance.now()
     const url = canvas.toDataURL('image/png')
     const b64 = url.slice(url.indexOf(',') + 1)
-    await window.qqmSaveAsset(name, b64)
+    if (!window.__qqmAssets) window.__qqmAssets = {}
+    window.__qqmAssets[name] = b64
+    if (window.__qqmSaveTimings) {
+      window.__qqmSaveTimings.push({
+        name, w: canvas.width, h: canvas.height, kb: Math.round(b64.length * 0.75 / 1024),
+        ms: Math.round(performance.now() - t0),
+      })
+    }
   }
 
   // 2px 扩边 + 偶数坐标对齐：源图裁剪框 (bx,by,bw,bh) -> 输出 eName，屏幕位置 (absX, absY)
@@ -1123,6 +1132,8 @@
   window.qqmPrebakePhase2 = async (shotB64, opts = {}) => {
     const fastV2 = !!opts?.fastV2
     const fastV2Fixed = fastV2 && !!opts?.fastV2Fixed
+    window.__qqmSaveTimings = opts?.debug ? [] : null
+    window.__qqmAssets = {}
     try {
       const getImg = async (name) => {
         if (!shotB64[name]) throw new Error('缺少第一阶段截图: ' + name)
@@ -1532,6 +1543,8 @@
 
       return {
         ok: true,
+        assets: window.__qqmAssets,
+        debugTimings: window.__qqmSaveTimings || undefined,
         style: P.mediaStyle,
         width: P.W, height: P.H, fps: P.fps, frames: P.frames,
         duration: P.duration, start: P.start, end: P.end, total: P.total, tempo: P.tempo,

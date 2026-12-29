@@ -1469,6 +1469,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     })
     dbg(`prebakeBegin jobs=${beginInfo.jobs.length}`)
     let jobCaptureMs = 0
+    let lastViewport = ''
     for (const job of beginInfo.jobs) {
       const tj = Date.now()
       let chunk = 0, chunks = 1
@@ -1481,9 +1482,15 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         chunks = Math.max(1, Number(spec.chunks) || 1)
         const vw = Math.max(2, Math.round(spec.needViewport.width))
         const vh = Math.max(2, Math.round(spec.needViewport.height))
-        await client.send('Emulation.setDeviceMetricsOverride', {
-          width: vw, height: vh, deviceScaleFactor: 1, mobile: false,
-        })
+        // 绝大多数 job 的 needViewport 都是整卡尺寸：重复调用 setDeviceMetricsOverride
+        // 会强制 Chrome 每帧重排重画整页，仅在尺寸真的变化时下发一次。
+        const vpKey = `${vw}x${vh}`
+        if (vpKey !== lastViewport) {
+          await client.send('Emulation.setDeviceMetricsOverride', {
+            width: vw, height: vh, deviceScaleFactor: 1, mobile: false,
+          })
+          lastViewport = vpKey
+        }
         const shot = await client.send('Page.captureScreenshot', {
           format: 'png', fromSurface: true, captureBeyondViewport: false,
           // 预烘焙截图只是中间素材（后续仍经 canvas 合成 PNG），开启快速编码省约 1.3s，像素无损
@@ -1514,8 +1521,20 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     }
     plan = await page.evaluate(
       ([m, opts]) => window.qqmPrebakePhase2(m, opts),
-      [canvasInputs, { fastV2, fastV2Fixed }]
+      [canvasInputs, { fastV2, fastV2Fixed, debug: Boolean(process.env.QQM_VIDEO_DEBUG) }]
     )
+    // 一次性落盘 phase2 合成的素材：避免逐张 exposeFunction 回传被 headless 节流
+    if (plan?.assets) {
+      for (const [name, b64] of Object.entries(plan.assets)) {
+        fs.writeFileSync(path.join(assetDir, path.basename(name)), Buffer.from(b64, 'base64'))
+      }
+      delete plan.assets
+    }
+    if (process.env.QQM_VIDEO_DEBUG && plan?.debugTimings) {
+      const top = [...plan.debugTimings].sort((a, b) => b.ms - a.ms).slice(0, 8)
+      for (const t of top) console.info(`[qqmusic] prebake asset ${t.name} ${t.w}x${t.h} ${t.kb}KB ${t.ms}ms`)
+      delete plan.debugTimings
+    }
     if (!plan?.ok) throw new Error('预烘焙未生成合成计划')
     fs.writeFileSync(path.join(workDir, 'plan.json'), JSON.stringify(plan), 'utf8')
     dbg('prebakePhase2')
