@@ -1457,7 +1457,10 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
       fps: Number(prepared.meta?.fps) || timeline.fps,
     })
 
+    const debugPrebake = Boolean(process.env.QQM_VIDEO_DEBUG)
+    let lastViewport = ''
     for (const job of beginInfo.jobs) {
+      const tJob = Date.now()
       let chunk = 0, chunks = 1
       do {
         if (Date.now() > deadline) throw new Error('预烘焙超时')
@@ -1468,9 +1471,15 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         chunks = Math.max(1, Number(spec.chunks) || 1)
         const vw = Math.max(2, Math.round(spec.needViewport.width))
         const vh = Math.max(2, Math.round(spec.needViewport.height))
-        await client.send('Emulation.setDeviceMetricsOverride', {
-          width: vw, height: vh, deviceScaleFactor: 1, mobile: false,
-        })
+        // 绝大多数 job 的 needViewport 都是整卡尺寸：重复调用 setDeviceMetricsOverride
+        // 会强制 Chrome 每帧重排重画整页，仅在尺寸真的变化时下发一次。
+        const vpKey = `${vw}x${vh}`
+        if (vpKey !== lastViewport) {
+          await client.send('Emulation.setDeviceMetricsOverride', {
+            width: vw, height: vh, deviceScaleFactor: 1, mobile: false,
+          })
+          lastViewport = vpKey
+        }
         const shot = await client.send('Page.captureScreenshot', {
           format: 'png', fromSurface: true, captureBeyondViewport: false,
           // 预烘焙截图只是中间素材（后续仍经 canvas 合成 PNG），开启快速编码省约 1.3s，像素无损
@@ -1486,6 +1495,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         fs.writeFileSync(path.join(assetDir, fileName), Buffer.from(shot.data, 'base64'))
         chunk++
       } while (chunk < chunks)
+      if (debugPrebake) console.log(`[qqmusic] 预烘焙 job=${job.id} chunks=${chunks} ${Date.now() - tJob}ms`)
     }
 
     // 把需要 canvas 合成的原图以 base64 交给页面 canvas 处理（一次性批量传入）
@@ -1496,10 +1506,23 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         canvasInputs[file] = fs.readFileSync(path.join(assetDir, file)).toString('base64')
       }
     }
+    const tPhase2 = Date.now()
     plan = await page.evaluate(
       ([m, opts]) => window.qqmPrebakePhase2(m, opts),
-      [canvasInputs, { fastV2, fastV2Fixed }]
+      [canvasInputs, { fastV2, fastV2Fixed, debug: debugPrebake }]
     )
+    // 一次性落盘 phase2 合成的素材：避免逐张 exposeFunction 回传被 headless 节流
+    if (plan?.assets) {
+      for (const [name, b64] of Object.entries(plan.assets)) {
+        fs.writeFileSync(path.join(assetDir, path.basename(name)), Buffer.from(b64, 'base64'))
+      }
+      delete plan.assets
+    }
+    if (debugPrebake) {
+      console.log(`[qqmusic] 预烘焙 phase2 ${Date.now() - tPhase2}ms`)
+      const top = [...(plan?.debugTimings || [])].sort((a, b) => b.ms - a.ms).slice(0, 12)
+      for (const t of top) console.log(`[qqmusic] 素材耗时 ${t.name} ${t.w}x${t.h} ${t.kb}KB enc=${t.encMs}ms save=${t.saveMs}ms total=${t.ms}ms`)
+    }
     if (!plan?.ok) throw new Error('预烘焙未生成合成计划')
     fs.writeFileSync(path.join(workDir, 'plan.json'), JSON.stringify(plan), 'utf8')
     onStage?.('prebake-done', { ms: Date.now() - tStart, style: plan.style })
