@@ -8,8 +8,9 @@ export declare function effectiveVideoProfile(): string;
  */
 export declare function videoScale(): number;
 /**
- * 背景是否静态（不漂移）：默认保留漂移（电脑与手机一致）；QQM_VIDEO_BG_DRIFT=0 时把静底与背景
- * 预合成一张图，省掉逐帧全屏 crop + RGBA overlay（实测滤镜 CPU 再省约 8%，手机极端省电可选）。
+ * 背景是否静态（不漂移）：默认在弱手机（2 大核或读不到 cpu_capacity）自动静态，省掉逐帧全屏
+ * crop + RGBA overlay（约 8% 滤镜 CPU，背景仍由封面模糊图驱动）；PC / 大核手机保留漂移。
+ * QQM_VIDEO_BG_DRIFT=0/1 可显式覆盖。
  */
 export declare function videoBgStatic(): boolean;
 export declare function videoPreset(): any;
@@ -57,6 +58,7 @@ export declare function formatCpuList(ids: any): string;
  * 若不足 2 核则放宽到 max/2；仍不足 2 核则不启用亲和性，避免把 ffmpeg 饿死在单核。
  */
 export declare function selectBigCores(ids: any, capacityById: any): any;
+export declare function detectAndroid(): any;
 /** Linux CPU 拓扑：读取允许 CPU 列表与 cpu_capacity，识别 Android 真异构并推导大核簇。 */
 export declare function cpuTopology(): {
     allowed: number;
@@ -67,6 +69,7 @@ export declare function cpuTopology(): {
     capacityVerified: boolean;
     hetero: boolean;
     android: boolean;
+    androidReason: string;
 };
 export declare function tasksetMode(): any;
 /** 有效 CPU 核数：考虑进程亲和性与 Docker/cgroup v2 配额（容器/Win 亲和性下 os.cpus() 往往是宿主机核数）。 */
@@ -104,6 +107,27 @@ export declare function planFastWorkers(frameCount: any, { hardware }?: {
 };
 /** 全核拉满默认不降 nice（电脑与手机同优先级）；需要让前台更流畅时可用 QQM_VIDEO_NICE=10 降优先级。 */
 export declare function resolveNiceLevel(): any;
+/**
+ * 自适应分辨率探针：用同一套预烘焙素材跑 30 帧中段滤镜图（含 x264 编码，不写文件），
+ * 实测单 worker 吞吐并推算整首耗时；超时就自动降 scale 重测，无需用户设置任何环境变量。
+ * 只调整 scale（不碰 fps），因此不需要重新预烘焙，成本约 1~5 秒，可避免慢手机跑出 6 分钟。
+ */
+export declare function probeOptimalScale({ encoder, plan, workDir, tier, active, filterScriptOption, videoEncoder, initialScale, auto, budgetSec, }: {
+    active: any;
+    auto?: boolean;
+    budgetSec?: number;
+    encoder: any;
+    filterScriptOption: any;
+    initialScale: any;
+    plan: any;
+    tier: any;
+    videoEncoder: any;
+    workDir: any;
+}): Promise<{
+    scale: any;
+    estSec: any;
+    tested: any[];
+}>;
 /** 分段计划：开场段单独隔离，其余按固定步长切块，保证连续且完整覆盖 [0, frames)。 */
 export declare function planFastChunks(frames: any, introFrames?: number, chunkFrames?: number): {
     f0: number;

@@ -178,12 +178,18 @@ export function videoScale() {
     return n;
 }
 /**
- * 背景是否静态（不漂移）：默认保留漂移（电脑与手机一致）；QQM_VIDEO_BG_DRIFT=0 时把静底与背景
- * 预合成一张图，省掉逐帧全屏 crop + RGBA overlay（实测滤镜 CPU 再省约 8%，手机极端省电可选）。
+ * 背景是否静态（不漂移）：默认在弱手机（2 大核或读不到 cpu_capacity）自动静态，省掉逐帧全屏
+ * crop + RGBA overlay（约 8% 滤镜 CPU，背景仍由封面模糊图驱动）；PC / 大核手机保留漂移。
+ * QQM_VIDEO_BG_DRIFT=0/1 可显式覆盖。
  */
 export function videoBgStatic() {
     const raw = String(process.env.QQM_VIDEO_BG_DRIFT ?? '').trim().toLowerCase();
-    return ['0', 'off', 'false', 'none', 'no'].includes(raw);
+    if (['0', 'off', 'false', 'none', 'no'].includes(raw))
+        return true;
+    if (['1', 'on', 'true', 'yes'].includes(raw))
+        return false;
+    const topo = cpuTopology();
+    return topo.android && (!topo.hetero || topo.bigIds.length <= 2);
 }
 export function videoPreset() {
     const raw = String(process.env.QQM_VIDEO_PRESET || '').trim().toLowerCase();
@@ -792,9 +798,49 @@ export function selectBigCores(ids, capacityById) {
         big = valid.filter((id) => Number(capacityById[id]) >= maxCap / 2);
     return big.length >= 2 ? big.sort((a, b) => a - b) : [];
 }
+/**
+ * 多重信号识别 Android 手机（Termux / TMOE chroot 常常不挂 /system/build.prop、也不设 ANDROID_ROOT，
+ * 单靠这两个信号会把手机误判成 PC 并跑 quality 20fps/veryfast/无缩放 → 整首 6 分钟）。
+ * 电池 sysfs、Android 内核版本、CPU 型号、共享存储都是容器里依然可见的稳定信号。
+ */
+let cachedAndroid = undefined;
+export function detectAndroid() {
+    if (cachedAndroid !== undefined)
+        return cachedAndroid;
+    if (process.platform !== 'linux')
+        return (cachedAndroid = { android: false, reason: '' });
+    const read = (file) => {
+        try {
+            return fs.readFileSync(file, 'utf8');
+        }
+        catch {
+            return '';
+        }
+    };
+    const reasons = [];
+    if (process.env.ANDROID_ROOT || fs.existsSync('/system/build.prop'))
+        reasons.push('build.prop');
+    if (process.env.TERMUX_VERSION)
+        reasons.push('termux');
+    const osrelease = `${read('/proc/sys/kernel/osrelease')} ${os.release()}`.toLowerCase();
+    if (/android|nijika|k20|lineage|oneplus|miui|hyperos|coloros|realme|oppo|vivo|samsung|sm7|sm8|sm9|exynos|mediatk|mt6|mt7|dimensity|kirin|qualcomm|kryo|snapdragon/.test(osrelease)) {
+        reasons.push('kernel');
+    }
+    if (fs.existsSync('/sys/class/power_supply/battery') || fs.existsSync('/sys/class/power_supply/BAT0')) {
+        reasons.push('battery');
+    }
+    const cpuinfo = read('/proc/cpuinfo').toLowerCase();
+    if (/android|qualcomm|kryo|snapdragon|sm7\d{3}|sm8\d{3}|dimensity|mediatek|helio|exynos|kirin|mt6\d{3}|mt7\d{3}|unisoc|sc9\d{3}/.test(cpuinfo)) {
+        reasons.push('cpuinfo');
+    }
+    if (fs.existsSync('/storage/emulated/0') || fs.existsSync('/sdcard') || fs.existsSync('/data/local/tmp')) {
+        reasons.push('storage');
+    }
+    return (cachedAndroid = { android: reasons.length > 0, reason: reasons.join(',') });
+}
 /** Linux CPU 拓扑：读取允许 CPU 列表与 cpu_capacity，识别 Android 真异构并推导大核簇。 */
 export function cpuTopology() {
-    const result = { allowed: 0, ids: [], caps: {}, bigIds: [], bigList: '', capacityVerified: false, hetero: false, android: false };
+    const result = { allowed: 0, ids: [], caps: {}, bigIds: [], bigList: '', capacityVerified: false, hetero: false, android: false, androidReason: '' };
     try {
         if (process.platform === 'win32') {
             result.allowed = windowsAffinityCount();
@@ -802,7 +848,9 @@ export function cpuTopology() {
         }
         if (process.platform !== 'linux')
             return result;
-        result.android = Boolean(process.env.ANDROID_ROOT) || fs.existsSync('/system/build.prop');
+        const ad = detectAndroid();
+        result.android = ad.android;
+        result.androidReason = ad.reason;
         let ids = [];
         try {
             const status = fs.readFileSync('/proc/self/status', 'utf8');
@@ -944,6 +992,10 @@ export function resolveVideoCpus() {
             return fail('包含当前进程不可用的 CPU');
     }
     else {
+        // 读不到 cpu_capacity 时，按 CPU 编号排序会把大核（常见为 cpu6-7）排除在外、只剩小核，
+        // 反而比不绑核更慢；此时直接放弃 taskset，交给内核 EAS 调度。
+        if (!topo.capacityVerified)
+            return fail('未读到 cpu_capacity，跳过亲和性');
         const cores = effectiveCpuCount();
         const reserve = envInt('QQM_VIDEO_CPU_RESERVE', 1, 0, 16);
         const { usable } = resolveCpuBudget(cores, reserve);
@@ -1043,6 +1095,80 @@ export function resolveNiceLevel() {
         cachedNiceLevel = null;
     }
     return cachedNiceLevel;
+}
+/**
+ * 自适应分辨率探针：用同一套预烘焙素材跑 30 帧中段滤镜图（含 x264 编码，不写文件），
+ * 实测单 worker 吞吐并推算整首耗时；超时就自动降 scale 重测，无需用户设置任何环境变量。
+ * 只调整 scale（不碰 fps），因此不需要重新预烘焙，成本约 1~5 秒，可避免慢手机跑出 6 分钟。
+ */
+export async function probeOptimalScale({ encoder, plan, workDir, tier, active, filterScriptOption, videoEncoder, initialScale, auto = true, budgetSec = 85, }) {
+    if (!auto)
+        return { scale: initialScale, estSec: null, tested: [] };
+    const totalFrames = Math.max(1, Number(plan.frames) || 1);
+    const f0 = Math.floor(totalFrames / 3);
+    const shortN = 10, longN = 40;
+    if (totalFrames - f0 < longN)
+        return { scale: initialScale, estSec: null, tested: [] };
+    const parallelFactor = active <= 1 ? 1 : active <= 2 ? 0.7 : 0.65;
+    const measure = async (scale, n, tag) => {
+        const args = buildFastSegmentFilter(plan, { w: tag, f0, f1: f0 + n, workDir }, { ...tier, scale, filterScriptOption, videoEncoder });
+        // 去掉输出文件名，改为 null muxer：保留完整滤镜链与 x264 编码，省掉 MP4 封装
+        args[args.length - 1] = '-f';
+        args.push('null', '-');
+        const t = Date.now();
+        await runFfmpegProcess(encoder, args, { cwd: workDir, deadline: Date.now() + 30000 });
+        return Date.now() - t;
+    };
+    // 10 帧与 40 帧两次耗时做差，扣掉 ffmpeg 启动与滤镜图初始化（约 1s）的固定开销，
+    // 否则 30 帧短探针会把每帧成本放大 4~6 倍，误判快机器为慢机器。
+    let baseMs;
+    try {
+        baseMs = await measure(initialScale, shortN, 97);
+    }
+    catch {
+        return { scale: initialScale, estSec: null, tested: [] };
+    }
+    const stepDown = [];
+    for (const s of [initialScale, 0.6, 0.5]) {
+        const v = Math.round(s * 100) / 100;
+        if (v >= 0.5 && v <= 1 && !stepDown.includes(v))
+            stepDown.push(v);
+    }
+    let chosen = initialScale;
+    let estSec = null;
+    const tested = [];
+    for (const scale of stepDown) {
+        let longMs;
+        try {
+            longMs = await measure(scale, longN, 99);
+        }
+        catch {
+            break;
+        }
+        const msPerFrame = Math.max(0.5, (longMs - baseMs) / (longN - shortN));
+        const fps = 1000 / msPerFrame;
+        estSec = totalFrames / (fps * parallelFactor);
+        tested.push({ scale, fps: Math.round(fps * 10) / 10, estSec: Math.round(estSec) });
+        chosen = scale;
+        if (estSec <= budgetSec)
+            break;
+    }
+    // 机器明显富余时自动升一档画质（仅限自动档；显式 QQM_VIDEO_SCALE 不参与）
+    if (chosen < 1 && estSec != null && estSec < budgetSec * 0.4 && stepDown[0] < 1) {
+        try {
+            const longMs = await measure(1, longN, 98);
+            const msPerFrame = Math.max(0.5, (longMs - baseMs) / (longN - shortN));
+            const fps = 1000 / msPerFrame;
+            const upEst = totalFrames / (fps * parallelFactor);
+            tested.push({ scale: 1, fps: Math.round(fps * 10) / 10, estSec: Math.round(upEst) });
+            if (upEst <= budgetSec) {
+                chosen = 1;
+                estSec = upEst;
+            }
+        }
+        catch { /* 保持已选档位 */ }
+    }
+    return { scale: chosen, estSec, tested };
 }
 /** 分段计划：开场段单独隔离，其余按固定步长切块，保证连续且完整覆盖 [0, frames)。 */
 export function planFastChunks(frames, introFrames = 0, chunkFrames = 600) {
@@ -1738,11 +1864,24 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         })().catch(() => null); // async-ok: async IIFE 返回 Promise
         const filterScriptOption = await filterScriptOptionFor(encoder);
         const profile = effectiveVideoProfile();
+        const topo = cpuTopology();
         const hardwareCap = Number(process.env.QQM_VIDEO_WORKERS) > 0 ? tier.workers : (videoEncoder.maxWorkers || tier.workers);
         let active = Math.min(tier.workers, hardwareCap, frames);
         // 系统 CPU 已被抢占时主动退回单并发，避免多个线程/进程互相抢核触发超时或 OOM
         if (active > 1 && cpuUnderPressure(tier.cores) && !(Number(process.env.QQM_VIDEO_WORKERS) > 0))
             active = 1;
+        const rawScaleEnv = String(process.env.QQM_VIDEO_SCALE ?? '').trim().toLowerCase();
+        const scaleExplicit = rawScaleEnv !== '' && rawScaleEnv !== 'auto';
+        // 自动档位：手机或低配机跑一次 30 帧实测探针，按实测吞吐自动降/升分辨率，用户无需手动调 env
+        const probe = await probeOptimalScale({
+            encoder, plan, workDir, tier, active, filterScriptOption, videoEncoder,
+            initialScale: renderScale,
+            auto: !scaleExplicit && (topo.android || profile === 'eco'),
+        });
+        tier.scale = probe.scale;
+        if (probe.tested.length) {
+            console.log(`[qqmusic] 自适应分辨率探针: ${probe.tested.map((t) => `${t.scale}→${t.estSec}s`).join(' ')}；选定 scale=${probe.scale}`);
+        }
         const videoCpus = resolveVideoCpus();
         const niceLevel = resolveNiceLevel();
         // 段数按 worker 数均分：每 worker 恰好 1 段、整轮并行，没有尾段空转
@@ -1788,7 +1927,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
         const poolTasks = tasks.map((t, i) => ({ ...t, w: i })).filter((t) => t.w !== probeIdx);
         const affinity = cpuTopology().allowed || tier.cores;
         const cpusLabel = videoCpus ? `${videoCpus.cpus}${videoCpus.auto ? '(auto)' : ''}` : '-';
-        console.log(`[qqmusic] 视频渲染参数: profile=${profile} cores=${tier.cores} reserve=${tier.reserve} usable=${tier.usable} affinity=${affinity} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} scale=${tier.scale} bg=${plan.bgStatic ? 'static' : 'drift'} cpus=${cpusLabel} nice=${niceLevel || '-'}`);
+        console.log(`[qqmusic] 视频渲染参数: profile=${profile} android=${topo.android ? topo.androidReason : '-'} cores=${tier.cores} reserve=${tier.reserve} usable=${tier.usable} affinity=${affinity} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} scale=${tier.scale} bg=${plan.bgStatic ? 'static' : 'drift'} cpus=${cpusLabel} nice=${niceLevel || '-'}`);
         onStage?.('tier', { ...tier, profile, affinity, workers: active, chunks: chunks.length, chunkFrames, fps, videoCpus: cpusLabel, nice: niceLevel || '-', videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware });
         let nextChunk = 0;
         let poolSize = probeIdx >= 0 ? active - 1 : active;
