@@ -11,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, planBalancedChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, planBalancedChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, videoScale, videoBgStatic, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -456,8 +456,9 @@ assert.equal(skippedIntro.frames, 80)
     process.env.QQM_VIDEO_PROFILE = 'fast'
     assert.equal(videoCrf(), 22)
     assert.equal(videoFps(), 15)
+    assert.equal(videoPreset(), 'ultrafast', 'fast uses ultrafast encoder')
     process.env.QQM_VIDEO_PROFILE = 'eco'
-    assert.equal(videoPreset(), 'superfast')
+    assert.equal(videoPreset(), 'ultrafast')
     assert.equal(videoCrf(), 22)
     assert.equal(videoFps(), 12)
     process.env.QQM_VIDEO_PROFILE = 'eco'
@@ -495,6 +496,27 @@ assert.equal(skippedIntro.frames, 80)
   assert.equal(planFastWorkers(4300, { hardware: true }).workers, 9, 'explicit workers not capped by thread budget')
   if (prevW === undefined) delete process.env.QQM_VIDEO_WORKERS
   else process.env.QQM_VIDEO_WORKERS = prevW
+  // 输出缩放：显式值 0.5~1 生效，越界/非法值回退 1；非 Android 的 auto 为 1
+  const prevScale = process.env.QQM_VIDEO_SCALE
+  process.env.QQM_VIDEO_SCALE = '0.75'
+  assert.equal(videoScale(), 0.75)
+  process.env.QQM_VIDEO_SCALE = '1'
+  assert.equal(videoScale(), 1)
+  process.env.QQM_VIDEO_SCALE = '0.3'
+  assert.equal(videoScale(), 1, 'out-of-range scale falls back to 1')
+  process.env.QQM_VIDEO_SCALE = 'abc'
+  assert.equal(videoScale(), 1, 'invalid scale falls back to 1')
+  delete process.env.QQM_VIDEO_SCALE
+  if (process.platform !== 'linux' || !process.env.ANDROID_ROOT) assert.equal(videoScale(), 1, 'desktop auto keeps full resolution')
+  if (prevScale === undefined) delete process.env.QQM_VIDEO_SCALE
+  else process.env.QQM_VIDEO_SCALE = prevScale
+  const prevDrift = process.env.QQM_VIDEO_BG_DRIFT
+  delete process.env.QQM_VIDEO_BG_DRIFT
+  assert.equal(videoBgStatic(), false, 'background drift stays on by default')
+  process.env.QQM_VIDEO_BG_DRIFT = '0'
+  assert.equal(videoBgStatic(), true, 'QQM_VIDEO_BG_DRIFT=0 bakes static background')
+  if (prevDrift === undefined) delete process.env.QQM_VIDEO_BG_DRIFT
+  else process.env.QQM_VIDEO_BG_DRIFT = prevDrift
 }
 
 // 外部音源歌词：[QQ：] 元信息剔除、[offset] 校准、明文 trans LRC 小字译文

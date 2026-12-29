@@ -1160,6 +1160,7 @@
       let tbForStates = null, dpForStates = null
 
       // 1. flow_big 背景（已含 .flow 与 .page:before 合成）
+      let flowBigCanvas = null
       {
         const bgImg = await getImg('bg_base.png')
         const FB_W = P.W + 2 * Math.round(P.W * 0.025)
@@ -1170,6 +1171,7 @@
         ctx.imageSmoothingQuality = 'high'
         ctx.drawImage(bgImg, 0, 0, P.W, P.H, 0, 0, FB_W, FB_H)
         await saveCanvas(c, 'flow_big.png')
+        flowBigCanvas = c
         P.flowBig = {
           w: FB_W, h: FB_H,
           mx: Math.round(P.W * 0.025), my: Math.round(P.H * 0.025),
@@ -1360,6 +1362,16 @@
           stBand = { x: bandX, y: bandY, w: bandW, h: bandH }
         }
         await saveCanvas(baseC, 'static_base.png')
+
+        // 5a-2. 低端档静态背景：背景不漂移时把 flow 中心区与 static_base 预合成为一张不透明图，
+        // ffmpeg 不再逐帧做全屏 crop + RGBA overlay（手机上省约 1/4 合成耗时）
+        if (fastV2Fixed && opts?.bgStatic && flowBigCanvas) {
+          const bgc = makeCanvas(P.W, P.H)
+          const bgctx = bgc.getContext('2d')
+          bgctx.drawImage(flowBigCanvas, P.flowBig.mx, P.flowBig.my, P.W, P.H, 0, 0, P.W, P.H)
+          bgctx.drawImage(baseC, 0, 0)
+          await saveCanvas(bgc, 'flow_static.png')
+        }
 
         // 5b. 活动行字形 alpha 蒙版 la_i 与 white_fill（与旧路径逐像素一致）
         const laC = makeCanvas(MW, MH)
@@ -1569,6 +1581,7 @@
         chips: P.chInfo,
         play: P.playInfo,
         fastV2,
+        bgStatic: Boolean(fastV2Fixed && opts?.bgStatic && flowBigCanvas),
         stBand,
         maskLut: fastV2,
         tfLut: fastV2,
