@@ -2,6 +2,12 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.34
+
+- 高潮带不再丢失：`QQM_VIDEO_ANALYSIS_WAIT_MS`（默认 12000ms）替代固定 2.5s 超时，手机音频下载完成后仍可拿到全曲 `detectChorus` 结果；全曲无峰或无音频时用歌词进度兜底高亮带，并打印 `[qqmusic] 高潮带: source=... ranges=...`。
+- 情绪标签与进度条/高潮高亮带同色：音频分析修正最终情绪时，同步刷新 `.mood-chip` 的 `--mood` 与进度条 CSS 变量，避免标签与高潮带颜色不一致。
+- 手机无损再提速：Android 默认 `ft=1` + `x264Threads=1`（串行 overlay 链 CPU 总耗时 −24%）、自动探测 MediaCodec 硬编（2 并发 / 3600k 高码率，失败回退 libx264）；将音频分析重叠进预烘焙（依赖 mood/chorus 的 5 个图层后置，原地刷新），省去 3~10s 纯等待。
+
 ## v2.2.33
 
 - 全自动适配策略（无需用户配置环境变量）：新增多重信号 Android 识别（电池 sysfs / 内核版本 / CPU 型号 / 存储 / TERMUX_VERSION / build.prop），解决 Termux/TMOE chroot 未挂 `/system/build.prop` 时把手机误判成 PC 跑 quality 20fps/veryfast/无缩放的问题；渲染参数日志输出 `android=<命中信号>`。
