@@ -1643,6 +1643,10 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         )
         if not isinstance(plan, dict) or not plan.get("ok"):
             raise RuntimeError("预烘焙未生成合成计划")
+        # 一次性落盘 phase2 合成的素材：避免逐张 expose_function 回传被 headless 节流
+        for name, b64 in (plan.pop("assets", None) or {}).items():
+            (asset_dir / os.path.basename(str(name))).write_bytes(base64.b64decode(b64))
+        plan.pop("debugTimings", None)
         (work / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
         t_prebake_end = time.monotonic()
         logger.info("[qqmusic] 歌词视频阶段耗时: prebake=%.1fs", t_prebake_end - t_video_start)
