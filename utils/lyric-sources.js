@@ -6,7 +6,7 @@
  * 可直接经 rowsToWords 转成 videoWords 喂给 mask_lut.png 的 worded 分支。
  */
 import { parseQrc } from './qrc.js'
-import { parseEnhancedLrc } from './lyric-align.js'
+import { applyLrcOffset, lrcOffsetMs, parseEnhancedLrc } from './lyric-align.js'
 
 const LRC_TIME_TAG = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/
 const YRC_CHAR = /\((-?\d+),(\d+)\)/g
@@ -54,7 +54,7 @@ export function parseYrc(raw) {
     if (!total.trim()) continue
     rows.push({ time: lineStart, end: lastEnd, text: total.trim(), chars })
   }
-  return { rows, enhanced: rows.some((r) => r.chars.length > 1 && r.chars[1].time > r.chars[0].time), source: 'yrc' }
+  return { rows, enhanced: rows.some((r) => r.chars.some((c) => Math.abs(c.time - r.time) > 1e-6)), source: 'yrc' }
 }
 
 /** TTML（NeriPlayer / Apple）：<p begin="..." end="..."><span begin="..." end="...">字</span></p> */
@@ -96,7 +96,7 @@ export function parseTtml(raw) {
       chars,
     })
   }
-  return { rows, enhanced: rows.some((r) => r.chars.length > 1 && r.chars[1].time > r.chars[0].time), source: 'ttml' }
+  return { rows, enhanced: rows.some((r) => r.chars.some((c) => Math.abs(c.time - r.time) > 1e-6)), source: 'ttml' }
 }
 
 /**
@@ -106,18 +106,20 @@ export function parseTtml(raw) {
 export function parseWordLevelLyric(raw) {
   const text = String(raw || '').replace(/\ufeff/g, '')
   if (!text.trim()) return { rows: [], enhanced: false, source: 'lrc' }
+  const offset = lrcOffsetMs(text)
   if (/\[-?\d+,-?\d+\][^\n]*\(-?\d+,\d+\)/.test(text)) {
     const qrc = parseQrc(text)
-    if (qrc.rows.length) return { ...qrc, source: 'qrc' }
+    if (qrc.rows.length) return { ...qrc, rows: applyLrcOffset(qrc.rows, offset), source: 'qrc' }
   }
   if (/<tt[\s>]/.test(text) && /<p\b[^>]*begin="/.test(text)) {
     const ttml = parseTtml(text)
-    if (ttml.rows.length) return ttml
+    if (ttml.rows.length) return { ...ttml, rows: applyLrcOffset(ttml.rows, offset) }
   }
   if (/\[\d{1,2}:\d{2}[.:]\d{1,3}\][^\n]*\([-]?\d+,\d+\)/.test(text)) {
     const yrc = parseYrc(text)
-    if (yrc.rows.length) return yrc
+    if (yrc.rows.length) return { ...yrc, rows: applyLrcOffset(yrc.rows, offset) }
   }
+  // parseEnhancedLrc 已自行应用 [offset]，不要重复偏移
   const lrc = parseEnhancedLrc(text)
   return { ...lrc, source: lrc.enhanced ? 'enhanced' : 'lrc' }
 }

@@ -369,12 +369,37 @@ function parseStamp(minutes, seconds, fraction = '0') {
   return Number(minutes) * 60 + Number(seconds) + Number('0.' + String(fraction).padEnd(3, '0'))
 }
 
+/** 读取 LRC 的 [offset:±ms]（非 QQ 音源常用它校准歌词与音频的偏差） */
+export function lrcOffsetMs(raw) {
+  const m = String(raw || '').match(/\[offset\s*[:：]\s*([+-]?\d+)\s*\]/i)
+  if (!m) return 0
+  const n = Number(m[1])
+  return Number.isFinite(n) ? n : 0
+}
+
+/** 把 [offset:±ms] 应用到行级/字级时间轴上 */
+export function applyLrcOffset(rows, offsetMs) {
+  const delta = Number(offsetMs) / 1000
+  if (!Number.isFinite(delta) || Math.abs(delta) < 1e-6) return rows
+  return rows.map((row) => ({
+    ...row,
+    time: Number.isFinite(Number(row.time)) ? Number(row.time) + delta : row.time,
+    ...(Number.isFinite(Number(row.end)) ? { end: Number(row.end) + delta } : {}),
+    ...(Array.isArray(row.chars) ? { chars: row.chars.map((c) => ({
+      ...c,
+      time: Number.isFinite(Number(c.time)) ? Number(c.time) + delta : c.time,
+      ...(Number.isFinite(Number(c.end)) ? { end: Number(c.end) + delta } : {}),
+    })) } : {}),
+  }))
+}
+
 /** 解析增强 LRC：<mm:ss.xx> 插在字前或字后，给出每个字的真实时间戳 */
 export function parseEnhancedLrc(raw) {
   const text = String(raw || '')
     .replace(/\ufeff/g, '')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\d+,\d+(?:,\d+)?>/g, '')
+  const offset = lrcOffsetMs(text)
   TIME_TAG.lastIndex = 0
   const rows = []
   for (let line of text.split(/\r\n?|\n/)) {
@@ -406,7 +431,7 @@ export function parseEnhancedLrc(raw) {
     rows.push({ time, text: total.trim(), chars })
   }
   return {
-    rows,
+    rows: applyLrcOffset(rows, offset),
     enhanced: rows.some((row) =>
       row.chars.some((c) => c.text.trim() && Math.abs(c.time - row.time) > 1e-6)
     ),
