@@ -97,16 +97,124 @@ function loadArtTemplate() {
   throw new Error(`无法加载 art-template: ${last?.message || ''}`)
 }
 
-function loadPuppeteer() {
-  const tries = [
-    () => require('puppeteer'),
-    () => require(path.join(yunzaiPath, 'node_modules/puppeteer')),
-  ]
+let cachedPuppeteer = null
+
+/**
+ * puppeteer 模块的可用形态归一：CJS 导出 / ESM 命名空间（.default）/ 带 __esModule 的互操作对象。
+ */
+function unwrapPuppeteer(mod) {
+  if (!mod) return null
+  const cands = [mod, mod.default, mod.default && mod.default.default]
+  for (const c of cands) {
+    if (c && typeof c.launch === 'function') return c
+  }
+  return null
+}
+
+/** 所有可能装着 puppeteer 的宿主根：Yunzai 根、插件根，以及 .pnpm 里的实际包目录 */
+function puppeteerRoots() {
+  const out = []
+  const push = (p) => {
+    if (!p) return
+    const r = path.resolve(p)
+    if (!out.includes(r)) out.push(r)
+  }
+  push(yunzaiPath)
+  push(pluginPath)
+  for (const root of [...out]) {
+    const pnpm = path.join(root, 'node_modules/.pnpm')
+    let entries = []
+    try {
+      entries = fs.readdirSync(pnpm)
+    } catch {
+      continue
+    }
+    for (const dir of entries) {
+      if (!/^(?:puppeteer|puppeteer-core)@/.test(dir)) continue
+      push(path.join(pnpm, dir, 'node_modules'))
+    }
+  }
+  return out
+}
+
+/**
+ * 同步 require puppeteer：宿主 puppeteer 升级到 25.x（原生 ESM）后 require 会抛
+ * ERR_REQUIRE_ESM，此时返回 null，由 loadPuppeteerAsync 的 import() 兜底。
+ */
+export function loadPuppeteer() {
+  if (cachedPuppeteer && cachedPuppeteer.launch) return cachedPuppeteer
+  const tries = []
+  for (const root of puppeteerRoots()) {
+    const pkgFile = path.join(root, 'package.json')
+    if (!fs.existsSync(pkgFile)) continue
+    for (const name of ['puppeteer', 'puppeteer-core']) {
+      tries.push(() => createRequire(pkgFile)(name))
+    }
+  }
+  tries.push(() => require('puppeteer'))
+  tries.push(() => require(path.join(yunzaiPath, 'node_modules/puppeteer')))
+  if (resolveExecutablePath()) tries.push(() => require('puppeteer-core'))
   for (const fn of tries) {
     try {
-      return fn()
+      const mod = unwrapPuppeteer(fn())
+      if (mod) {
+        cachedPuppeteer = mod
+        return mod
+      }
     } catch {
       /* next */
+    }
+  }
+  return null
+}
+
+/**
+ * 异步加载 puppeteer：优先同步 require，失败则动态 import() 真正的 ESM 入口
+ * （puppeteer 25.x 在 lib/puppeteer/puppeteer.js，旧版在 lib/esm/puppeteer/puppeteer.js）。
+ */
+export async function loadPuppeteerAsync() {
+  if (cachedPuppeteer && cachedPuppeteer.launch) return cachedPuppeteer
+  const sync = loadPuppeteer()
+  if (sync) return sync
+
+  const roots = puppeteerRoots()
+  const primary = []
+  const fallback = []
+  const add = (list, f) => {
+    try {
+      if (fs.existsSync(f) && !list.includes(f) && !primary.includes(f)) list.push(f)
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const root of roots) {
+    const pkgFile = path.join(root, 'package.json')
+    if (!fs.existsSync(pkgFile)) continue
+    for (const name of ['puppeteer', 'puppeteer-core']) {
+      try {
+        const resolved = createRequire(pkgFile).resolve(name)
+        if (resolved && /\.(?:m?js|cjs)$/.test(resolved)) add(primary, resolved)
+      } catch {
+        /* 该根没有这个包 */
+      }
+    }
+  }
+  for (const root of roots) {
+    for (const name of ['puppeteer', 'puppeteer-core']) {
+      add(fallback, path.join(root, 'node_modules', name, 'lib', 'puppeteer', 'puppeteer.js'))
+      add(fallback, path.join(root, 'node_modules', name, 'lib', 'esm', 'puppeteer', 'puppeteer.js'))
+    }
+  }
+  for (const entry of [...primary, ...fallback]) {
+    try {
+      const mod = await import(pathToFileURL(entry).href)
+      const p = unwrapPuppeteer(mod)
+      if (p) {
+        cachedPuppeteer = p
+        return p
+      }
+    } catch {
+      /* 换下一个入口 */
     }
   }
   return null
@@ -594,16 +702,9 @@ export async function screenshotDirect(
   const logTiming = (extra = '') => {
     if (timing?.marks.length) logInfo(`[qqmusic] 视频卡片阶段耗时: ${timing.marks.join(' ')}${extra}`)
   }
-  let puppeteer = loadPuppeteer()
-  if (!puppeteer) {
-    puppeteer = (await import(pathToFileURL(path.join(yunzaiPath, 'node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js')).href)).default
-  }
-  // CJS default
-  if (puppeteer?.default) puppeteer = puppeteer.default
+  const puppeteer = await loadPuppeteerAsync()
   if (!puppeteer?.launch) {
-    // last resort dynamic from yunzai cwd
-    const mod = await import('puppeteer')
-    puppeteer = mod.default || mod
+    throw new Error('未找到 puppeteer（歌词视频需直连浏览器）：请在 Yunzai 安装 puppeteer 或 puppeteer-core')
   }
 
   // 注意：不要再叠 --force-device-scale-factor，交给 viewport.deviceScaleFactor
