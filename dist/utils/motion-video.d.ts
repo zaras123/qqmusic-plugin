@@ -57,18 +57,39 @@ export declare function cpuTopology(): {
     hetero: boolean;
     android: boolean;
 };
+export declare function tasksetMode(): any;
 /** 有效 CPU 核数：考虑进程亲和性与 Docker/cgroup v2 配额（容器/Win 亲和性下 os.cpus() 往往是宿主机核数）。 */
 export declare function effectiveCpuCount(): number;
+/** CPU 预算：默认留 1 核给系统/临时响应（≤2 核不预留，避免渲染饿死）；QQM_VIDEO_CPU_RESERVE 可调。 */
+export declare function resolveCpuBudget(cores: any, reserve: any): {
+    cores: number;
+    reserve: number;
+    usable: number;
+};
+/** 从全部允许核中按 cpu_capacity 从高到低选 usable 个核（优先大核，再中核/小核），不写死 CPU 编号。 */
+export declare function selectRenderCores(ids: any, capacityById: any, usable: any): any[];
 /**
- * 手机 CPU 调度兼容：Android 真异构（cpu_capacity 证实 max>=min*1.5）自动把 FFmpeg 绑到大核簇，
- * 避免 EAS/WALT（sched_boost=0、schedtune boost 0）把线程长期丢到小核导致渲染翻数倍。
- * - QQM_VIDEO_CPUS 未设：仅 Android 自动绑大核；普通 x86 Linux / Windows / macOS 原样 spawn。
- * - QQM_VIDEO_CPUS=auto：任意 Linux 真异构机器自动绑大核；=0/off/none 关闭自动绑定。
- * - QQM_VIDEO_CPUS=4-7：显式覆盖（仍要求 Linux 真异构 + taskset 可用）。
- * 所有条件不满足时安静回退（显式设置才打 warn），绝不写死 CPU 编号。
+ * 全核拉满 + 预留响应核：电脑与手机统一用「可用核 - 1」做亲和与线程预算。
+ * - 默认（QQM_VIDEO_CPUS 未设 / auto）：Linux 下用 taskset 绑按容量排序的前 usable 个核
+ *   （手机优先大核再小核，PC 全核参与），每核都拉满，剩余 1 核留给系统与临时响应。
+ * - QQM_VIDEO_CPUS=4-7：显式覆盖（仍要求 Linux 真异构 + taskset 可用）；=0/off/none 关闭亲和。
+ * - Windows/macOS 无 taskset，靠线程预算留核；任何条件不满足时安静回退（显式设置才打 warn）。
  */
 export declare function resolveVideoCpus(): any;
-/** Linux/Termux 下给 ffmpeg 降调度优先级；手机真异构默认不降 nice，避免 EAS 把渲染线程踢回小核。 */
+/** 手机并发上限（保留旧纯函数供显式调优与回归测试；默认已改为按可用核全拉）。 */
+export declare function mobileWorkerCap(bigCoreCount: any): number;
+export declare function planFastWorkers(frameCount: any): {
+    workers: any;
+    ft: number;
+    x264Threads: any;
+    cores: number;
+    reserve: any;
+    usable: number;
+    memMb: any;
+    memReserveMb: any;
+    workerMemMb: any;
+};
+/** 全核拉满默认不降 nice（电脑与手机同优先级）；需要让前台更流畅时可用 QQM_VIDEO_NICE=10 降优先级。 */
 export declare function resolveNiceLevel(): any;
 /** 分段计划：开场段单独隔离，其余按固定步长切块，保证连续且完整覆盖 [0, frames)。 */
 export declare function planFastChunks(frames: any, introFrames?: number, chunkFrames?: number): {

@@ -11,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, formatCpuList, selectBigCores, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -466,6 +466,15 @@ assert.equal(skippedIntro.frames, 80)
   assert.deepEqual(selectBigCores(ids, homogeneous), [], 'homogeneous x86 is not bound')
   const oneBig = { 0: 100, 1: 100, 2: 100, 3: 100, 4: 100, 5: 100, 6: 100, 7: 1024 }
   assert.deepEqual(selectBigCores(ids, oneBig), [], 'single big core falls back to no affinity')
+  assert.equal(mobileWorkerCap(4), 2)
+  assert.equal(mobileWorkerCap(8), 4)
+  assert.equal(mobileWorkerCap(2), 2)
+  assert.equal(mobileWorkerCap(0), 1)
+  assert.deepEqual(resolveCpuBudget(8, 1), { cores: 8, reserve: 1, usable: 7 })
+  assert.deepEqual(resolveCpuBudget(2, 1), { cores: 2, reserve: 0, usable: 2 })
+  assert.deepEqual(resolveCpuBudget(22, 1), { cores: 22, reserve: 1, usable: 21 })
+  assert.deepEqual(selectRenderCores(ids, sd855, 7), [0, 1, 2, 4, 5, 6, 7], 'reserve one little core, use all others')
+  assert.deepEqual(selectRenderCores(ids, sd855, 4), [4, 5, 6, 7], 'capacity-first selection')
 }
 
 console.log('PASS card output mode, real-time timeline, word alignment, mood recognition, translations, low-end chunk plan and audio map')

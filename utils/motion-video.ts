@@ -135,6 +135,12 @@ export function effectiveVideoProfile() {
   if (p !== 'auto') return p
   const cores = effectiveCpuCount()
   const mem = availableMemoryMb()
+  const topo = cpuTopology()
+  // 手机异构不能沿用 PC 的 quality（20fps/veryfast）：EAS 偷懒下轻档 + 大核亲和 + 2 并发收益远大于画质损失，
+  // ≤2 核或 ≤2GB 走 eco(12fps)，其余 Android 异构走 fast(15fps/superfast/crf22)，复现反馈 3:30 实测档位。
+  if (topo.android && topo.hetero) {
+    return (cores <= 2 || (mem != null && mem <= 2048)) ? 'eco' : 'fast'
+  }
   return (cores <= 2 || (mem != null && mem <= 2048)) ? 'eco' : 'quality'
 }
 
@@ -803,13 +809,29 @@ export function effectiveCpuCount() {
   return Math.max(1, cores)
 }
 
+/** CPU 预算：默认留 1 核给系统/临时响应（≤2 核不预留，避免渲染饿死）；QQM_VIDEO_CPU_RESERVE 可调。 */
+export function resolveCpuBudget(cores, reserve) {
+  const c = Math.max(1, Math.floor(cores))
+  const r = c <= 2 ? 0 : Math.max(0, Math.min(c - 1, Math.floor(reserve)))
+  return { cores: c, reserve: r, usable: c - r }
+}
+
+/** 从全部允许核中按 cpu_capacity 从高到低选 usable 个核（优先大核，再中核/小核），不写死 CPU 编号。 */
+export function selectRenderCores(ids, capacityById, usable) {
+  const sorted = [...ids].sort((a, b) => {
+    const ca = Number(capacityById?.[a]) || 0
+    const cb = Number(capacityById?.[b]) || 0
+    return cb - ca || a - b
+  })
+  return sorted.slice(0, Math.max(1, Math.min(usable, sorted.length))).sort((a, b) => a - b)
+}
+
 /**
- * 手机 CPU 调度兼容：Android 真异构（cpu_capacity 证实 max>=min*1.5）自动把 FFmpeg 绑到大核簇，
- * 避免 EAS/WALT（sched_boost=0、schedtune boost 0）把线程长期丢到小核导致渲染翻数倍。
- * - QQM_VIDEO_CPUS 未设：仅 Android 自动绑大核；普通 x86 Linux / Windows / macOS 原样 spawn。
- * - QQM_VIDEO_CPUS=auto：任意 Linux 真异构机器自动绑大核；=0/off/none 关闭自动绑定。
- * - QQM_VIDEO_CPUS=4-7：显式覆盖（仍要求 Linux 真异构 + taskset 可用）。
- * 所有条件不满足时安静回退（显式设置才打 warn），绝不写死 CPU 编号。
+ * 全核拉满 + 预留响应核：电脑与手机统一用「可用核 - 1」做亲和与线程预算。
+ * - 默认（QQM_VIDEO_CPUS 未设 / auto）：Linux 下用 taskset 绑按容量排序的前 usable 个核
+ *   （手机优先大核再小核，PC 全核参与），每核都拉满，剩余 1 核留给系统与临时响应。
+ * - QQM_VIDEO_CPUS=4-7：显式覆盖（仍要求 Linux 真异构 + taskset 可用）；=0/off/none 关闭亲和。
+ * - Windows/macOS 无 taskset，靠线程预算留核；任何条件不满足时安静回退（显式设置才打 warn）。
  */
 export function resolveVideoCpus() {
   const raw = String(process.env.QQM_VIDEO_CPUS || '').trim().toLowerCase()
@@ -822,29 +844,35 @@ export function resolveVideoCpus() {
     return null
   }
   if (disabled) return null
-  if (!topo.capacityVerified || !topo.hetero) return fail('未检测到真实大小核 cpu_capacity')
-  if (!explicit && !topo.android) return null
   let ids = []
   if (explicit) {
     if (!/^\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*$/.test(raw)) return fail('CPU 列表格式无效')
     ids = parseCpuList(raw)
     if (!ids.length) return fail('CPU 列表为空')
+    if (!topo.capacityVerified || !topo.hetero) return fail('未检测到真实大小核 cpu_capacity')
     if (topo.ids.length && ids.some((id) => !topo.ids.includes(id))) return fail('包含当前进程不可用的 CPU')
   } else {
-    ids = topo.bigIds
-    if (!ids.length) return null
+    const cores = effectiveCpuCount()
+    const reserve = envInt('QQM_VIDEO_CPU_RESERVE', 1, 0, 16)
+    const { usable } = resolveCpuBudget(cores, reserve)
+    const pool = topo.ids.length ? topo.ids : Array.from({ length: cores }, (_, i) => i)
+    ids = selectRenderCores(pool, topo.caps, usable)
   }
+  if (!ids.length) return null
   const mode = tasksetMode()
   if (!mode) return fail('未找到支持 -c 或十六进制 mask 的 taskset')
   return { cpus: formatCpuList(ids), mask: cpuMaskHex(ids), mode, auto: !explicit }
 }
 
-/**
- * 低配友好分档：2C/2G 单 ffmpeg 进程、x264 2 线程；4C 2 进程；更高配 2~4 进程。
- * 每进程峰值 RSS 约 0.7~0.8GB，按可用内存预留 450MB 给宿主进程与系统，避免 OOM。
- */
-function planFastWorkers(frameCount) {
+/** 手机并发上限（保留旧纯函数供显式调优与回归测试；默认已改为按可用核全拉）。 */
+export function mobileWorkerCap(bigCoreCount) {
+  return bigCoreCount >= 2 ? Math.max(2, Math.floor(bigCoreCount / 2)) : 1
+}
+
+export function planFastWorkers(frameCount) {
   const cores = effectiveCpuCount()
+  const reserve = envInt('QQM_VIDEO_CPU_RESERVE', 1, 0, 16)
+  const { usable } = resolveCpuBudget(cores, reserve)
   const memMb = availableMemoryMb()
   const frameCap = Math.max(1, Math.floor(Math.max(1, frameCount) / 60))
   const envW = Number(process.env.QQM_VIDEO_WORKERS)
@@ -857,13 +885,13 @@ function planFastWorkers(frameCount) {
   } else if (cores <= 4) {
     workers = 2
   } else {
-    // 高配机器按逻辑核数并行更多 ffmpeg 分段：整首实测 4 进程 ~32s、8 进程 ~22s、11~12 进程 ~21.5s，
-    // 再多收益趋平且内存线性上涨（每进程约 0.7GB），因此封顶 12，内存上限由下方 memWorkers 兜底
-    workers = Math.min(12, Math.max(2, Math.floor(cores / 2)))
+    // 按「可用核 - 预留核」并行更多 ffmpeg 分段，封顶 12（再多收益趋平且内存线性上涨），
+    // 内存上限由下方 memWorkers 兜底
+    workers = Math.min(12, Math.max(2, Math.floor(usable / 2)))
   }
-  workers = Math.min(workers, frameCap, framesMin(frameCount))
   const topo = cpuTopology()
   const mobileHetero = topo.android && topo.hetero && topo.bigIds.length >= 2
+  workers = Math.min(workers, frameCap, framesMin(frameCount))
   const memReserveMb = envInt('QQM_VIDEO_MEM_RESERVE_MB', 450, 0, 65536)
   // 手机异构大核簇通常只有 2~4 核，单 ffmpeg 峰值 RSS 约 0.6GB；2G 内存机型按 650MB/worker
   // 可自动跑 2 并发（实测 K20 Pro 1969MB 下 2 worker + 大核亲和比 1 worker 快约 46%）。
@@ -878,14 +906,17 @@ function planFastWorkers(frameCount) {
     workers = Math.max(1, Math.min(workers, memWorkers))
   }
   const ftEnv = Number(process.env.QQM_VIDEO_FILTER_THREADS)
-  // 内存受限时 workers 会被压到 1；若 CPU 核数仍多，单 ffmpeg 默认只给滤镜 1 线程会让大量核心空闲。
-  // 手机绑大核时按「大核数 / worker」计算，避免滤镜线程过多把任务重新扩散到小核。
-  const threadsCores = mobileHetero ? Math.min(cores, topo.bigIds.length) : cores
-  const coresPerWorker = threadsCores / Math.max(1, workers)
+  // 按可用核（已扣预留核）分配滤镜线程，把所有参与核拉满而不挤占预留核
+  const coresPerWorker = usable / Math.max(1, workers)
   const ftDefault = coresPerWorker >= 3 ? Math.min(4, Math.floor(coresPerWorker)) : 1
-  const ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault
+  let ft = Number.isFinite(ftEnv) && ftEnv >= 1 && ftEnv <= 4 ? Math.round(ftEnv) : ftDefault
   const x264Threads = envInt('QQM_VIDEO_X264_THREADS', 2, 1, 16)
-  return { workers, ft, x264Threads, cores, memMb, memReserveMb, workerMemMb }
+  // Windows/macOS 没有 taskset：按总线程数不超过可用核留下响应余量；Linux 由亲和性保证预留核
+  if (process.platform !== 'linux') {
+    const threadCap = Math.max(1, Math.floor(usable / Math.max(1, ft + x264Threads)))
+    workers = Math.max(1, Math.min(workers, threadCap))
+  }
+  return { workers, ft, x264Threads, cores, reserve, usable, memMb, memReserveMb, workerMemMb }
 }
 
 function framesMin(frames) {
@@ -893,22 +924,17 @@ function framesMin(frames) {
 }
 
 let cachedNiceLevel = undefined
-/** Linux/Termux 下给 ffmpeg 降调度优先级；手机真异构默认不降 nice，避免 EAS 把渲染线程踢回小核。 */
+/** 全核拉满默认不降 nice（电脑与手机同优先级）；需要让前台更流畅时可用 QQM_VIDEO_NICE=10 降优先级。 */
 export function resolveNiceLevel() {
   if (cachedNiceLevel !== undefined) return cachedNiceLevel
   if (process.platform !== 'linux') return (cachedNiceLevel = null)
   const raw = String(process.env.QQM_VIDEO_NICE ?? '').trim().toLowerCase()
   if (['0', 'off', 'none', 'false'].includes(raw)) return (cachedNiceLevel = null)
   const explicit = /^\d+$/.test(raw) ? Number(raw) : null
-  if (explicit !== null && explicit > 19) return (cachedNiceLevel = null)
-  if (explicit === null) {
-    const topo = cpuTopology()
-    if (topo.android && topo.hetero) return (cachedNiceLevel = null)
-  }
-  const n = explicit === null ? 10 : explicit
+  if (explicit === null || explicit > 19) return (cachedNiceLevel = null)
   try {
-    const r = spawnSync('nice', ['-n', String(n), 'true'], { encoding: 'utf8', timeout: 1500, windowsHide: true })
-    cachedNiceLevel = r.status === 0 ? String(n) : null
+    const r = spawnSync('nice', ['-n', String(explicit), 'true'], { encoding: 'utf8', timeout: 1500, windowsHide: true })
+    cachedNiceLevel = r.status === 0 ? String(explicit) : null
   } catch {
     cachedNiceLevel = null
   }
@@ -1548,7 +1574,7 @@ export async function recordLyricVideoFast(page, target, data = {}, { onStage = 
     const poolTasks = tasks.map((t, i) => ({ ...t, w: i })).filter((t) => t.w !== probeIdx)
     const affinity = cpuTopology().allowed || tier.cores
     const cpusLabel = videoCpus ? `${videoCpus.cpus}${videoCpus.auto ? '(auto)' : ''}` : '-'
-    console.log(`[qqmusic] 视频渲染参数: profile=${profile} cores=${tier.cores} affinity=${affinity} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} cpus=${cpusLabel} nice=${niceLevel || '-'}`)
+    console.log(`[qqmusic] 视频渲染参数: profile=${profile} cores=${tier.cores} reserve=${tier.reserve} usable=${tier.usable} affinity=${affinity} workers=${active} chunks=${chunks.length}(${chunkFrames}f) ft=${tier.ft} x264Threads=${tier.x264Threads} memMb=${tier.memMb ?? '?'} encoder=${videoEncoder.id} preset=${videoEncoder.hardware ? '-' : videoPreset()} crf=${videoCrf()} fps=${fps} cpus=${cpusLabel} nice=${niceLevel || '-'}`)
     onStage?.('tier', { ...tier, profile, affinity, workers: active, chunks: chunks.length, chunkFrames, fps, videoCpus: cpusLabel, nice: niceLevel || '-', videoEncoder: videoEncoder.id, hardware: videoEncoder.hardware })
 
     let nextChunk = 0
