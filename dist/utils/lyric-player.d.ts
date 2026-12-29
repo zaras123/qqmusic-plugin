@@ -15,7 +15,12 @@ export declare function playerPages(song: any, raw: any): {
     countLabel: string;
     footer: string;
 }[];
-/** 把翻译行按时间对齐到歌词行，仅外语歌显示小字译文 */
+/**
+ * 把翻译行按时间对齐到歌词行，仅外语歌显示小字译文。
+ * 用保持先后顺序的单调 DP 对齐（而非逐行贪心抢最近译文）：
+ * 遇到重复前缀行（If I can / If I can give them all...）或某行缺译文时，
+ * 不会抢走下一行的译文导致从该行往下全部错位。
+ */
 export declare function attachTranslations(pages: any, transRows: any, transOffsetMs?: number): void;
 /**
  * 给播放器页补上视频卡片所需的时间边界（interval / pageStart / pageEnd）。

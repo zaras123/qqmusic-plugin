@@ -107,7 +107,12 @@ function isForeignLyrics(rows) {
   return foreign > 0 && foreign / Math.max(1, han + foreign) >= 0.45
 }
 
-/** 把翻译行按时间对齐到歌词行，仅外语歌显示小字译文 */
+/**
+ * 把翻译行按时间对齐到歌词行，仅外语歌显示小字译文。
+ * 用保持先后顺序的单调 DP 对齐（而非逐行贪心抢最近译文）：
+ * 遇到重复前缀行（If I can / If I can give them all...）或某行缺译文时，
+ * 不会抢走下一行的译文导致从该行往下全部错位。
+ */
 export function attachTranslations(pages, transRows, transOffsetMs = 0) {
   if (!Array.isArray(transRows) || !transRows.length || !pages.length) return
   const allRows = pages.flatMap((p) => p.columns || [p.left || []]).flat()
@@ -116,22 +121,40 @@ export function attachTranslations(pages, transRows, transOffsetMs = 0) {
   const timed = transRows
     .map((r) => ({ ...r, time: Number(r.time) + delta }))
     .filter((r) => Number.isFinite(r.time) && String(r.text || '').trim())
+    .sort((a, b) => a.time - b.time)
   if (!timed.length) return
-  // 每行歌词找时间最接近且误差 < 0.6s 的译文；重复副歌按出现次序消耗，避免重复贴同一句
-  const used = new Set()
-  for (const row of allRows) {
-    if (row.credit || row.time == null) continue
-    let best = -1
-    let bestGap = 0.6
-    for (let i = 0; i < timed.length; i++) {
-      if (used.has(i)) continue
-      const gap = Math.abs(Number(timed[i].time) - Number(row.time))
-      if (gap < bestGap) { bestGap = gap; best = i }
+  const lyrics = allRows
+    .filter((r) => !r.credit && r.time != null && Number.isFinite(Number(r.time)))
+    .sort((a, b) => Number(a.time) - Number(b.time))
+  if (!lyrics.length) return
+  const n = lyrics.length, m = timed.length
+  const SKIP = 0.35, MAX_GAP = 0.75, INF = 1e9
+  const dp = Array.from({ length: n + 1 }, () => new Float64Array(m + 1).fill(INF))
+  const prev = Array.from({ length: n + 1 }, () => new Int8Array(m + 1).fill(-1))
+  dp[0][0] = 0
+  for (let i = 0; i <= n; i++) {
+    for (let j = 0; j <= m; j++) {
+      if (i === 0 && j === 0) continue
+      let best = INF, mode = -1
+      if (i > 0 && dp[i - 1][j] + SKIP < best) { best = dp[i - 1][j] + SKIP; mode = 1 }
+      if (j > 0 && dp[i][j - 1] + SKIP < best) { best = dp[i][j - 1] + SKIP; mode = 2 }
+      if (i > 0 && j > 0 && dp[i - 1][j - 1] < INF) {
+        const gap = Math.abs(Number(timed[j - 1].time) - Number(lyrics[i - 1].time))
+        if (gap <= MAX_GAP && dp[i - 1][j - 1] + gap < best) {
+          best = dp[i - 1][j - 1] + gap; mode = 3
+        }
+      }
+      dp[i][j] = best; prev[i][j] = mode
     }
-    if (best >= 0) {
-      used.add(best)
-      row.trans = String(timed[best].text).trim()
-    }
+  }
+  for (let i = n, j = m; i > 0 && j > 0;) {
+    const mode = prev[i][j]
+    if (mode === 3) {
+      lyrics[i - 1].trans = String(timed[j - 1].text).trim()
+      i--; j--
+    } else if (mode === 1) i--
+    else if (mode === 2) j--
+    else break
   }
 }
 
