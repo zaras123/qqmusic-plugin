@@ -326,6 +326,11 @@ export async function sendLyricPlayer(e, song, cfg, { sendGate = null }: { sendG
         }
       }
     } finally {
+      // 先等声学分析读完临时音频再删文件：视频渲染失败回落静态图时，
+      // 否则 release() 会抢在 ffmpeg 分析前删掉 qqmv_*.flac 并报 No such file or directory。
+      // 同时兜住音频准备本身的完成（analysis 只是派生 promise，音频还没就绪时它可能恒为空）。
+      await Promise.resolve(audio?.audio?.ready).catch(() => null)
+      await Promise.resolve(audio?.analysis).catch(() => null)
       await audio?.release?.()
     }
     logInfo(`[qqmusic-plugin] 歌词播放器卡耗时: pages=${pages.length} ${stages.join(' ')} total=${((Date.now() - tAll) / 1000).toFixed(1)}s`)
