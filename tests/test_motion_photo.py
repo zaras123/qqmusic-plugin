@@ -311,3 +311,19 @@ class ListCardUrlSanitizeTests(unittest.TestCase):
         self.assertEqual(c._clean_song_text("https://g.xxx/c0?m=1"), "")
         self.assertEqual(c._clean_song_text("https://img.xxx/a.jpg", "未知歌手"), "未知歌手")
         self.assertEqual(c._clean_song_text("茶花开了", "未知歌曲"), "茶花开了")
+
+class BalancedChunkPlanTests(unittest.TestCase):
+    def test_segments_equal_worker_count_and_cover_all_frames(self):
+        import nonebot_plugin_qqmusic.motion_photo as mp
+
+        for segments in (2, 3, 7, 10, 11, 12):
+            chunks = mp._plan_balanced_chunks(4300, segments)
+            self.assertEqual(len(chunks), segments, "one segment per worker")
+            self.assertEqual(chunks[0][0], 0)
+            self.assertEqual(chunks[-1][1], 4300)
+            lengths = [b - a for a, b in chunks]
+            self.assertLessEqual(max(lengths) - min(lengths), 1, "balanced lengths")
+            for (a0, b0), (a1, _) in zip(chunks, chunks[1:]):
+                self.assertEqual(b0, a1, "contiguous")
+        self.assertEqual(mp._plan_balanced_chunks(100, 999), [(i, i + 1) for i in range(100)])
+        self.assertEqual(mp._plan_balanced_chunks(10, 1), [(0, 10)])
