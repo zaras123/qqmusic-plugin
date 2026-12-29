@@ -2,6 +2,10 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.29
+
+- 列表卡片显示层过滤误当成歌名/歌手/专辑的 CDN 直链，外部音源缺元数据时不再打印 `https://...` 乱码；配套回归测试。
+
 ## v2.2.28
 
 - 双列歌词小字译文级联错位修复：`attachTranslations` 改为保持时间顺序的单调 DP 对齐，重复前缀行（如 `If I can` / `If I can give them all the execution`）或某行缺译文时不再抢走下一行译文，消除从该行往下全部错位。
