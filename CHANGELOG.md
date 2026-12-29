@@ -2,6 +2,11 @@
 
 这里只记录本框架分支的近期改动，不复制其他框架的历史。
 
+## v2.2.30
+
+- 修复 Karin / pnpm 隔离宿主下 puppeteer-core 无内置 Chromium 导致 `An executablePath or channel must be specified for puppeteer-core`：`resolveExecutablePath` 扫描 puppeteer/playwright 缓存目录、支持 `QQM_CHROME_PATH` / `CHROME_PATH` / `QQM_CHROME_CACHE_ROOT`，并优先取完整版 puppeteer 自带路径；配套回归测试。
+- 视频卡片渲染性能优化：预烘焙合成素材改为 phase2 结束时一次性批量回传落盘（消除 headless 逐张 `exposeFunction` 回传约 1.7s/张的节流），缓存 `setDeviceMetricsOverride` 视口避免重复全页重排，workerPool 改为回退逐帧管线时懒预热；新增 `QQM_VIDEO_DEBUG` 阶段/素材耗时诊断。同参数端到端实测 185.6s → 128.8s（-30.6%），输出视频字节完全一致。
+
 ## v2.2.29
 
 - 修复 Karin / pnpm 隔离宿主下 puppeteer 25.x 纯 ESM 解析失败导致歌词视频卡一直不出：`puppeteerRoots()` 扫描宿主与 `.pnpm` 包目录，`loadPuppeteerAsync()` 按 ESM 入口加载，移除裸 `import('puppeteer')` 兜底；找不到时明确提示跳过视频卡。配套 `scripts/test-puppeteer-load.mjs` 回归测试。
