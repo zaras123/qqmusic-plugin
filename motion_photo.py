@@ -553,16 +553,19 @@ def _effective_video_profile() -> str:
     mem = _available_memory_mb()
     topo = _cpu_topology()
     # 手机异构不能沿用 PC 的 quality（20fps/veryfast）：轻档 + 大核亲和 + 2 并发收益远大于画质损失
-    if topo["android"] and topo["hetero"]:
-        return "eco" if cores <= 2 or (mem is not None and mem <= 2048) else "fast"
+    if topo["android"]:
+        if cores <= 2 or (mem is not None and mem <= 2048) or not topo["hetero"] or len(topo["big_ids"]) <= 2:
+            return "eco"
+        return "fast"
     return "eco" if cores <= 2 or (mem is not None and mem <= 2048) else "quality"
 
 
 PROFILE_PRESETS = {
     "quality": {"preset": "veryfast", "crf": 20, "fps": LYRIC_FPS},
     "balanced": {"preset": "superfast", "crf": 20, "fps": 16},
-    "fast": {"preset": "superfast", "crf": 22, "fps": 15},
-    "eco": {"preset": "superfast", "crf": 22, "fps": 12},
+    # fast/eco 用 ultrafast：编码耗时约为 superfast 的 1/5，PSNR 50dB，体积 +12%
+    "fast": {"preset": "ultrafast", "crf": 22, "fps": 15},
+    "eco": {"preset": "ultrafast", "crf": 22, "fps": 12},
 }
 
 
@@ -586,6 +589,26 @@ def _video_fps() -> int:
     if 10 <= env_fps <= 30:
         return env_fps
     return PROFILE_PRESETS.get(_effective_video_profile(), PROFILE_PRESETS["quality"])["fps"]
+
+
+def _video_scale() -> float:
+    """输出分辨率缩放：Android 手机 4 大核及以上 0.75、2 大核/未知拓扑 0.7，PC 保持 1。"""
+    raw = str(os.environ.get("QQM_VIDEO_SCALE") or "").strip().lower()
+    if raw in ("", "auto"):
+        topo = _cpu_topology()
+        if not topo["android"]:
+            return 1.0
+        return 0.75 if topo["hetero"] and len(topo["big_ids"]) >= 4 else 0.7
+    try:
+        n = float(raw)
+    except ValueError:
+        return 1.0
+    return n if 0.5 <= n <= 1.0 else 1.0
+
+
+def _video_bg_static() -> bool:
+    """QQM_VIDEO_BG_DRIFT=0 时预合成静态背景，省掉逐帧全屏 crop + RGBA overlay。"""
+    return str(os.environ.get("QQM_VIDEO_BG_DRIFT") or "").strip().lower() in ("0", "off", "false", "none", "no")
 
 
 def _plan_balanced_chunks(frames: int, segments: int = 4) -> list[tuple[int, int]]:
@@ -1261,6 +1284,7 @@ def _build_fast_segment_filter(
     filter_script_option: str = "-filter_complex_script",
     video_encoder_spec: dict | None = None,
     preset_override: str | None = None,
+    scale: float = 1.0,
 ) -> list[str]:
     """Build ffmpeg filter_complex for one segment from prebaked sprite assets (no Pillow)."""
     f0, f1 = seg["f0"], seg["f1"]
@@ -1275,6 +1299,38 @@ def _build_fast_segment_filter(
     total = float(plan.get("total") or dur)
     tempo = float(plan.get("tempo") or 1)
     runs = plan["runs"]
+    v2 = bool(plan.get("fastV2"))
+    # 整张滤镜图按 S 缩放（背景、精灵、坐标、输出同步缩放）：手机档 0.7~0.75 让滤镜与编码工作量
+    # 都按 S² 下降；S=1 时完全走原路径，旧版 geq 管线不缩放。
+    try:
+        raw_scale = float(scale or 1.0)
+    except (TypeError, ValueError):
+        raw_scale = 1.0
+    s = raw_scale if (v2 and 0.5 <= raw_scale <= 1.0) else 1.0
+    scaled = s < 0.999
+
+    def scv(v):
+        return _round6(float(v) * s)
+
+    def js_round(v):
+        return int(math.floor(float(v) + 0.5))
+
+    def sc_r(v):
+        return js_round(float(v) * s)
+
+    def sc_even(v):
+        return js_round(float(v) * s / 2) * 2
+
+    def sc_i(v):
+        return max(1, js_round(float(v) * s))
+
+    def even_i(v):
+        return max(2, int(math.floor(float(v) * s / 2)) * 2)
+
+    scale_expr = f"scale=trunc(iw*{s}/2)*2:trunc(ih*{s}/2)*2:flags=fast_bilinear"
+
+    def sprite_scale(w, h):
+        return f"scale={sc_i(w)}:{sc_i(h)}:flags=fast_bilinear"
 
     def write_concat(name, items):
         lines = ["ffconcat version 1.0"]
@@ -1291,7 +1347,6 @@ def _build_fast_segment_filter(
         lines.append(f"file 'assets/{last_file}'")
         (work / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    v2 = bool(plan.get("fastV2"))
     st_items, act_items = [], []
     for i, (a, b, act) in enumerate(runs):
         if b <= f0 or a >= f1:
@@ -1313,9 +1368,10 @@ def _build_fast_segment_filter(
             intro_items.append((f0, f0 + 1, "e_intro_000.png"))
         write_concat(f"intro-{w_idx}.txt", intro_items)
 
+    bg_static = v2 and bool(plan.get("bgStatic"))
     input_args = [
         "-filter_threads", str(ft), "-filter_complex_threads", str(ft),
-        "-framerate", str(fps), "-i", "assets/flow_big.png",
+        "-framerate", str(fps), "-i", "assets/flow_static.png" if bg_static else "assets/flow_big.png",
     ]
     next_input = [1]
     if v2:
@@ -1344,11 +1400,11 @@ def _build_fast_segment_filter(
         next_input[0] += 1
         input_args.extend(["-f", "concat", "-safe", "0", "-i", f"intro-{w_idx}.txt"])
 
-    def loop_in(file):
+    def loop_in(file, scale_image=False):
         input_args.extend(["-framerate", str(fps), "-i", f"assets/{file}"])
         idx = next_input[0]
         next_input[0] += 1
-        return f"[{idx}:v]"
+        return f"[{idx}:v]{scale_expr}," if (scaled and scale_image) else f"[{idx}:v]"
 
     parts: list[str] = []
     nf = f"(n+{f0})"
@@ -1365,25 +1421,40 @@ def _build_fast_segment_filter(
         return f"min(1,max(0,{ex}))"
 
     fb = plan["flowBig"]
-    parts.append(
-        f"[0:v]format=yuv420p,loop=loop=-1:size=1,fps={fps},crop={width}:{height}:"
-        f"x='{_num(fb['mx'])}+{_round6(fb['ax'])}*sin({ta}*{_round6(0.9 * tempo)})':"
-        f"y='{_num(fb['my'])}+{_round6(fb['ay'])}*cos({ta}*{_round6(0.7 * tempo)})'[bg]"
-    )
+    if bg_static:
+        parts.append(f"[0:v]{f'scale={even_i(width)}:{even_i(height)}:flags=fast_bilinear,' if scaled else ''}format=yuv420p,loop=loop=-1:size=1,fps={fps}[bg]")
+    elif scaled:
+        parts.append(
+            f"[0:v]scale={even_i(fb['w'])}:{even_i(fb['h'])}:flags=fast_bilinear,format=yuv420p,"
+            f"loop=loop=-1:size=1,fps={fps},crop={even_i(width)}:{even_i(height)}:"
+            f"x='{scv(fb['mx'])}+{scv(fb['ax'])}*sin({ta}*{_round6(0.9 * tempo)})':"
+            f"y='{scv(fb['my'])}+{scv(fb['ay'])}*cos({ta}*{_round6(0.7 * tempo)})'[bg]"
+        )
+    else:
+        parts.append(
+            f"[0:v]format=yuv420p,loop=loop=-1:size=1,fps={fps},crop={width}:{height}:"
+            f"x='{_num(fb['mx'])}+{_round6(fb['ax'])}*sin({ta}*{_round6(0.9 * tempo)})':"
+            f"y='{_num(fb['my'])}+{_round6(fb['ay'])}*cos({ta}*{_round6(0.7 * tempo)})'[bg]"
+        )
     if v2:
-        parts.append(f"[1:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},format=rgba,setpts=PTS-STARTPTS[sb]")
-        parts.append("[bg][sb]overlay=0:0:format=yuv420[v0]")
-        if plan.get("stBand"):
-            parts.append(
-                f"[3:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},"
-                f"setpts=N/({fps}*TB),format=rgba[sband]"
-            )
-            parts.append(
-                f"[v0][sband]overlay={_num(plan['stBand']['x'])}:{_num(plan['stBand']['y'])}:format=yuv420[v0b]"
-            )
-            state = {"last": "v0b", "seq": 0}
+        if not bg_static:
+            # static_base 先转 yuva420p：逐帧 PSNR inf 且滤镜 CPU 降约 18%
+            parts.append(f"[1:v]{f'{scale_expr},' if scaled else ''}format=yuva420p,tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},setpts=PTS-STARTPTS[sb]")
+            parts.append("[bg][sb]overlay=0:0[v0]")
+            if plan.get("stBand"):
+                parts.append(
+                    f"[3:v]{f'{scale_expr},' if scaled else ''}tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},"
+                    f"setpts=N/({fps}*TB),format=yuva420p[sband]"
+                )
+                parts.append(
+                    f"[v0][sband]overlay={sc_even(plan['stBand']['x']) if scaled else _num(plan['stBand']['x'])}:"
+                    f"{sc_even(plan['stBand']['y']) if scaled else _num(plan['stBand']['y'])}[v0b]"
+                )
+                state = {"last": "v0b", "seq": 0}
+            else:
+                state = {"last": "v0", "seq": 0}
         else:
-            state = {"last": "v0", "seq": 0}
+            state = {"last": "bg", "seq": 0}
     else:
         parts.append(f"[1:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},format=rgba,setpts=PTS-STARTPTS[ui]")
         parts.append("[bg][ui]overlay=0:0:format=yuv420[v0]")
@@ -1395,24 +1466,29 @@ def _build_fast_segment_filter(
         return val
 
     def ov_static(file, pos, enable=""):
-        lin = loop_in(file)
+        lin = loop_in(file, scale_image=True)
         lbl, out = tag("l"), tag("v")
+        px = (sc_even(pos[0]), sc_even(pos[1])) if scaled else (pos[0], pos[1])
         parts.append(f"{lin}loop=loop=-1:size=1,fps={fps}[{lbl}]")
         en = f":enable='{enable}'" if enable else ""
-        parts.append(f"[{state['last']}][{lbl}]overlay={_num(pos[0])}:{_num(pos[1])}:format=yuv420{en}[{out}]")
+        parts.append(f"[{state['last']}][{lbl}]overlay={_num(px[0])}:{_num(px[1])}:format=yuv420{en}[{out}]")
         state["last"] = out
 
     def ov_sheet(file, sheet, idx_expr, crop_w, crop_h, enable=""):
         lin = loop_in(file)
         ev = sheet["ev"]
         c, out = tag("sc"), tag("v")
-        parts.append(
+        crop_chain = (
             f"{lin}loop=loop=-1:size=1,fps={fps},crop={crop_w}:{crop_h}:"
             f"x='mod(({idx_expr}),{sheet['cols']})*{sheet['cw']}+{2 - ev[2]}':"
-            f"y='floor(({idx_expr})/{sheet['cols']})*{sheet['ch']}+{2 - ev[3]}'[{c}]"
+            f"y='floor(({idx_expr})/{sheet['cols']})*{sheet['ch']}+{2 - ev[3]}'"
         )
+        if scaled:
+            crop_chain += f",{sprite_scale(crop_w, crop_h)}"
+        parts.append(f"{crop_chain}[{c}]")
+        px = (sc_r(ev[0]), sc_r(ev[1])) if scaled else (ev[0], ev[1])
         en = f":enable='{enable}'" if enable else ""
-        parts.append(f"[{state['last']}][{c}]overlay={_num(ev[0])}:{_num(ev[1])}:format=yuv420{en}[{out}]")
+        parts.append(f"[{state['last']}][{c}]overlay={_num(px[0])}:{_num(px[1])}:format=yuv420{en}[{out}]")
         state["last"] = out
 
     if plan.get("eq"):
@@ -1425,7 +1501,7 @@ def _build_fast_segment_filter(
     ev_map = plan["ev"]
     ratio_t = clamp01(f"({sg})/{_round6(total)}")
     ratio_tg = clamp01(f"({sg_t})/{_round6(total)}")
-    tf_in = loop_in("e_tf.png")
+    tf_in = loop_in("e_tf.png", scale_image=True)
     tf_l, tf_out = tag("tf"), tag("v")
     tf_src, tf_mask, tf_a = tag("tfs"), tag("tfm"), tag("tfa")
     parts.append(f"{tf_in}loop=loop=-1:size=1,fps={fps},format=rgba,split[{tf_src}][{tf_a}]")
@@ -1433,9 +1509,10 @@ def _build_fast_segment_filter(
         # 1 行/帧的填充亮度表替代逐帧 geq，像素逐点一致且单段快约 18%
         tf_img = ev_map.get("tfImg") or [ev_map["tfW"], 5]
         tf_lut_in = loop_in("tf_lut.png")
+        mw, mh = (even_i(tf_img[0]), even_i(tf_img[1])) if scaled else (tf_img[0], tf_img[1])
         parts.append(
             f"{tf_lut_in}loop=loop=-1:size=1,fps={fps},crop={tf_img[0]}:1:y='({nf})',"
-            f"scale={tf_img[0]}:{tf_img[1]}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[{tf_mask}]"
+            f"scale={mw}:{mh}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[{tf_mask}]"
         )
         parts.append(f"[{tf_a}]alphaextract[tfAlpha]")
         parts.append(f"[tfAlpha][{tf_mask}]blend=all_mode=multiply[tfmA]")
@@ -1446,15 +1523,16 @@ def _build_fast_segment_filter(
             f"({ratio_tg})*{_num(ev_map['tfW'])}),lum(X,Y),0)'[{tf_mask}]"
         )
         parts.append(f"[{tf_src}][{tf_mask}]alphamerge[{tf_l}]")
-    parts.append(f"[{state['last']}][{tf_l}]overlay={_num(ev_map['tf'][0])}:{_num(ev_map['tf'][1])}:format=yuv420[{tf_out}]")
+    tf_x, tf_y = (sc_r(ev_map['tf'][0]), sc_r(ev_map['tf'][1])) if scaled else (ev_map['tf'][0], ev_map['tf'][1])
+    parts.append(f"[{state['last']}][{tf_l}]overlay={_num(tf_x)}:{_num(tf_y)}:format=yuv420[{tf_out}]")
     state["last"] = tf_out
-    th_in = loop_in("track_thumb.png")
+    th_in = loop_in("track_thumb.png", scale_image=True)
     th_l, th_out = tag("th"), tag("v")
     parts.append(f"{th_in}loop=loop=-1:size=1,fps={fps}[{th_l}]")
     trk = plan["track"]
     parts.append(
-        f"[{state['last']}][{th_l}]overlay=x='{_round6(trk['thumbA'])}+({ratio_t})*{_round6(trk['w'])}':"
-        f"y={_num(trk['thumbY'])}:format=yuv420[{th_out}]"
+        f"[{state['last']}][{th_l}]overlay=x='{_round6(float(trk['thumbA']) * s)}+({ratio_t})*{_round6(float(trk['w']) * s)}':"
+        f"y={_num(sc_r(trk['thumbY']) if scaled else trk['thumbY'])}:format=yuv420[{th_out}]"
     )
     state["last"] = th_out
     if ev_map.get("hp"):
@@ -1464,13 +1542,17 @@ def _build_fast_segment_filter(
     sec_expr = f"min({ci['maxSec']},floor(({sg})+0.000001))"
     clk_in = loop_in("p_clock.png")
     clk_c, clk_out = tag("clk"), tag("v")
-    parts.append(
+    clk_chain = (
         f"{clk_in}loop=loop=-1:size=1,fps={fps},crop={ci['cellW'] + 2}:{ci['cellH'] + 2}:"
         f"x='mod({sec_expr},{ci['cols']})*{ci['cellW']}+{2 - ci['ev'][2]}':"
-        f"y='floor(({sec_expr})/{ci['cols']})*{ci['cellH']}+{2 - ci['ev'][3]}'[{clk_c}]"
+        f"y='floor(({sec_expr})/{ci['cols']})*{ci['cellH']}+{2 - ci['ev'][3]}'"
     )
+    if scaled:
+        clk_chain += f",{sprite_scale(ci['cellW'] + 2, ci['cellH'] + 2)}"
+    parts.append(f"{clk_chain}[{clk_c}]")
+    clk_x, clk_y = (sc_r(ci['ev'][0]), sc_r(ci['ev'][1])) if scaled else (ci['ev'][0], ci['ev'][1])
     parts.append(
-        f"[{state['last']}][{clk_c}]overlay={_num(ci['ev'][0])}:{_num(ci['ev'][1])}:format=yuv420[{clk_out}]"
+        f"[{state['last']}][{clk_c}]overlay={_num(clk_x)}:{_num(clk_y)}:format=yuv420[{clk_out}]"
     )
     state["last"] = clk_out
 
@@ -1481,17 +1563,20 @@ def _build_fast_segment_filter(
         psi = f"min({pl['count'] - 1},max(0,floor(({pulse}-0.97)/0.001+0.5)))"
         ov_sheet("p_play.png", pl, psi, pl["cw"] + 2, pl["ch"] + 2)
 
-    wf_in = loop_in("white_fill.png")
-    parts.append(f"[2:v]tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},setpts=N/({fps}*TB),format=rgba,alphaextract[act_a]")
+    wf_in = loop_in("white_fill.png", scale_image=True)
+    act_scale = f"scale={even_i(plan['MW'])}:{even_i(plan['MH'])}:flags=fast_bilinear," if scaled else ""
+    parts.append(f"[2:v]{act_scale}tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},setpts=N/({fps}*TB),format=rgba,alphaextract[act_a]")
+    band_w = even_i(plan["MW"]) if scaled else plan["MW"]
+    band_h = even_i(plan["MH"]) if scaled else plan["MH"]
     if v2:
         # 查表亮度 × 活动行字形 alpha：crop 取当前全局帧对应的 LUT 行，maskedmerge 整数混合替代 geq + float blend
         lut_in = loop_in("mask_lut.png")
         parts.append(
             f"{lut_in}loop=loop=-1:size=1,fps={fps},crop={plan['MW']}:1:y='({nf})',"
-            f"scale={plan['MW']}:{plan['MH']}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[facm]"
+            f"scale={band_w}:{band_h}:flags=neighbor,format=gray,setpts=N/({fps}*TB)[facm]"
         )
         # color=c=black 经 limited-range 转换后 Y=16，会整行透出 16/255 的浅灰白框；lut=y=0 强制全范围纯黑
-        parts.append(f"color=c=black:s={plan['MW']}x{plan['MH']}:r={fps},format=gray,lut=y=0[fz]")
+        parts.append(f"color=c=black:s={band_w}x{band_h}:r={fps},format=gray,lut=y=0[fz]")
         parts.append("[fz][facm][act_a]maskedmerge[amix]")
     else:
         alpha_expr = _line_geq_fac_expr(plan, seg_start, f0, f1)
@@ -1506,14 +1591,16 @@ def _build_fast_segment_filter(
     lyrics = plan.get("lyrics") or []
     for a, b, act in reversed(seg_runs):
         val = (int(lyrics[act].get("oyS") or 0) & ~1) if (act >= 0 and act < len(lyrics) and lyrics[act]) else 0
-        oy_expr = f"if(lt({ta},{_round6(b / fps)}),{val},{oy_expr})"
-    parts.append(f"[{state['last']}][actl]overlay=x={_num(plan['OX0'])}:y='{oy_expr}':format=yuv420[vact]")
+        oy_expr = f"if(lt({ta},{_round6(b / fps)}),{sc_even(val) if scaled else val},{oy_expr})"
+    parts.append(f"[{state['last']}][actl]overlay=x={_num(sc_even(plan['OX0']) if scaled else plan['OX0'])}:y='{oy_expr}':format=yuv420[vact]")
     state["last"] = "vact"
 
     if has_intro:
-        parts.append(f"[{intro_idx}:v]tpad=stop_mode=clone:stop_duration={seg_dur + 2:.2f},fps={fps}[introl]")
+        intro_scale = f"{scale_expr}," if scaled else ""
+        parts.append(f"[{intro_idx}:v]{intro_scale}tpad=stop_mode=clone:stop_duration={seg_dur + 2:.2f},fps={fps}[introl]")
+        ix, iy = (sc_even(ev_map['intro'][0]), sc_even(ev_map['intro'][1])) if scaled else (ev_map['intro'][0], ev_map['intro'][1])
         parts.append(
-            f"[{state['last']}][introl]overlay={_num(ev_map['intro'][0])}:{_num(ev_map['intro'][1])}:"
+            f"[{state['last']}][introl]overlay={_num(ix)}:{_num(iy)}:"
             f"enable='lt({ta},{_round6(intro_d)})':format=yuv420[d0]"
         )
         state["last"] = "d0"
@@ -1555,15 +1642,20 @@ def _build_fast_segment_filter(
             lin = loop_in("p_cas_hub.png")
             c, out = tag("hubc"), tag("vh")
             hidx = f"mod(floor(mod({feed_rate}*({mt}),60)/0.5+0.5),{hub['count']})"
-            parts.append(
+            hub_chain = (
                 f"{lin}loop=loop=-1:size=1,fps={fps},crop={hub['hcw']}:{hub['hch']}:"
                 f"x='mod(({hidx}),{hub['cols']})*{hub['hcw']}+2':"
-                f"y='floor(({hidx})/{hub['cols']})*{hub['hch']}+2'[{c}]"
+                f"y='floor(({hidx})/{hub['cols']})*{hub['hch']}+2'"
             )
-            hx = f"({_round6(hub['scx'])}+{_round6(h['dx'])}*{cb}-{_round6(h['dy'])}*{sb})"
-            hy = f"({_round6(hub['scy'])}+{_round6(h['dx'])}*{sb}+{_round6(h['dy'])}*{cb})"
+            if scaled:
+                hub_chain += f",{sprite_scale(hub['hcw'], hub['hch'])}"
+            parts.append(f"{hub_chain}[{c}]")
+            hcw_s = sc_i(hub["hcw"]) if scaled else hub["hcw"]
+            hch_s = sc_i(hub["hch"]) if scaled else hub["hch"]
+            hx = f"({scv(hub['scx'])}+{scv(h['dx'])}*{cb}-{scv(h['dy'])}*{sb})"
+            hy = f"({scv(hub['scy'])}+{scv(h['dx'])}*{sb}+{scv(h['dy'])}*{cb})"
             parts.append(
-                f"[{state['last']}][{c}]overlay=x='{hx}-{_round6(hub['hcw'] / 2)}':y='{hy}-{_round6(hub['hch'] / 2)}':"
+                f"[{state['last']}][{c}]overlay=x='{hx}-{_round6(hcw_s / 2)}':y='{hy}-{_round6(hch_s / 2)}':"
                 f"enable='{gte}':format=yuv420[{out}]"
             )
             state["last"] = out
@@ -1745,9 +1837,10 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
                 "bg_base.png", "lyric_sheet.png", "overlay.png", "p_conic.png", "p_arm.png", "tf_lut.png"
             ) or f.name.startswith("chunk_"):
                 canvas_inputs[f.name] = base64.b64encode(f.read_bytes()).decode("ascii")
+        bg_static = _video_bg_static()
         plan = await page.evaluate(
             "([m, opts]) => window.qqmPrebakePhase2(m, opts)",
-            [canvas_inputs, {"fastV2": fast_v2, "fastV2Fixed": fast_v2_fixed}],
+            [canvas_inputs, {"fastV2": fast_v2, "fastV2Fixed": fast_v2_fixed, "bgStatic": bg_static}],
         )
         if not isinstance(plan, dict) or not plan.get("ok"):
             raise RuntimeError("预烘焙未生成合成计划")
@@ -1773,7 +1866,9 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             pass
 
         video_spec = await _video_encoder(encoder, auto_hardware=_effective_cpu_count() <= 4 or sys.platform == "win32")
+        render_scale = _video_scale()
         tier = _plan_fast_workers(frames, hardware=bool(video_spec.get("hardware")))
+        tier["scale"] = render_scale
 
         async def prepare_audio():
             af = audio_file
@@ -1821,11 +1916,11 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             chunk_frames = max(120, math.ceil(frames / (active if active > 2 else 4)))
             chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
         logger.info(
-            "[qqmusic] 视频渲染参数: profile=%s cores=%s reserve=%s usable=%s affinity=%s workers=%s chunks=%s(%sf) ft=%s x264Threads=%s memMb=%s encoder=%s preset=%s crf=%s fps=%s cpus=%s nice=%s",
+            "[qqmusic] 视频渲染参数: profile=%s cores=%s reserve=%s usable=%s affinity=%s workers=%s chunks=%s(%sf) ft=%s x264Threads=%s memMb=%s encoder=%s preset=%s crf=%s fps=%s scale=%s bg=%s cpus=%s nice=%s",
             profile, tier["cores"], tier.get("reserve", 0), tier.get("usable", tier["cores"]), _effective_cpu_count(), active, len(chunks), chunk_frames, tier["ft"], tier["x264Threads"],
             tier.get("memMb") if tier.get("memMb") is not None else "?",
             video_spec["id"], "-" if video_spec.get("hardware") else _video_preset(), _video_crf(),
-            int(plan["fps"]), cpus_label, nice_level or "-",
+            int(plan["fps"]), render_scale, "static" if plan.get("bgStatic") else "drift", cpus_label, nice_level or "-",
         )
         seg_paths: list[Path] = []
         seg_tasks: list[asyncio.Task] = []
@@ -1906,6 +2001,7 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
                     plan, {"w": i, "f0": f0, "f1": f1}, work,
                     int(opts.get("ft", tier["ft"])), int(opts.get("x264_threads", tier["x264Threads"])),
                     filter_script_option, video_spec, preset_override=opts.get("preset_override"),
+                    scale=render_scale,
                 )
                 t_chunk = time.monotonic()
                 in_flight += 1
