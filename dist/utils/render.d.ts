@@ -1,4 +1,15 @@
 /**
+ * 同步加载 puppeteer（`require`）：插件自身或宿主已装 CJS 入口时最快。
+ * Karin 宿主里 puppeteer 是原生 ESM（package.json type=module），require 会抛
+ * ERR_REQUIRE_ESM —— 这种情况返回 null，由 loadPuppeteerAsync 的 import() 兜底。
+ */
+export declare function loadPuppeteer(): any;
+/**
+ * 异步加载 puppeteer：优先同步 require，失败则逐宿主根动态 import() 真正的 ESM 入口。
+ * 这是 Karin 下歌词视频能出卡的保底路径（宿主 puppeteer 25.x 是纯 ESM）。
+ */
+export declare function loadPuppeteerAsync(): Promise<any>;
+/**
  * 编译模板并落盘成可直接截图的 HTML
  * 导出给 scripts/preview-cards.mjs 复用 —— 本地预览必须走**同一条**路径变换，
  * 否则预览看到的和真机发出去的会不一致。

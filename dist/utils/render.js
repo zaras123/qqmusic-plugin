@@ -126,19 +126,151 @@ function loadArtTemplate() {
     }
     throw new Error(`无法加载 art-template: ${last?.message || ''}`);
 }
-function loadPuppeteer() {
-    const tries = [() => require('puppeteer')];
+/**
+ * puppeteer 模块的可用形态归一：CJS 导出 / ESM 命名空间（.default）/ 带 __esModule 的互操作对象。
+ * 统一取出真正的模块对象，调用方只看 `.launch`。
+ */
+let cachedPuppeteer = null;
+function unwrapPuppeteer(mod) {
+    if (!mod)
+        return null;
+    const cands = [mod, mod.default, mod.default?.default];
+    for (const c of cands) {
+        if (c && typeof c.launch === 'function')
+            return c;
+    }
+    return null;
+}
+/**
+ * 所有可能装着 puppeteer 的「宿主根目录」：Karin 根、插件根，以及宿主 .pnpm 里的实际包目录。
+ * pnpm 严格隔离下，插件目录解析不到宿主的 puppeteer，但它的确在宿主 .pnpm 里躺着。
+ */
+function puppeteerRoots() {
+    const out = [];
+    const push = (p) => {
+        const r = path.resolve(p);
+        if (!out.includes(r))
+            out.push(r);
+    };
     if (karinPath)
-        tries.push(() => require(path.join(karinPath, 'node_modules/puppeteer')));
-    tries.push(() => require(path.join(pluginPath, 'node_modules/puppeteer')));
+        push(karinPath);
+    push(pluginPath);
+    for (const root of [...out]) {
+        const pnpm = path.join(root, 'node_modules/.pnpm');
+        let entries = [];
+        try {
+            entries = fs.readdirSync(pnpm);
+        }
+        catch {
+            continue;
+        }
+        for (const dir of entries) {
+            if (!/^(?:puppeteer|puppeteer-core|@karinjs\+plugin-puppeteer)@/.test(dir))
+                continue;
+            // pnpm 目录里实际包都在 node_modules/<pkg>（含 @karinjs/plugin-puppeteer 的依赖树）
+            const base = path.join(pnpm, dir, 'node_modules');
+            push(base);
+            if (dir.startsWith('@karinjs+plugin-puppeteer@')) {
+                push(path.join(base, '@karinjs', 'plugin-puppeteer'));
+                push(path.join(base, 'puppeteer'));
+                push(path.join(base, 'puppeteer-core'));
+            }
+        }
+    }
+    return out;
+}
+/**
+ * 同步加载 puppeteer（`require`）：插件自身或宿主已装 CJS 入口时最快。
+ * Karin 宿主里 puppeteer 是原生 ESM（package.json type=module），require 会抛
+ * ERR_REQUIRE_ESM —— 这种情况返回 null，由 loadPuppeteerAsync 的 import() 兜底。
+ */
+export function loadPuppeteer() {
+    const roots = puppeteerRoots();
+    const tries = [];
+    for (const root of roots) {
+        for (const name of ['puppeteer', 'puppeteer-core']) {
+            // 只对根目录里有 package.json 的目录 resolve，避免在随机目录里乱找
+            const base = path.join(root, 'package.json');
+            if (!fs.existsSync(base))
+                continue;
+            tries.push(() => createRequire(base)(name));
+        }
+    }
+    tries.push(() => require('puppeteer'));
     if (resolveExecutablePath())
         tries.push(() => require('puppeteer-core'));
     for (const fn of tries) {
         try {
-            return fn();
+            const mod = unwrapPuppeteer(fn());
+            if (mod) {
+                cachedPuppeteer = mod;
+                return mod;
+            }
         }
         catch {
             /* next */
+        }
+    }
+    return null;
+}
+/**
+ * 异步加载 puppeteer：优先同步 require，失败则逐宿主根动态 import() 真正的 ESM 入口。
+ * 这是 Karin 下歌词视频能出卡的保底路径（宿主 puppeteer 25.x 是纯 ESM）。
+ */
+export async function loadPuppeteerAsync() {
+    if (cachedPuppeteer?.launch)
+        return cachedPuppeteer;
+    const sync = loadPuppeteer();
+    if (sync)
+        return sync;
+    const roots = puppeteerRoots();
+    // 候选入口：先按宿主 package.json 解析真实入口（pnpm 链接 / 嵌套依赖都能找到），
+    // 再试两种固定布局（puppeteer 25.x lib/puppeteer、旧版 lib/esm）。
+    const primary = [];
+    const fallback = [];
+    const add = (list, f) => {
+        try {
+            if (fs.existsSync(f) && !list.includes(f) && !primary.includes(f))
+                list.push(f);
+        }
+        catch {
+            /* ignore */
+        }
+    };
+    for (const root of roots) {
+        const pkgFile = path.join(root, 'package.json');
+        if (!fs.existsSync(pkgFile))
+            continue;
+        for (const name of ['puppeteer', 'puppeteer-core']) {
+            try {
+                const resolved = createRequire(pkgFile).resolve(name);
+                if (resolved && /\.(?:m?js|cjs)$/.test(resolved))
+                    add(primary, resolved);
+            }
+            catch {
+                /* 该根没有这个包 */
+            }
+        }
+    }
+    for (const root of roots) {
+        for (const name of ['puppeteer', 'puppeteer-core']) {
+            add(fallback, path.join(root, 'node_modules', name, 'lib', 'puppeteer', 'puppeteer.js'));
+            add(fallback, path.join(root, 'node_modules', name, 'lib', 'esm', 'puppeteer', 'puppeteer.js'));
+        }
+    }
+    const entries = [...primary, ...fallback];
+    for (const entry of entries) {
+        try {
+            const mod = await import(pathToFileURL(entry).href);
+            const p = unwrapPuppeteer(mod);
+            if (p) {
+                cachedPuppeteer = p;
+                logInfo(`[qqmusic-plugin] 已通过 ESM 加载 puppeteer: ${entry}`);
+                return p;
+            }
+        }
+        catch {
+            /* 换下一个入口 */
         }
     }
     return null;
@@ -613,30 +745,14 @@ export async function screenshotDirect(htmlFile, { viewportWidth = 640, pageBg =
         if (timing?.marks.length)
             logInfo(`[qqmusic] 视频卡片阶段耗时: ${timing.marks.join(' ')}${extra}`);
     };
-    let puppeteer = loadPuppeteer();
-    if (!puppeteer) {
-        // 逐宿主根找 puppeteer 的 ESM 入口（pnpm 下裸包名从插件目录不一定解析得到）
-        const roots = [karinPath, pluginPath].filter(Boolean);
-        for (const root of roots) {
-            const entry = path.join(root, 'node_modules/puppeteer/lib/esm/puppeteer/puppeteer.js');
-            if (!fs.existsSync(entry))
-                continue;
-            try {
-                puppeteer = (await import(pathToFileURL(entry).href)).default;
-                break;
-            }
-            catch {
-                /* 换下一个宿主根 */
-            }
-        }
-    }
-    // CJS default
-    if (puppeteer?.default)
-        puppeteer = puppeteer.default;
+    const puppeteer = await loadPuppeteerAsync();
     if (!puppeteer?.launch) {
-        // last resort: 裸包名动态导入
-        const mod = await import('puppeteer');
-        puppeteer = mod.default || mod;
+        const hint = '未找到 puppeteer（歌词视频需直连浏览器）：请在 Karin 安装 @karinjs/plugin-puppeteer 或 puppeteer-core';
+        if (!video)
+            throw new Error(hint);
+        // 视频卡：找不到浏览器就没法录帧，直接回落静态图，别再在截图阶段二次报错
+        logWarn(`[qqmusic-plugin] ${hint}，视频卡片跳过`);
+        return null;
     }
     // 注意：不要再叠 --force-device-scale-factor，交给 viewport.deviceScaleFactor
     // 过高 dpr 在部分 Chrome 上会二次缩放导致糊字
