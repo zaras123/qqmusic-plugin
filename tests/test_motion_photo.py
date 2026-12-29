@@ -251,6 +251,10 @@ class FastVideoNoGhostTests(unittest.TestCase):
             self.assertTrue(mp._video_bg_static())
             os.environ.pop("QQM_VIDEO_BG_DRIFT", None)
             self.assertFalse(mp._video_bg_static())
+            ad = mp._detect_android()
+            self.assertIsInstance(ad[0], bool)
+            self.assertIsInstance(ad[1], str)
+            self.assertEqual(mp._probe_optimal_scale(None, {}, None, {}, 1, "", {}, 0.7, auto=False)["scale"], 0.7)
             os.environ["QQM_VIDEO_FPS"] = "18"
             self.assertEqual(mp._video_fps(), 18)
         finally:
