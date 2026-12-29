@@ -4,6 +4,7 @@ import base64
 import json
 import math
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -128,16 +129,50 @@ def _select_big_cores(ids, capacity_by_id) -> list[int]:
     return sorted(big) if len(big) >= 2 else []
 
 
+_CACHED_ANDROID = None
+
+
+def _detect_android() -> tuple[bool, str]:
+    """多重信号识别 Android（Termux/TMOE chroot 常不挂 /system/build.prop，单靠它会把手机误判成 PC）。"""
+    global _CACHED_ANDROID
+    if _CACHED_ANDROID is not None:
+        return _CACHED_ANDROID
+    if not sys.platform.startswith("linux"):
+        return (False, "")
+    import re
+    def read(path):
+        try:
+            return Path(path).read_text(encoding="utf-8", errors="ignore")
+        except Exception:  # noqa: BLE001
+            return ""
+    reasons = []
+    if os.environ.get("ANDROID_ROOT") or Path("/system/build.prop").exists():
+        reasons.append("build.prop")
+    if os.environ.get("TERMUX_VERSION"):
+        reasons.append("termux")
+    osrelease = (read("/proc/sys/kernel/osrelease") + " " + platform.release()).lower()
+    if re.search(r"android|nijika|k20|lineage|oneplus|miui|hyperos|coloros|realme|oppo|vivo|samsung|sm7|sm8|sm9|exynos|mediatk|mt6|mt7|dimensity|kirin|qualcomm|kryo|snapdragon", osrelease):
+        reasons.append("kernel")
+    if Path("/sys/class/power_supply/battery").exists() or Path("/sys/class/power_supply/BAT0").exists():
+        reasons.append("battery")
+    if re.search(r"android|qualcomm|kryo|snapdragon|sm7\d{3}|sm8\d{3}|dimensity|mediatek|helio|exynos|kirin|mt6\d{3}|mt7\d{3}|unisoc|sc9\d{3}", read("/proc/cpuinfo").lower()):
+        reasons.append("cpuinfo")
+    if any(Path(p).exists() for p in ("/storage/emulated/0", "/sdcard", "/data/local/tmp")):
+        reasons.append("storage")
+    _CACHED_ANDROID = (bool(reasons), ",".join(reasons))
+    return _CACHED_ANDROID
+
+
 def _cpu_topology() -> dict:
     """Linux CPU 拓扑：读取允许 CPU 与 cpu_capacity，识别 Android 真异构并推导大核簇。"""
     result = {
         "allowed": 0, "ids": [], "caps": {}, "big_ids": [], "big_list": "",
-        "capacity_verified": False, "hetero": False, "android": False,
+        "capacity_verified": False, "hetero": False, "android": False, "android_reason": "",
     }
     try:
         if not sys.platform.startswith("linux"):
             return result
-        result["android"] = bool(os.environ.get("ANDROID_ROOT")) or Path("/system/build.prop").exists()
+        result["android"], result["android_reason"] = _detect_android()
         ids = sorted(os.sched_getaffinity(0))
         result["ids"] = ids
         result["allowed"] = len(ids)
@@ -234,6 +269,9 @@ def _resolve_video_cpus() -> dict | None:
         if topo["ids"] and any(cid not in topo["ids"] for cid in ids):
             return fail("包含当前进程不可用的 CPU")
     else:
+        # 读不到 cpu_capacity 时按编号排序会漏掉大核（常见 cpu6-7），放弃亲和交给内核调度
+        if not topo["capacity_verified"]:
+            return fail("未读到 cpu_capacity，跳过亲和性")
         cores = _effective_cpu_count()
         reserve = _env_int("QQM_VIDEO_CPU_RESERVE", 1, 0, 16)
         usable = _resolve_cpu_budget(cores, reserve)["usable"]
@@ -607,8 +645,85 @@ def _video_scale() -> float:
 
 
 def _video_bg_static() -> bool:
-    """QQM_VIDEO_BG_DRIFT=0 时预合成静态背景，省掉逐帧全屏 crop + RGBA overlay。"""
-    return str(os.environ.get("QQM_VIDEO_BG_DRIFT") or "").strip().lower() in ("0", "off", "false", "none", "no")
+    """弱手机自动预合成静态背景（省约 8% 滤镜 CPU）；QQM_VIDEO_BG_DRIFT=0/1 可显式覆盖。"""
+    raw = str(os.environ.get("QQM_VIDEO_BG_DRIFT") or "").strip().lower()
+    if raw in ("0", "off", "false", "none", "no"):
+        return True
+    if raw in ("1", "on", "true", "yes"):
+        return False
+    topo = _cpu_topology()
+    return bool(topo["android"] and (not topo["hetero"] or len(topo["big_ids"]) <= 2))
+
+
+async def _probe_optimal_scale(
+    encoder: str, plan: dict, work: Path, tier: dict, active: int,
+    filter_script_option: str, video_spec: dict, initial_scale: float,
+    auto: bool = True, budget_sec: float = 85.0,
+) -> dict:
+    """10/40 帧斜率探针：扣掉 ffmpeg 启动开销，按实测吞吐自动降/升 scale，无需用户调 env。"""
+    if not auto:
+        return {"scale": initial_scale, "est_sec": None, "tested": []}
+    total_frames = max(1, int(plan.get("frames") or 1))
+    f0 = total_frames // 3
+    short_n, long_n = 10, 40
+    if total_frames - f0 < long_n:
+        return {"scale": initial_scale, "est_sec": None, "tested": []}
+    parallel_factor = 1.0 if active <= 1 else (0.7 if active <= 2 else 0.65)
+
+    async def measure(scale, n, tag):
+        args = _build_fast_segment_filter(
+            plan, {"w": tag, "f0": f0, "f1": f0 + n}, work,
+            int(tier["ft"]), int(tier["x264Threads"]), filter_script_option, video_spec,
+            scale=scale,
+        )
+        args[-1] = "-f"
+        args.extend(["null", "-"])
+        t0 = time.monotonic()
+        proc = await asyncio.create_subprocess_exec(
+            *args, cwd=str(work), stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            await asyncio.wait_for(proc.communicate(), timeout=30)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise RuntimeError("自适应探针超时")
+        if proc.returncode != 0:
+            raise RuntimeError("自适应探针失败")
+        return (time.monotonic() - t0) * 1000.0
+
+    try:
+        base_ms = await measure(initial_scale, short_n, 97)
+    except Exception:  # noqa: BLE001
+        return {"scale": initial_scale, "est_sec": None, "tested": []}
+    step_down = []
+    for s in (initial_scale, 0.6, 0.5):
+        v = round(float(s), 2)
+        if 0.5 <= v <= 1.0 and v not in step_down:
+            step_down.append(v)
+    chosen, est_sec, tested = initial_scale, None, []
+    for scale in step_down:
+        try:
+            long_ms = await measure(scale, long_n, 99)
+        except Exception:  # noqa: BLE001
+            break
+        fps = 1000.0 / max(0.5, (long_ms - base_ms) / (long_n - short_n))
+        est_sec = total_frames / (fps * parallel_factor)
+        tested.append({"scale": scale, "fps": round(fps, 1), "est_sec": round(est_sec)})
+        chosen = scale
+        if est_sec <= budget_sec:
+            break
+    if chosen < 1 and est_sec is not None and est_sec < budget_sec * 0.4 and step_down[0] < 1:
+        try:
+            long_ms = await measure(1.0, long_n, 98)
+            fps = 1000.0 / max(0.5, (long_ms - base_ms) / (long_n - short_n))
+            up_est = total_frames / (fps * parallel_factor)
+            tested.append({"scale": 1.0, "fps": round(fps, 1), "est_sec": round(up_est)})
+            if up_est <= budget_sec:
+                chosen, est_sec = 1.0, up_est
+        except Exception:  # noqa: BLE001
+            pass
+    return {"scale": chosen, "est_sec": est_sec, "tested": tested}
 
 
 def _plan_balanced_chunks(frames: int, segments: int = 4) -> list[tuple[int, int]]:
@@ -1897,6 +2012,19 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         profile = _effective_video_profile()
         if active > 1 and _cpu_under_pressure(int(tier["cores"])) and env_w < 1:
             active = 1
+        topo = _cpu_topology()
+        scale_env_raw = str(os.environ.get("QQM_VIDEO_SCALE") or "").strip().lower()
+        scale_explicit = scale_env_raw not in ("", "auto")
+        probe = await _probe_optimal_scale(
+            encoder, plan, work, tier, active, filter_script_option, video_spec,
+            initial_scale=render_scale, auto=(not scale_explicit and (topo["android"] or profile == "eco")),
+        )
+        tier["scale"] = probe["scale"]
+        if probe["tested"]:
+            logger.info(
+                "[qqmusic] 自适应分辨率探针: %s；选定 scale=%s",
+                " ".join(f"{t['scale']}→{t['est_sec']}s" for t in probe["tested"]), probe["scale"],
+            )
         video_cpus = _resolve_video_cpus()
         nice_level = _resolve_nice_level()
         cpus_label = f"{video_cpus['cpus']}{'(auto)' if video_cpus['auto'] else ''}" if video_cpus else "-"
@@ -1916,11 +2044,11 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             chunk_frames = max(120, math.ceil(frames / (active if active > 2 else 4)))
             chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
         logger.info(
-            "[qqmusic] 视频渲染参数: profile=%s cores=%s reserve=%s usable=%s affinity=%s workers=%s chunks=%s(%sf) ft=%s x264Threads=%s memMb=%s encoder=%s preset=%s crf=%s fps=%s scale=%s bg=%s cpus=%s nice=%s",
-            profile, tier["cores"], tier.get("reserve", 0), tier.get("usable", tier["cores"]), _effective_cpu_count(), active, len(chunks), chunk_frames, tier["ft"], tier["x264Threads"],
+            "[qqmusic] 视频渲染参数: profile=%s android=%s cores=%s reserve=%s usable=%s affinity=%s workers=%s chunks=%s(%sf) ft=%s x264Threads=%s memMb=%s encoder=%s preset=%s crf=%s fps=%s scale=%s bg=%s cpus=%s nice=%s",
+            profile, topo["android_reason"] or "-", tier["cores"], tier.get("reserve", 0), tier.get("usable", tier["cores"]), _effective_cpu_count(), active, len(chunks), chunk_frames, tier["ft"], tier["x264Threads"],
             tier.get("memMb") if tier.get("memMb") is not None else "?",
             video_spec["id"], "-" if video_spec.get("hardware") else _video_preset(), _video_crf(),
-            int(plan["fps"]), render_scale, "static" if plan.get("bgStatic") else "drift", cpus_label, nice_level or "-",
+            int(plan["fps"]), tier["scale"], "static" if plan.get("bgStatic") else "drift", cpus_label, nice_level or "-",
         )
         seg_paths: list[Path] = []
         seg_tasks: list[asyncio.Task] = []
