@@ -140,6 +140,13 @@ export declare function planFastChunks(frames: any, introFrames?: number, chunkF
  */
 export declare function planBalancedChunks(frames: any, segments?: number): any[];
 /**
+ * 等待后台音频分析（下载 + 全曲 8kHz 高潮检测）并装配高潮带。
+ * 旧版固定 2.5s race：手机上音频下载常需 3~10s，超时后 videoChorus 丢失，进度条高潮段就「经常看不到」；
+ * 现在默认最多等 12s（QQM_VIDEO_ANALYSIS_WAIT_MS 可调），200ms 轮询，一就绪立刻进入预烘焙，
+ * 且若全曲检测确实无峰/无音频，给一个歌词进度兜底高亮带，保证进度条始终有副歌标记。
+ */
+export declare function resolveVideoAudioEnrichment(data: any): Promise<any>;
+/**
  * 纯 ffmpeg 快速歌词视频：浏览器一次性预烘焙精灵 -> 关闭预烘焙 DOM -> ffmpeg 全帧合成 + libx264 + AAC。
  * 2C/2G 默认单 ffmpeg 进程（峰值 RSS 约 0.7GB）；高配机器按核数与可用内存自动并行最多 12 段。
  */

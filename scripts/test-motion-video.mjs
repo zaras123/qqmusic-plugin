@@ -11,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, planBalancedChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, videoScale, videoBgStatic, detectAndroid, probeOptimalScale, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, planBalancedChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, videoScale, videoBgStatic, detectAndroid, probeOptimalScale, resolveVideoAudioEnrichment, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -414,6 +414,50 @@ assert.equal(skippedIntro.frames, 80)
   if (prev !== undefined) process.env.QQM_VIDEO_PROFILE = prev
 }
 
+// 高潮带不被慢音频下载吃掉：等待分析就绪 + 无结果时歌词进度兜底
+{
+  const base = { total: 200, interval: 200 }
+  const detected = { start: 82, end: 112, peak: 97, strength: 0.8 }
+  const fast = await resolveVideoAudioEnrichment({
+    ...base,
+    videoAudio: { analysis: Promise.resolve({ mood: { key: 'happy' }, chorus: [detected] }) },
+  })
+  assert.deepEqual(fast.videoChorus, [detected], 'full-song chorus survives enrichment')
+  assert.equal(fast.videoMood.key, 'happy')
+  const slow = await resolveVideoAudioEnrichment({
+    ...base,
+    videoAudio: { analysis: new Promise((r) => setTimeout(() => r({ chorus: [detected] }), 150)) },
+  })
+  assert.deepEqual(slow.videoChorus, [detected], 'slow audio download still gets chorus')
+  const noAudio = await resolveVideoAudioEnrichment({ ...base, videoAudio: { analysis: Promise.resolve(null) } })
+  assert.ok(noAudio.videoChorus?.length === 1 && noAudio.videoChorus[0].fallback, 'missing audio falls back to a visible highlight band')
+  assert.ok(noAudio.videoChorus[0].start >= 70 && noAudio.videoChorus[0].end <= 200)
+  const noPeaks = await resolveVideoAudioEnrichment({ ...base, videoAudio: { analysis: Promise.resolve({ chorus: [] }) } })
+  assert.ok(noPeaks.videoChorus?.[0]?.fallback, 'empty chorus falls back to a visible highlight band')
+}
+
+// 高潮带不被慢音频下载吃掉：等待分析就绪 + 无结果时歌词进度兜底
+{
+  const base = { total: 200, interval: 200 }
+  const detected = { start: 82, end: 112, peak: 97, strength: 0.8 }
+  const fast = await resolveVideoAudioEnrichment({
+    ...base,
+    videoAudio: { analysis: Promise.resolve({ mood: { key: 'happy' }, chorus: [detected] }) },
+  })
+  assert.deepEqual(fast.videoChorus, [detected], 'full-song chorus survives enrichment')
+  assert.equal(fast.videoMood.key, 'happy')
+  const slow = await resolveVideoAudioEnrichment({
+    ...base,
+    videoAudio: { analysis: new Promise((r) => setTimeout(() => r({ chorus: [detected] }), 150)) },
+  })
+  assert.deepEqual(slow.videoChorus, [detected], 'slow audio download still gets chorus')
+  const noAudio = await resolveVideoAudioEnrichment({ ...base, videoAudio: { analysis: Promise.resolve(null) } })
+  assert.ok(noAudio.videoChorus?.length === 1 && noAudio.videoChorus[0].fallback, 'missing audio falls back to a visible highlight band')
+  assert.ok(noAudio.videoChorus[0].start >= 70 && noAudio.videoChorus[0].end <= 200)
+  const noPeaks = await resolveVideoAudioEnrichment({ ...base, videoAudio: { analysis: Promise.resolve({ chorus: [] }) } })
+  assert.ok(noPeaks.videoChorus?.[0]?.fallback, 'empty chorus falls back to a visible highlight band')
+}
+
 // 媒体动效卡：base.png(0) + %d.png(1) + 音频(2)，音频 map 必须指向第 3 路输入
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qqm-audio-map-'))
@@ -441,6 +485,11 @@ assert.equal(skippedIntro.frames, 80)
   assert.ok(prebake.includes('const a0 = fastV2Fixed ?'), 'LUT compensates static base alpha')
   assert.ok(prebake.includes("await saveCanvas(tflC, 'tf_lut.png')"), 'prebakes progress fill LUT')
   assert.ok(mv.includes("loopIn('tf_lut.png')"), 'fast filter uses tf_lut instead of geq')
+  assert.ok(mv.includes('format=yuva420p'), 'static base preconverted to yuva420p')
+  assert.ok(mv.includes('qqmUpdateChorusAndChips'), 'chorus/chips refreshed in place after audio analysis')
+  assert.ok(fs.readFileSync(path.join(root, 'resources/shared/lyric-video.js'), 'utf8').includes("chip.style.setProperty('--mood'"), 'mood chips follow refined audio mood color')
+  assert.ok(fs.readFileSync(path.join(root, 'resources/shared/lyric-video.js'), 'utf8').includes('qqmUpdateChorusAndChips'), 'chorus and chips can be refreshed in place after audio analysis')
+  assert.ok(fs.readFileSync(path.join(root, 'resources/shared/lyric-video.js'), 'utf8').includes("chip.style.setProperty('--mood'"), 'mood chips follow refined audio mood color')
   const prevProfile = process.env.QQM_VIDEO_PROFILE
   const keys = ['QQM_VIDEO_PRESET', 'QQM_VIDEO_CRF', 'QQM_VIDEO_FPS']
   const prevVals = keys.map((k) => process.env[k])

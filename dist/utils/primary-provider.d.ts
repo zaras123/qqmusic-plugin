@@ -551,8 +551,8 @@ export declare function switchProvider(e: any, cfg: any, provider: string, confi
     }>;
     can_switch: boolean;
     changed?: undefined;
-    message?: undefined;
     code?: undefined;
+    message?: undefined;
 } | {
     available?: undefined;
     can_switch?: undefined;
