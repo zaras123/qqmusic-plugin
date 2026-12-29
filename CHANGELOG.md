@@ -2,6 +2,11 @@
 
 这里只记录本框架分支的近期改动，不复制其他框架的历史。
 
+## v2.2.31
+
+- 视频卡片渲染并发/切块优化（2 核/4 核/8 核小机到 22 线程 AMD 全覆盖）：Windows/macOS 线程预算改为每 worker 计 1 个主执行流（旧公式在 4 核机只给 1 个 worker），硬编按 `min(12, 可用核)`、软编 `≤4 核取可用核 / 更大取 ceil(可用核/2)` 分配 worker，内存上限仍由 `memWorkers` 兜底。
+- 新增 `planBalancedChunks`（Python 为 `_plan_balanced_chunks`）：默认按 worker 数把帧均分成恰好每 worker 1 段（长度差 ≤1），消除尾段空转；120 帧探针只在段数多于一轮时启用，不再白亏一次启动。同机实测 4 核 NVENC 46s→28.6s（-38%）、8 核 33s→24.5s（-25%）、4 核 libx264 65s→52s（-20%）、8 核 libx264 65s→38s（-41%），CRF0 逐帧 PSNR ≥86.7dB 内容等价。
+
 ## v2.2.30
 
 - 修复 pnpm 隔离宿主下 puppeteer-core 无内置 Chromium 导致 `An executablePath or channel must be specified`：`resolveExecutablePath` 扫描 puppeteer/playwright 缓存目录，支持 `QQM_CHROME_PATH` / `CHROME_PATH` / `QQM_CHROME_CACHE_ROOT`，找不到时不再传 `executablePath: undefined`。
