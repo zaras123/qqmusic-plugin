@@ -20,8 +20,19 @@ import { resolvePublicAccount } from '../utils/account.js';
 import { listThemeIds, loadManifest, darkPrefOf, imageFormatOf, cardOutputModeOf } from '../utils/theme.js';
 import { PLATFORMS, VISIBLE_PLATFORMS, platformHasQualityChoice, platformQualities, platformAuthOf, platformCanQrLogin, platformCanCookie, platformQrOf, platformCookieOf, } from '../utils/platforms.js';
 import { V2_FIELD, isV2Unlocked, platformEnabled, platformQualityPref, platformFillEnabled } from '../utils/v2.js';
-/** 分组小工具（R 插件同款：SOFT_GROUP_BEGIN 之后到下一个 BEGIN 之间归本组） */
-const group = (label) => ({ label, component: 'SOFT_GROUP_BEGIN' });
+/** 分组小工具（R 插件同款：SOFT_GROUP_BEGIN 之后到下一个 BEGIN 之间归本组）；
+ *  subtitle 同时用于 Karin WebUI 手风琴副标题 —— 留空框架会显示「手风琴默认副标题」。
+ *  副标题保持 ≤20 字、短句，手机窄屏也能一行或两行完整显示。 */
+const group = (label, subtitle = '') => ({ label, subtitle, component: 'SOFT_GROUP_BEGIN' });
+/** 平台分组副标题：一行说清免登录档位与登录方式，适配手机窄屏 */
+const platformSubtitle = (p) => {
+    const bits = [`免登录 ${p.quality || '标准'}`];
+    if (platformCanQrLogin(p.id))
+        bits.push('可扫码');
+    else if (platformCanCookie(p.id))
+        bits.push('粘贴凭据');
+    return bits.join(' · ');
+};
 /** 仅用于保存、但不显示成独立配置项的历史字段 */
 const EXTRA_SAVED_KEYS = [
     'qqmusicLibraryGroupPick',
@@ -217,7 +228,7 @@ export function buildSchemas() {
     const qrNames = visibleOthers.filter((p) => platformCanQrLogin(p.id)).map((p) => p.label).join('/');
     const ckNames = visibleOthers.filter((p) => platformCanCookie(p.id)).map((p) => p.label).join('/');
     return [
-        group('① 基础设置'),
+        group('① 基础设置', '接口、Token、默认音源与音质'),
         // ── 接口与登录 ──
         {
             field: 'apiBase',
@@ -277,7 +288,7 @@ export function buildSchemas() {
         { "field": "aiSingCooldown", "label": "AI 翻唱 · 每用户冷却秒数（至少 5）", "component": "InputNumber" },
         {
             field: 'mcpEnable', label: 'MCP 总开关（AI 工具调用）', component: 'Switch',
-            bottomHelpMessage: '默认关闭；控制框架 AI 经 MCP 调用插件，关闭后停止新调用，不影响普通点歌命令。启用需对接对应 AI 插件；保存后重载以应用连接状态。',
+            bottomHelpMessage: '默认关闭；仅控制框架 AI 经 MCP 调用，不影响点歌。启用后重载生效。',
         },
         {
             field: 'mcpToken', label: 'MCP 独立 Token', component: 'InputPassword',
@@ -316,7 +327,7 @@ export function buildSchemas() {
         {
             field: 'qqmusicLibraryGroups',
             label: '目标群号',
-            bottomHelpMessage: '多个群号用逗号、空格或换行分隔；跨适配器可写 适配器|账号|群号，例如 onebot:10001|123456789；仅在点保存时读取',
+            bottomHelpMessage: '逗号/空格/换行分隔；跨适配器写 适配器|账号|群号；保存时读取',
             component: 'InputTextArea',
             componentProps: {
                 height: 86,
@@ -543,7 +554,7 @@ export function buildSchemas() {
             component: 'Input',
             componentProps: { placeholder: '留空 = 播放页任务兜底' },
         },
-        group('② 界面与外观'),
+        group('② 界面与外观', '主题、卡片与歌词播放器'),
         {
             field: 'pickMediaStyle',
             label: '卡片播放设备',
@@ -654,7 +665,7 @@ export function buildSchemas() {
                 max: 1440,
             },
         },
-        group('③ 发送与下载'),
+        group('③ 发送与下载', '语音/文件投递与本地曲库'),
         {
             field: 'sendVocal',
             label: '发送群语音',
@@ -735,7 +746,7 @@ export function buildSchemas() {
          * 关着时：这里看一眼和 1.x 没有任何区别。
          * ⚠️ 判定逻辑**只有** utils/v2.js 一处（isV2Unlocked），这里只负责显示。
          */
-        group('？？？'),
+        group('？？？', '隐藏开关 · 解锁多平台音源'),
         {
             field: V2_FIELD,
             label: '？？？',
@@ -762,7 +773,7 @@ export function buildSchemas() {
                     // 这家能粘贴凭据吗（决定页签里要不要出现粘贴框）
                     const ck = platformCookieOf(p.id);
                     return [
-                        group(p.label),
+                        group(p.label, platformSubtitle(p)),
                         {
                             component: 'Divider',
                             // ⚠️ 平台自己的说明（`auth.note`）也要露在页签上：像 YouTube 那种
@@ -791,7 +802,7 @@ export function buildSchemas() {
                         },
                         {
                             component: 'Divider',
-                            label: `用法：#qqm${p.short || p.label} 关键词（最短）· #qqm${p.short || p.label}点歌 · #qqm${p.short || p.label}播放 · #qqm${p.short || p.label}歌词`,
+                            label: `#qqm${p.short || p.label} 关键词 · 点歌 · 播放 · 歌词`,
                         },
                         // ── 凭据通道（与 #qqm<平台>登录 / #qqm<平台>ck 同一份事实，全部由注册表生成）──
                         ...credentialHints(p).map((label) => ({ component: 'Divider', label })),

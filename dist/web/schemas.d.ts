@@ -23,9 +23,6 @@ export declare function normalizeWebConfigData(data: any): {};
  * 才能看到变化 —— 需求要的是"打开开关，新功能就显现"。
  */
 export declare function buildSchemas(): ({
-    label: any;
-    component: string;
-} | {
     field: string;
     label: string;
     bottomHelpMessage: string;
@@ -296,6 +293,9 @@ export declare function buildSchemas(): ({
         max: number;
         step: number;
     };
+} | {
+    component: string;
+    label: any;
 })[];
 export declare function getConfigData(): any;
 export declare function setConfigData(data: any, { Result }?: {}): Promise<any>;

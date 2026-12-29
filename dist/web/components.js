@@ -70,6 +70,7 @@ export function groupSchemas(schemas) {
             current = {
                 key: `qqmusic-group-${index}`,
                 title: schema.label || `分组 ${groups.length + 1}`,
+                subtitle: schema.subtitle || '',
                 schemas: [],
             };
             groups.push(current);
@@ -115,7 +116,13 @@ export async function buildKarinComponents(components, schemas, data) {
         }
         return components.accordion.createItem(group.key, {
             title: group.title,
-            subtitle: '',
+            subtitle: group.subtitle,
+            // 手机窄屏适配：标题/副标题缩小、自动折行并限制两行，避免长描述把配置页撑乱
+            classNames: {
+                title: 'text-sm sm:text-base leading-snug break-words',
+                subtitle: 'text-xs sm:text-sm leading-snug break-words line-clamp-2 sm:line-clamp-none',
+                content: 'text-xs sm:text-sm leading-relaxed break-words',
+            },
             children,
         });
     });
