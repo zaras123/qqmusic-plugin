@@ -500,6 +500,19 @@ assert.equal(skippedIntro.frames, 80)
   const yrc = parseWordLevelLyric('[00:05.00]hello(0,200)world(250,300)')
   assert.equal(yrc.source, 'yrc')
   assert.equal(yrc.enhanced, true, 'YRC word-level timing detected')
+  // 重复前缀行 + 缺译文时，单调对齐不能抢走下一行译文造成级联错位
+  const cascadeRaw = '[00:01.00]If I can\n[00:01.40]If I can give them all the execution\n[00:03.00]Then I can\n[00:03.40]Then I can be your only execution'
+  const cascade = addTimelineBounds(playerPages({ songName: 'T', duration: '0:10' }, cascadeRaw), 10)
+  attachTranslations(cascade, [
+    { time: 1.4, text: '如果我能给他们所有执行' },
+    { time: 3.4, text: '那么我就能成为你唯一的指令' },
+  ])
+  const crows = cascade.flatMap((p) => (p.columns || []).flat())
+  assert.equal(crows[0].trans, undefined, 'short prefix line does not steal next translation')
+  assert.equal(crows[1].trans, '如果我能给他们所有执行')
+  assert.equal(crows[2].trans, undefined)
+  assert.equal(crows[3].trans, '那么我就能成为你唯一的指令')
+
 }
 
 console.log('PASS card output mode, real-time timeline, word alignment, mood recognition, translations, low-end chunk plan and audio map')
