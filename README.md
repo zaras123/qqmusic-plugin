@@ -21,8 +21,8 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 | --- | --- | --- |
 | `QQM_VIDEO_FPS` | `20` | 输出帧率（10–30）。设为 `15` 可减少 25% 帧数与渲染耗时，但画面帧率降低。 |
 | `QQM_VIDEO_PROFILE` | `auto` | 视频渲染档位：`auto` / `quality`（20fps / veryfast / crf20）/ `balanced`（16fps / superfast / crf20）/ `fast`（15fps / superfast / crf22）/ `eco`（12fps / superfast / crf22）；`auto` 在 ≤2 核或 ≤2GB 可用内存时自动 `eco`，Android 真异构默认 `fast`（≤2GB 时 `eco`）配合大核亲和与 2 并发压住 EAS 偷懒，普通 PC 为 `quality`；单项可用 `QQM_VIDEO_FPS/PRESET/CRF` 覆盖。 |
-| `QQM_VIDEO_CHUNK_FRAMES` | 自动 | 分段编码每段帧数（60–3000）；调小可缩短 CPU 被抢占时的重试损失，但会增加分段启动开销。 |
-| `QQM_VIDEO_WORKERS` | 自动 | FFmpeg 并行分段数；显式设置时不再被可用内存自动上限压回（仍受帧数分段上限约束，内存不足时谨慎调大）。 |
+| `QQM_VIDEO_CHUNK_FRAMES` | 自动 | 显式指定分段编码每段帧数（60–3000）；**不设时按 worker 数均分**（每 worker 恰好 1 段、整轮并行），调小可缩短 CPU 被抢占时的重试损失，但会增加分段启动开销。 |
+| `QQM_VIDEO_WORKERS` | 自动 | FFmpeg 并行分段数；显式设置时不再被可用内存自动上限压回（仍受帧数分段上限约束，内存不足时谨慎调大）。默认：硬编取 `可用核`（≤12，NVENC 每进程约 1 核），软编 `≤4 核取可用核、更大取可用核/2`（8 核=4、22 核=11）；Windows/macOS 线程预算按每 worker 1 个主执行流估算。 |
 | `QQM_VIDEO_FILTER_THREADS` | 自动（1–4） | 每个 FFmpeg 的滤镜线程数。 |
 | `QQM_VIDEO_X264_THREADS` | `2` | 每个 FFmpeg 的 libx264 编码线程数（1–16）。 |
 | `QQM_VIDEO_PRESET` | `veryfast` | libx264 preset（`ultrafast` … `placebo`），越慢通常压缩率越高。 |

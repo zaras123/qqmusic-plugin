@@ -308,12 +308,17 @@ def _plan_fast_workers(frame_count: int, hardware: bool = False) -> dict:
     env_workers_set = env_w >= 1
     if env_workers_set:
         workers = max(1, int(math.floor(env_w + 0.5)))
-    elif cores <= 2:
-        workers = 1
-    elif cores <= 4:
-        workers = 2
+    elif hardware:
+        # 硬编（NVENC/QSV/AMF/VideoToolbox）滤镜只占 ~1 核、编码走独立硬件：worker 越接近可用核越快
+        # （Win 8 核 NVENC W=7 比 W=4 快 32%，22 核 NVENC W=21 比 W=10 快 18%）。
+        workers = min(12, max(2, usable))
+    elif usable <= 4:
+        # 小机实测每 worker 占用不到 1.5 核（4 核 libx264 W=3 比 W=2 快 10%，2 核 W=2 比 W=1 快 15%）：
+        # 小机直接每核 1 个 worker；内存不足时由下方 mem_workers 压回 1。
+        workers = min(12, max(2, usable))
     else:
-        workers = min(12, max(2, usable // 2))
+        # 软编 x264 大机每 worker 约 2 核（8 核 W=4 最快、22 核 W=10 最快），封顶 12；内存由 mem_workers 兜底。
+        workers = min(12, max(2, int(math.ceil(usable / 2))))
     frame_cap = max(1, max(1, int(frame_count)) // 60)
     workers = min(workers, frame_cap, max(1, int(frame_count)))
     reserve_mb = _env_int("QQM_VIDEO_MEM_RESERVE_MB", 450, 0, 65536)
@@ -337,8 +342,10 @@ def _plan_fast_workers(frame_count: int, hardware: bool = False) -> dict:
     ft = ft_env if 1 <= ft_env <= 4 else ft_default
     x264_threads = _env_int("QQM_VIDEO_X264_THREADS", 2, 1, 16)
     if not env_workers_set and not sys.platform.startswith("linux"):
-        # Windows/macOS 无 taskset：按总线程数不超过可用核留下响应余量；硬编不占 x264 线程
-        thread_cap = max(1, usable // max(1, ft + (1 if hardware else x264_threads)))
+        # Windows/macOS 无 taskset：每 worker 算 1 个主执行流（ffmpeg 滤镜线程与 x264 线程是流水交替
+        # 而非相加并行，硬编更是零 x264 线程）；旧公式 usable/(ft+x264_threads) 在 4 核机只给 1 个 worker，
+        # 实测 W=1 43.5s vs W=3 27.3s（慢 59%）。上限取 usable，预留 1 核由 usable 已扣除保证。
+        thread_cap = max(1, usable)
         workers = max(1, min(workers, thread_cap))
     return {
         "workers": workers, "ft": ft, "x264Threads": x264_threads,
@@ -579,6 +586,25 @@ def _video_fps() -> int:
     if 10 <= env_fps <= 30:
         return env_fps
     return PROFILE_PRESETS.get(_effective_video_profile(), PROFILE_PRESETS["quality"])["fps"]
+
+
+def _plan_balanced_chunks(frames: int, segments: int = 4) -> list[tuple[int, int]]:
+    """均分分段：把 [0, frames) 切成恰好 segments 段（每段帧数相差 ≤1）。
+
+    段数 = worker 数时所有 worker 同轮起跑、同轮结束，不会因尾段只剩 1 个 worker 而白等一整段
+    （实测 11 段分 10 worker 多等约 25%）。开场帧落在首段内由 ffmpeg 图自然处理。
+    """
+    total = max(1, int(round(frames)))
+    n = max(1, min(total, int(round(segments))))
+    base = total // n
+    rem = total - base * n
+    out: list[tuple[int, int]] = []
+    f0 = 0
+    for i in range(n):
+        length = base + (1 if i < rem else 0)
+        out.append((f0, f0 + length))
+        f0 += length
+    return out
 
 
 def _plan_fast_chunks(frames: int, intro_frames: int = 0, chunk_frames: int = 600) -> list[tuple[int, int]]:
@@ -1779,9 +1805,21 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
         video_cpus = _resolve_video_cpus()
         nice_level = _resolve_nice_level()
         cpus_label = f"{video_cpus['cpus']}{'(auto)' if video_cpus['auto'] else ''}" if video_cpus else "-"
-        default_chunk_frames = max(120, math.ceil(frames / (active if active > 2 else 4)))
-        chunk_frames = _env_int("QQM_VIDEO_CHUNK_FRAMES", default_chunk_frames, 60, 3000)
-        chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
+        # 段数按 worker 数均分：每 worker 恰好 1 段、整轮并行，没有尾段空转
+        # （11 段分 10 worker 要跑 2 轮、第二轮只有 1 段，实测白等约 25%）。
+        # 均分模式下不再额外插 120 帧探针：探针只在还有后续任务可供降档时才有意义，
+        # 每 worker 仅 1 段时它纯亏一次启动（实测 4 核多 4s、22 核多 1.2s）。
+        env_chunk_frames = os.environ.get("QQM_VIDEO_CHUNK_FRAMES")
+        if env_chunk_frames not in (None, ""):
+            # 显式指定段长：沿用原行为（调优/回归用）
+            chunk_frames = _env_int("QQM_VIDEO_CHUNK_FRAMES", 600, 60, 3000)
+            chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
+        elif active >= 2 and frames >= 60 * active:
+            chunks = _plan_balanced_chunks(frames, active)
+            chunk_frames = int(round(frames / active))
+        else:
+            chunk_frames = max(120, math.ceil(frames / (active if active > 2 else 4)))
+            chunks = _plan_fast_chunks(frames, int(plan.get("introFrames") or 0), chunk_frames)
         logger.info(
             "[qqmusic] 视频渲染参数: profile=%s cores=%s reserve=%s usable=%s affinity=%s workers=%s chunks=%s(%sf) ft=%s x264Threads=%s memMb=%s encoder=%s preset=%s crf=%s fps=%s cpus=%s nice=%s",
             profile, tier["cores"], tier.get("reserve", 0), tier.get("usable", tier["cores"]), _effective_cpu_count(), active, len(chunks), chunk_frames, tier["ft"], tier["x264Threads"],
@@ -1827,10 +1865,11 @@ async def _record_lyric_fast(page, target: Path, data: dict, extra: dict | None 
             if code != 0 or not seg_path.is_file():
                 raise RuntimeError(f"分段编码失败 ({code}): {stderr[-400:]}")
 
-        # 多进程前先单进程跑 120 帧探针，测出真实吞吐，用于识别「看不见的 CPU 限制」（亲和性/配额/杀软）
+        # 多于一轮的段池（显式段长或分段碎）才值得先跑 120 帧单进程探针：
+        # 它用于识别「看不见的 CPU 限制」（亲和性/配额/杀软），并在有多余任务时降并发。
         tasks = list(chunks)
         probe_idx = -1
-        if active > 1 and env_w < 1:
+        if active > 1 and env_w < 1 and len(tasks) > active:
             pi = next((k for k, c in enumerate(tasks) if c[1] - c[0] >= 360), -1)
             if pi >= 0:
                 f0, f1 = tasks[pi]
