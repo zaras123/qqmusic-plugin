@@ -56,6 +56,20 @@ class SourceQualityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["qualityLabel"], "128K")
         self.assertEqual(result["qualityNote"], "回落")
 
+    async def test_string_data_song_url_body(self):
+        # /song/url 的 data 为纯字符串 URL 时不得对 data 调 .get()（曾抛 'str' object has no attribute 'get'）
+        body = {"data": "http://fixture/audio.mp3", "relayUrl": "http://relay/audio.mp3", "durationSeconds": 180}
+        result = f.main.qqapi._map_song_url_body(body, "128", "ne_1")
+        self.assertEqual(result["url"], "http://fixture/audio.mp3")
+        self.assertEqual(result["relayUrl"], "http://relay/audio.mp3")
+        self.assertEqual(result["durationSeconds"], 180)
+        self.assertEqual(result["quality"], "128")
+        nested = f.main.qqapi._map_song_url_body(
+            {"data": {"url": "http://fixture/a.mp3", "relayUrl": "http://relay/a.mp3"}}, "128", "ne_1")
+        self.assertEqual(nested["relayUrl"], "http://relay/a.mp3")
+        bare = f.main.qqapi._map_song_url_body({"data": "http://fixture/b.mp3"}, "128", "ne_1")
+        self.assertEqual(bare["relayUrl"], "")
+
     async def test_poll_uses_backoff_and_requires_login(self):
         event = f.FakeEvent(group="", admin=True)
         replies = [{"sharedLoginScope": True},
