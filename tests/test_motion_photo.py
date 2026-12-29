@@ -130,6 +130,7 @@ class FastVideoNoGhostTests(unittest.TestCase):
         self.assertIn("lutScale = fastV2Fixed ? 1 : 1.032", prebake)
         self.assertIn("await saveCanvas(tflC, 'tf_lut.png')", prebake)
         self.assertIn('loop_in("tf_lut.png")', src)
+        self.assertIn("chip.style.setProperty('--mood'", (shared.parent / "lyric-video.js").read_text(encoding="utf-8"))
         self.assertEqual(mp.PROFILE_PRESETS["quality"], {"preset": "veryfast", "crf": 20, "fps": mp.LYRIC_FPS})
         self.assertEqual(mp.PROFILE_PRESETS["eco"], {"preset": "ultrafast", "crf": 22, "fps": 12})
         self.assertEqual(mp.PROFILE_PRESETS["fast"], {"preset": "ultrafast", "crf": 22, "fps": 15})
@@ -150,6 +151,10 @@ class FastVideoNoGhostTests(unittest.TestCase):
             self.assertIsInstance(ad[0], bool)
             self.assertIsInstance(ad[1], str)
             self.assertEqual(mp._probe_optimal_scale(None, {}, None, {}, 1, "", {}, 0.7, auto=False)["scale"], 0.7)
+            self.assertEqual(mp._env_int("QQM_VIDEO_ANALYSIS_WAIT_MS", 12000, 500, 60000), 12000)
+            self.assertIn("QQM_VIDEO_ANALYSIS_WAIT_MS", src)
+            self.assertIn('"max_workers": 2', src)
+            self.assertIn("3600 * (22 /", src)
             os.environ["QQM_VIDEO_FPS"] = "18"
             self.assertEqual(mp._video_fps(), 18)
         finally:

@@ -23,8 +23,8 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 | `QQM_VIDEO_PROFILE` | `auto` | 视频渲染档位：`auto` / `quality`（20fps / veryfast / crf20）/ `balanced`（16fps / superfast / crf20）/ `fast`（15fps / ultrafast / crf22）/ `eco`（12fps / ultrafast / crf22）；`fast`/`eco` 用 ultrafast（编码耗时约为 superfast 的 1/5，PSNR 50dB，体积 +12%）。`auto` 在 ≤2 核或 ≤2GB 可用内存时自动 `eco`；Android 手机 4 大核及以上默认 `fast`，2 大核（SD7xx 等）或读不到拓扑时默认 `eco`；普通 PC 为 `quality`；单项可用 `QQM_VIDEO_FPS/PRESET/CRF` 覆盖。 |
 | `QQM_VIDEO_CHUNK_FRAMES` | 自动 | 显式指定分段编码每段帧数（60–3000）；**不设时按 worker 数均分**（每 worker 恰好 1 段、整轮并行），调小可缩短 CPU 被抢占时的重试损失，但会增加分段启动开销。 |
 | `QQM_VIDEO_WORKERS` | 自动 | FFmpeg 并行分段数；显式设置时不再被可用内存自动上限压回（仍受帧数分段上限约束，内存不足时谨慎调大）。默认：硬编取 `可用核`（≤12，NVENC 每进程约 1 核），软编 `≤4 核取可用核、更大取可用核/2`（8 核=4、22 核=11）；Windows/macOS 线程预算按每 worker 1 个主执行流估算。 |
-| `QQM_VIDEO_FILTER_THREADS` | 自动（1–4） | 每个 FFmpeg 的滤镜线程数。 |
-| `QQM_VIDEO_X264_THREADS` | `2` | 每个 FFmpeg 的 libx264 编码线程数（1–16）。 |
+| `QQM_VIDEO_FILTER_THREADS` | 自动（手机 `1` / PC 1–4） | 每个 FFmpeg 的滤镜线程数；手机串行 overlay 链多线程只增锁开销，默认 1（实测 CPU 总耗时 −24%）。 |
+| `QQM_VIDEO_X264_THREADS` | 手机 `1` / PC `2` | 每个 FFmpeg 的 libx264 编码线程数（1–16）；手机配合 2 worker × 1 线程占满大核、编码线程让给小核。 |
 | `QQM_VIDEO_PRESET` | `veryfast` | libx264 preset（`ultrafast` … `placebo`），越慢通常压缩率越高。 |
 | `QQM_VIDEO_CRF` | `20` | libx264 CRF（0–51），数值越小画质越高、体积/耗时越大。 |
 | `QQM_VIDEO_MEM_RESERVE_MB` | `450` | 自动计算 worker 时给宿主预留的内存 MB。 |
@@ -33,8 +33,10 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 | `QQM_VIDEO_CPUS` | Linux 自动 | 全核拉满 + 预留响应核：Linux 下用 taskset 按容量优先选前「可用核」个 CPU（手机优先大核再中/小核，PC 全核参与），留 1 核给临时响应；`4-7` 显式指定（要求真异构），`0`/`off` 关闭亲和；Termux toybox 自动回退十六进制 mask；Windows/macOS 靠线程预算留核。 |
 | `QQM_VIDEO_NICE` | `0` | FFmpeg 调度 nice 值，默认不降优先级（电脑与手机全核全速）；需要给前台留更多响应时设 `10`，可填 0–19。 |
 | `QQM_VIDEO_SCALE` | 自动（手机 `0.7`~`0.75` / PC `1`） | 输出分辨率缩放（0.5–1）：Android 手机自动按多重信号识别（电池/内核/CPU 型号/存储，不依赖 `/system/build.prop`），默认 2 大核 0.7、≥4 大核 0.75，PC 默认 1；手机与低配机在预烘焙后会跑一次 10/40 帧斜率探针，按实测吞吐自动降档（0.7→0.6→0.5，富余时升回 1）以把整首耗时压进 2 分钟，无需手动配置；显式设置数值则关闭自适应探针。 |
+| `QQM_VIDEO_ANALYSIS_WAIT_MS` | `12000` | 预烘焙前等待后台音频下载与全曲高潮检测（`detectChorus`）的上限毫秒数（500–60000）；手机下载慢时不再因固定 2.5s 超时丢失进度条高潮高亮带，就绪即继续；检测无结果时自动用歌词进度兜底高亮带。 |
+| `QQM_VIDEO_ANALYSIS_WAIT_MS` | `12000` | 预烘焙前等待后台音频下载与全曲高潮检测（`detectChorus`）的上限毫秒数（500–60000）；手机下载慢时不再因固定 2.5s 超时丢失进度条高潮高亮带，就绪即继续；检测无结果时自动用歌词进度兜底高亮带。 |
 | `QQM_VIDEO_BG_DRIFT` | 自动 | 背景是否随播放漂移：弱手机（≤2 大核或读不到 `cpu_capacity`）自动把静底与模糊封面背景预合成一张不透明图，省掉逐帧全屏 crop + 叠加（滤镜 CPU 约 −8%，背景仍由封面模糊图驱动）；PC 与大核手机保留漂移；`0`/`1` 可显式覆盖。 |
-| `QQM_VIDEO_ENCODER` | `auto` | `auto` / `libx264` / 硬件编码器（`h264_nvenc`、`h264_qsv`、`h264_amf`、`h264_videotoolbox`、`h264_vaapi`、`h264_mediacodec`），探测失败回退 libx264；Windows 下 `auto` 会主动探测 NVENC/QSV/AMF 并高并行硬编（实测 215s 整曲快约 15~25%），Linux/Android 仅在 ≤4 核时自动硬编。 |
+| `QQM_VIDEO_ENCODER` | `auto` | `auto` / `libx264` / 硬件编码器（`h264_nvenc`、`h264_qsv`、`h264_amf`、`h264_videotoolbox`、`h264_vaapi`、`h264_mediacodec`），探测失败回退 libx264；Windows 下 `auto` 会主动探测 NVENC/QSV/AMF 并高并行硬编（实测 215s 整曲快约 15~25%），Linux 仅在 ≤4 核时自动硬编，Android 自动探测 MediaCodec（可用则把编码卸载到手机硬编，3600k 高码率保画质，探测失败回退 libx264）。 |
 | `QQM_FAST_LEGACY` | `0` | 设为 `1` 回退旧 `st_*.png` + `geq` 快速渲染管线。 |
 | `QQM_FAST_EXACT_STATE` | `0` | 设为 `1` 恢复逐 run 精确已唱/未唱透明度（画质更高、预烘焙更慢）。 |
 | `QQM_FAST_ART_STEP` | `1` | 黑胶封面精灵表角度步进（度），默认 `1`（360 格）。 |
