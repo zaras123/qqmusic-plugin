@@ -11,7 +11,7 @@ const runtime = (await import('node:fs')).existsSync(path.join(root, 'utils/moti
   : path.join(root, 'dist')
 
 const { cardOutputModeOf, cardOutputModeFor, cardOutputLabel } = await import(pathToFileURL(path.join(runtime, 'utils/theme.js')).href)
-const { buildLyricTimeline, planFastChunks, planBalancedChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, videoScale, videoBgStatic, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
+const { buildLyricTimeline, planFastChunks, planBalancedChunks, effectiveVideoProfile, videoPreset, videoCrf, videoFps, videoScale, videoBgStatic, detectAndroid, probeOptimalScale, formatCpuList, selectBigCores, mobileWorkerCap, resolveCpuBudget, selectRenderCores, planFastWorkers, audioInputArgs } = await import(pathToFileURL(path.join(runtime, 'utils/motion-video.js')).href)
 const {
   parseEnhancedLrc,
   detectOnsets,
@@ -517,6 +517,12 @@ assert.equal(skippedIntro.frames, 80)
   assert.equal(videoBgStatic(), true, 'QQM_VIDEO_BG_DRIFT=0 bakes static background')
   if (prevDrift === undefined) delete process.env.QQM_VIDEO_BG_DRIFT
   else process.env.QQM_VIDEO_BG_DRIFT = prevDrift
+  const ad = detectAndroid()
+  assert.equal(typeof ad.android, 'boolean', 'multi-signal Android detection returns boolean')
+  assert.equal(typeof ad.reason, 'string', 'Android detection reports matched signals')
+  const fixedScale = await probeOptimalScale({ auto: false, initialScale: 0.7 })
+  assert.equal(fixedScale.scale, 0.7, 'explicit scale skips adaptive probe')
+  assert.deepEqual(fixedScale.tested, [], 'explicit scale runs no probe ffmpeg')
 }
 
 // 外部音源歌词：[QQ：] 元信息剔除、[offset] 校准、明文 trans LRC 小字译文
