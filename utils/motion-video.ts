@@ -151,22 +151,18 @@ const PROFILE_PRESETS = {
   balanced: { preset: 'superfast', crf: 20, fps: 16 },
   // fast/eco 用 ultrafast：同帧率下 x264 编码耗时降到 superfast 的 1/5（单线程 430 帧实测 10.2s→5.7s），
   // 整段合成快约 40%，PSNR 50dB（与 superfast 肉眼无差），体积仅 +12%。
-  fast: { preset: 'ultrafast', crf: 22, fps: 15 },
-  eco: { preset: 'ultrafast', crf: 22, fps: 12 },
+  fast: { preset: 'ultrafast', crf: 20, fps: 15 },
+  eco: { preset: 'ultrafast', crf: 20, fps: 12 },
 }
 
 /**
- * 输出分辨率缩放：Android 手机默认缩小输出（像素面积按 S² 下降，滤镜与编码同步变快）——
- * 大核 ≥4 的机型（SD855/SD8xx）0.75，2 大核或读不到拓扑的低端机 0.7（如 SD7xx 的 Redmi K20）；
- * 普通 PC 保持 1.0 不变；QQM_VIDEO_SCALE=0.5~1 可显式覆盖（1 关闭缩放）。
+ * 输出分辨率缩放：默认 1.0（全分辨率，保证歌词文字清晰可读）；手机仅在自适应探针实测
+ * 明显超预算时才小幅降到 0.9 / 0.85 下限，不再降到 0.7/0.6/0.5 导致糊字。
+ * QQM_VIDEO_SCALE=0.5~1 可显式覆盖。
  */
 export function videoScale() {
   const raw = String(process.env.QQM_VIDEO_SCALE ?? '').trim().toLowerCase()
-  if (raw === '' || raw === 'auto') {
-    const topo = cpuTopology()
-    if (!topo.android) return 1
-    return topo.hetero && topo.bigIds.length >= 4 ? 0.75 : 0.7
-  }
+  if (raw === '' || raw === 'auto') return 1
   const n = Number(raw)
   if (!Number.isFinite(n) || n < 0.5 || n > 1) return 1
   return n
@@ -1029,7 +1025,7 @@ export function resolveNiceLevel() {
  */
 export async function probeOptimalScale({
   encoder, plan, workDir, tier, active, filterScriptOption, videoEncoder,
-  initialScale, auto = true, budgetSec = 85,
+  initialScale, auto = true, budgetSec = 140,
 }) {
   if (!auto) return { scale: initialScale, estSec: null, tested: [] }
   const totalFrames = Math.max(1, Number(plan.frames) || 1)
@@ -1058,9 +1054,10 @@ export async function probeOptimalScale({
     return { scale: initialScale, estSec: null, tested: [] }
   }
   const stepDown = []
-  for (const s of [initialScale, 0.6, 0.5]) {
+  // 清晰度优先：最多降到 0.9 / 0.85 两个台阶，绝不降到 0.7 以下（字会糊）
+  for (const s of [initialScale, 0.9, 0.85]) {
     const v = Math.round(s * 100) / 100
-    if (v >= 0.5 && v <= 1 && !stepDown.includes(v)) stepDown.push(v)
+    if (v >= 0.85 && v <= 1 && !stepDown.includes(v)) stepDown.push(v)
   }
   let chosen = initialScale
   let estSec = null
@@ -1259,8 +1256,8 @@ function buildFastSegmentFilter(plan, seg, opts) {
   const scI = (v) => Math.max(1, Math.round(Number(v) * S))
   const evenI = (v) => Math.max(2, Math.floor((Number(v) * S) / 2) * 2)
   // 输入图按 S 缩放并保持偶数宽高（yuv420 色度 2×2 采样要求）
-  const scaleExpr = `scale=trunc(iw*${S}/2)*2:trunc(ih*${S}/2)*2:flags=fast_bilinear`
-  const spriteScale = (w, h) => `scale=${scI(w)}:${scI(h)}:flags=fast_bilinear`
+  const scaleExpr = `scale=trunc(iw*${S}/2)*2:trunc(ih*${S}/2)*2:flags=bicubic`
+  const spriteScale = (w, h) => `scale=${scI(w)}:${scI(h)}:flags=bicubic`
 
   const segRuns = runs.filter(([a, b]) => b > f0 && a < f1)
 
@@ -1355,7 +1352,7 @@ function buildFastSegmentFilter(plan, seg, opts) {
   // 先把单帧背景转成 yuv420p 再 loop/crop：整段只做一次色彩转换，避免每帧 swscale
   if (bgStatic) {
     // 静底已与背景预合成：背景只做单帧循环，不再逐帧 crop / overlay
-    P.push(`[0:v]${scaled ? `scale=${evenI(W)}:${evenI(H)}:flags=fast_bilinear,` : ''}format=yuv420p,loop=loop=-1:size=1,fps=${FPS}[bg]`)
+    P.push(`[0:v]${scaled ? `scale=${evenI(W)}:${evenI(H)}:flags=bicubic,` : ''}format=yuv420p,loop=loop=-1:size=1,fps=${FPS}[bg]`)
   } else if (scaled) {
     P.push(`[0:v]scale=${evenI(fb.w)}:${evenI(fb.h)}:flags=fast_bilinear,format=yuv420p,loop=loop=-1:size=1,fps=${FPS},crop=${evenI(W)}:${evenI(H)}:x='${scv(fb.mx)}+${scv(fb.ax)}*sin(${TA}*${round6(0.9 * tempo)})':y='${scv(fb.my)}+${scv(fb.ay)}*cos(${TA}*${round6(0.7 * tempo)})'[bg]`)
   } else {
@@ -1473,7 +1470,7 @@ function buildFastSegmentFilter(plan, seg, opts) {
   {
     const actIdx = 2
     const wfIn = loopIn('white_fill.png', { scale: true })
-    P.push(`[${actIdx}:v]${scaled ? `scale=${evenI(plan.MW)}:${evenI(plan.MH)}:flags=fast_bilinear,` : ''}tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},fps=${FPS},setpts=N/(${FPS}*TB),format=rgba,alphaextract[act_a]`)
+    P.push(`[${actIdx}:v]${scaled ? `scale=${evenI(plan.MW)}:${evenI(plan.MH)}:flags=bicubic,` : ''}tpad=stop_mode=clone:stop_duration=${(segDur + 5).toFixed(2)},fps=${FPS},setpts=N/(${FPS}*TB),format=rgba,alphaextract[act_a]`)
     if (v2) {
       // 查表亮度 × 活动行字形 alpha：crop 取当前全局帧对应的 LUT 行，maskedmerge 整数混合替代 geq + float blend
       const lutIn = loopIn('mask_lut.png')

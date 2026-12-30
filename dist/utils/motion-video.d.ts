@@ -2,9 +2,9 @@ export declare function availableMemoryMb(): any;
 export declare function findEncoder(): Promise<any>;
 export declare function effectiveVideoProfile(): string;
 /**
- * 输出分辨率缩放：Android 手机默认缩小输出（像素面积按 S² 下降，滤镜与编码同步变快）——
- * 大核 ≥4 的机型（SD855/SD8xx）0.75，2 大核或读不到拓扑的低端机 0.7（如 SD7xx 的 Redmi K20）；
- * 普通 PC 保持 1.0 不变；QQM_VIDEO_SCALE=0.5~1 可显式覆盖（1 关闭缩放）。
+ * 输出分辨率缩放：默认 1.0（全分辨率，保证歌词文字清晰可读）；手机仅在自适应探针实测
+ * 明显超预算时才小幅降到 0.9 / 0.85 下限，不再降到 0.7/0.6/0.5 导致糊字。
+ * QQM_VIDEO_SCALE=0.5~1 可显式覆盖。
  */
 export declare function videoScale(): number;
 /**
