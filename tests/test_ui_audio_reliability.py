@@ -1,8 +1,10 @@
 """Deterministic regressions: fragmented audio headers and transient browser failures."""
 import asyncio
 import importlib
+import os
 import tempfile
 import unittest
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -45,6 +47,21 @@ class Response:
 
 
 class UIAudioReliabilityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_periodic_temp_cleanup_removes_only_old_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "qqmusic_old.mp3"
+            new = Path(tmp) / "qqmusic_new.mp3"
+            old.write_bytes(b"old")
+            new.write_bytes(b"new")
+            stamp = time.time() - 601
+            os.utime(old, (stamp, stamp))
+            removed = delivery.cleanup_temp_dir(
+                {"tempDir": tmp, "_data_dir": tmp}, tmp, max_age_sec=600
+            )
+            self.assertEqual(removed, 1)
+            self.assertFalse(old.exists())
+            self.assertTrue(new.exists())
+
     async def test_netease_expired_download_refreshes_once_in_same_source(self):
         client = SimpleNamespace(song_url=AsyncMock(return_value={
             "url": "https://cdn.example/fresh", "quality": "standard"}))

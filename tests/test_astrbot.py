@@ -302,6 +302,14 @@ class AstrBotTests(unittest.IsolatedAsyncioTestCase):
             await delivery.download_audio(self.base + "/bad", self.tmp.name, "bad")
         self.assertFalse(list(Path(self.tmp.name).glob("*.part")))
 
+    async def test_video_card_file_cleanup_after_send(self):
+        path = Path(self.tmp.name) / "card_video_cleanup.mp4"
+        path.write_bytes(b"video")
+        with patch.object(self.star, "_send_chain", AsyncMock()) as send:
+            await self.star._send_card_media(FakeEvent(), str(path))
+            self.assertEqual(send.await_count, 1)
+            self.assertFalse(path.exists())
+
     async def test_file_upload_falls_back_to_onebot_upload_action(self):
         self.config.update(
             sendVocal=False,

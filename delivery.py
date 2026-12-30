@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 import shutil
+import time
 from urllib.parse import urljoin, urlsplit
 from uuid import uuid4
 from pathlib import Path
@@ -401,16 +402,38 @@ async def _duration_ok(path: str, expected_seconds: float) -> bool:
 
 def _schedule_cleanup(file_path: str, keep_sec: int):
     delay = max(0, keep_sec)
+    if delay == 0:
+        try:
+            Path(file_path).unlink(missing_ok=True)
+        except Exception:
+            pass
+        return
     loop = asyncio.get_event_loop()
 
     def _rm():
         try:
-            if os.path.exists(file_path):
-                os.remove(file_path)
+            Path(file_path).unlink(missing_ok=True)
         except Exception:
             pass
 
     loop.call_later(delay, _rm)
+
+
+def cleanup_temp_dir(cfg: dict, plugin_dir: str, *, max_age_sec: int = 600) -> int:
+    """Remove orphan files left in the plugin media temp dir."""
+    root = Path(get_temp_dir(cfg, plugin_dir))
+    cutoff = time.time() - max(0, int(max_age_sec))
+    removed = 0
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            if path.stat().st_mtime <= cutoff:
+                path.unlink(missing_ok=True)
+                removed += 1
+        except Exception:
+            continue
+    return removed
 
 
 def _write_bytes(path: str, data: bytes):
@@ -706,8 +729,12 @@ async def deliver_song(plugin, event, song, play, *, cfg, plugin_dir, options=No
         reason = {"download": "download_failed", "validate": "invalid_audio", "transcode": "transcode_failed"}.get(stage, "delivery_failed")
         plugin._log_warn(f"音频投递失败 stage={stage} reason={reason} error={type(exc).__name__}")
     finally:
+        keep = int(cfg.get("keepFileSec", 60))
+        if sent and not preview and rendered_path is None:
+            # Normal song delivery: components have already consumed the path.
+            keep = 0
         for path in files:
-            _schedule_cleanup(path, int(cfg.get("keepFileSec", 60)))
+            _schedule_cleanup(path, keep)
         plugin._log_info(f"歌曲投递耗时: {' '.join(_stages)} total={_time.monotonic() - _t0:.1f}s")
     if sent and not preview and rendered_path is None:
         try:

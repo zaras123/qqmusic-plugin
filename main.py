@@ -161,6 +161,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         self._sessions = {}
         self._renderer = Renderer()
         self._jobs = None
+        self._temp_cleanup_task = None
         self._state_lock = asyncio.Lock()
         self._data_dir = Path(StarTools.get_data_dir("astrbot_plugin_qqmusic")).resolve()
         self._library_jobs = {}
@@ -183,6 +184,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
         except Exception as exc:
             self._log_warn(f"MCP 桥启动失败（{type(exc).__name__}），普通指令不受影响")
         self._jobs = asyncio.create_task(self._job_loop())
+        self._temp_cleanup_task = asyncio.create_task(self._temp_cleanup_loop())
 
     # ──────────── 辅助 ────────────
 
@@ -194,6 +196,21 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
     def _log_info(self, msg: str):
         logger.info(f"[qqmusic] {msg}")
+
+    async def _temp_cleanup_loop(self):
+        """Event cleanup runs immediately; this only sweeps crash/restart leftovers."""
+        from .delivery import cleanup_temp_dir
+
+        while True:
+            try:
+                removed = await asyncio.to_thread(
+                    cleanup_temp_dir, self._cfg(), PLUGIN_DIR, max_age_sec=600
+                )
+                if removed:
+                    self._log_info(f"临时目录清理 {removed} 个超龄文件")
+            except Exception as exc:
+                self._log_warn(f"临时目录清理失败（{type(exc).__name__}）")
+            await asyncio.sleep(300)
 
     def _plain(self, text: str) -> Plain:
         return Plain(text=text)
@@ -805,10 +822,16 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
 
         try:
             await self._send_chain(event, Video.fromFileSystem(str(card)))
+            from .delivery import _schedule_cleanup
+            _schedule_cleanup(str(card), 0)
             return
         except Exception as exc:
             self._log_warn(f"视频卡片投递失败，尝试文件发送（{type(exc).__name__}）")
-        await self._send_chain(event, File(card.name, file=str(card)))
+        try:
+            await self._send_chain(event, File(card.name, file=str(card)))
+        finally:
+            from .delivery import _schedule_cleanup
+            _schedule_cleanup(str(card), 0)
 
     async def _prepare_player_audio(self, event: AstrMessageEvent, song: dict):
         """下载歌词视频卡用的音频（128k 即可），失败返回 None 走无声视频。"""
@@ -970,7 +993,7 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
                         audio_path = None
                     if audio_path:
                         from .delivery import _schedule_cleanup
-                        _schedule_cleanup(str(audio_path), 30)
+                        _schedule_cleanup(str(audio_path), 0)
             self._log_info(f"歌词播放器卡耗时: pages={len(pages)} {' '.join(_stages)} total={time.monotonic() - _t_all:.1f}s")
         except Exception as exc:
             self._log_warn(f"歌词播放器卡片不可用（{type(exc).__name__}），继续音频投递")
@@ -3178,6 +3201,8 @@ class QQMusicPlugin(LoginDomain, FeatureCommands, Star):
             self._stop_poll(uid)
         if self._jobs:
             tasks.append(self._jobs)
+        if self._temp_cleanup_task:
+            tasks.append(self._temp_cleanup_task)
         for task in tasks:
             task.cancel()
         try:
