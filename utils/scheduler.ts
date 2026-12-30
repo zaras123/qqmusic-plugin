@@ -26,11 +26,26 @@ let started = false
 let running = false
 let timer: ReturnType<typeof setInterval> | null = null
 let runningTick: Promise<void> | null = null
+let nextTempCleanupAt = 0
+let tempCleanupRunning = false
 
 /** 跨群并发上限；同群永远串行。 */
 const MAX_GROUP_CONCURRENCY = 3
 /** 单任务默认超时；可在配置里用 scheduleJobTimeoutMs 覆盖（毫秒）。 */
 const DEFAULT_JOB_TIMEOUT_MS = 120_000
+/** 临时文件兜底清理周期；只清 10 分钟以上的超龄文件。 */
+const TEMP_CLEANUP_INTERVAL_MS = 300_000
+const TEMP_CLEANUP_MAX_AGE_SEC = 600
+
+async function cleanupTempFiles() {
+  try {
+    const { cleanupTempDirs } = await import('./send.js')
+    const removed = cleanupTempDirs({ maxAgeSec: TEMP_CLEANUP_MAX_AGE_SEC })
+    if (removed > 0) logInfo(`[qqmusic] 临时目录清理 ${removed} 个超龄文件`)
+  } catch (err) {
+    logWarn(`[qqmusic] 临时目录清理失败: ${err?.message || err}`)
+  }
+}
 
 /** 启动滴答器（幂等；index.js 在应用加载完后调一次） */
 export function startScheduler() {
@@ -58,6 +73,13 @@ async function tick() {
   running = true
   runningTick = (async () => {
     try {
+      if (!tempCleanupRunning && Date.now() >= nextTempCleanupAt) {
+        tempCleanupRunning = true
+        nextTempCleanupAt = Date.now() + TEMP_CLEANUP_INTERVAL_MS
+        invoke(cleanupTempFiles)
+          .catch((err) => logWarn(`[qqmusic] 临时目录清理异常: ${err?.message || err}`))
+          .finally(() => { tempCleanupRunning = false })
+      }
       await runDueSchedules()
       await runSubScan()
     } finally {
