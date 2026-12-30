@@ -479,12 +479,12 @@ assert.equal(skippedIntro.frames, 80)
     assert.equal(videoPreset(), 'superfast')
     assert.equal(videoFps(), 16)
     process.env.QQM_VIDEO_PROFILE = 'fast'
-    assert.equal(videoCrf(), 22)
+    assert.equal(videoCrf(), 20, 'clarity-first crf for fast')
     assert.equal(videoFps(), 15)
     assert.equal(videoPreset(), 'ultrafast', 'fast uses ultrafast encoder')
     process.env.QQM_VIDEO_PROFILE = 'eco'
     assert.equal(videoPreset(), 'ultrafast')
-    assert.equal(videoCrf(), 22)
+    assert.equal(videoCrf(), 20, 'clarity-first crf for eco')
     assert.equal(videoFps(), 12)
     process.env.QQM_VIDEO_PROFILE = 'eco'
     process.env.QQM_VIDEO_FPS = '18'
