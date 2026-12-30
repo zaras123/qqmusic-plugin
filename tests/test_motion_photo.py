@@ -237,8 +237,8 @@ class FastVideoNoGhostTests(unittest.TestCase):
         self.assertIn('loop_in("tf_lut.png")', src)
         self.assertIn("chip.style.setProperty('--mood'", (shared.parent / "lyric-video.js").read_text(encoding="utf-8"))
         self.assertEqual(mp.PROFILE_PRESETS["quality"], {"preset": "veryfast", "crf": 20, "fps": mp.LYRIC_FPS})
-        self.assertEqual(mp.PROFILE_PRESETS["eco"], {"preset": "ultrafast", "crf": 22, "fps": 12})
-        self.assertEqual(mp.PROFILE_PRESETS["fast"], {"preset": "ultrafast", "crf": 22, "fps": 15})
+        self.assertEqual(mp.PROFILE_PRESETS["eco"], {"preset": "ultrafast", "crf": 20, "fps": 12})
+        self.assertEqual(mp.PROFILE_PRESETS["fast"], {"preset": "ultrafast", "crf": 20, "fps": 15})
         old = os.environ.get("QQM_VIDEO_PROFILE")
         try:
             os.environ["QQM_VIDEO_PROFILE"] = "fast"
@@ -256,6 +256,7 @@ class FastVideoNoGhostTests(unittest.TestCase):
             self.assertIsInstance(ad[0], bool)
             self.assertIsInstance(ad[1], str)
             self.assertEqual(mp._probe_optimal_scale(None, {}, None, {}, 1, "", {}, 0.7, auto=False)["scale"], 0.7)
+            self.assertEqual(mp._video_scale(), 1.0, "clarity-first full resolution by default")
             self.assertEqual(mp._env_int("QQM_VIDEO_ANALYSIS_WAIT_MS", 12000, 500, 60000), 12000)
             self.assertIn("QQM_VIDEO_ANALYSIS_WAIT_MS", src)
             self.assertIn('"max_workers": 2', src)

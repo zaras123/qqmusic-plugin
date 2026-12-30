@@ -585,8 +585,8 @@ PROFILE_PRESETS = {
     "quality": {"preset": "veryfast", "crf": 20, "fps": LYRIC_FPS},
     "balanced": {"preset": "superfast", "crf": 20, "fps": 16},
     # fast/eco 用 ultrafast：编码耗时约为 superfast 的 1/5，PSNR 50dB，体积 +12%
-    "fast": {"preset": "ultrafast", "crf": 22, "fps": 15},
-    "eco": {"preset": "ultrafast", "crf": 22, "fps": 12},
+    "fast": {"preset": "ultrafast", "crf": 20, "fps": 15},
+    "eco": {"preset": "ultrafast", "crf": 20, "fps": 12},
 }
 
 
@@ -613,13 +613,10 @@ def _video_fps() -> int:
 
 
 def _video_scale() -> float:
-    """输出分辨率缩放：Android 手机 4 大核及以上 0.75、2 大核/未知拓扑 0.7，PC 保持 1。"""
+    """输出分辨率缩放：默认全分辨率 1.0 保证文字清晰，仅自适应探针超预算时降到 0.9/0.85 下限。"""
     raw = str(os.environ.get("QQM_VIDEO_SCALE") or "").strip().lower()
     if raw in ("", "auto"):
-        topo = _cpu_topology()
-        if not topo["android"]:
-            return 1.0
-        return 0.75 if topo["hetero"] and len(topo["big_ids"]) >= 4 else 0.7
+        return 1.0
     try:
         n = float(raw)
     except ValueError:
@@ -641,7 +638,7 @@ def _video_bg_static() -> bool:
 async def _probe_optimal_scale(
     encoder: str, plan: dict, work: Path, tier: dict, active: int,
     filter_script_option: str, video_spec: dict, initial_scale: float,
-    auto: bool = True, budget_sec: float = 85.0,
+    auto: bool = True, budget_sec: float = 140.0,
 ) -> dict:
     """10/40 帧斜率探针：扣掉 ffmpeg 启动开销，按实测吞吐自动降/升 scale，无需用户调 env。"""
     if not auto:
@@ -679,10 +676,11 @@ async def _probe_optimal_scale(
         base_ms = await measure(initial_scale, short_n, 97)
     except Exception:  # noqa: BLE001
         return {"scale": initial_scale, "est_sec": None, "tested": []}
+    # 清晰度优先：最多降到 0.9 / 0.85，绝不降到 0.85 以下（字会糊）
     step_down = []
-    for s in (initial_scale, 0.6, 0.5):
+    for s in (initial_scale, 0.9, 0.85):
         v = round(float(s), 2)
-        if 0.5 <= v <= 1.0 and v not in step_down:
+        if 0.85 <= v <= 1.0 and v not in step_down:
             step_down.append(v)
     chosen, est_sec, tested = initial_scale, None, []
     for scale in step_down:
@@ -1361,10 +1359,10 @@ def _build_fast_segment_filter(
     def even_i(v):
         return max(2, int(math.floor(float(v) * s / 2)) * 2)
 
-    scale_expr = f"scale=trunc(iw*{s}/2)*2:trunc(ih*{s}/2)*2:flags=fast_bilinear"
+    scale_expr = f"scale=trunc(iw*{s}/2)*2:trunc(ih*{s}/2)*2:flags=bicubic"
 
     def sprite_scale(w, h):
-        return f"scale={sc_i(w)}:{sc_i(h)}:flags=fast_bilinear"
+        return f"scale={sc_i(w)}:{sc_i(h)}:flags=bicubic"
 
     def write_concat(name, items):
         lines = ["ffconcat version 1.0"]
@@ -1456,7 +1454,7 @@ def _build_fast_segment_filter(
 
     fb = plan["flowBig"]
     if bg_static:
-        parts.append(f"[0:v]{f'scale={even_i(width)}:{even_i(height)}:flags=fast_bilinear,' if scaled else ''}format=yuv420p,loop=loop=-1:size=1,fps={fps}[bg]")
+        parts.append(f"[0:v]{f'scale={even_i(width)}:{even_i(height)}:flags=bicubic,' if scaled else ''}format=yuv420p,loop=loop=-1:size=1,fps={fps}[bg]")
     elif scaled:
         parts.append(
             f"[0:v]scale={even_i(fb['w'])}:{even_i(fb['h'])}:flags=fast_bilinear,format=yuv420p,"
@@ -1598,7 +1596,7 @@ def _build_fast_segment_filter(
         ov_sheet("p_play.png", pl, psi, pl["cw"] + 2, pl["ch"] + 2)
 
     wf_in = loop_in("white_fill.png", scale_image=True)
-    act_scale = f"scale={even_i(plan['MW'])}:{even_i(plan['MH'])}:flags=fast_bilinear," if scaled else ""
+    act_scale = f"scale={even_i(plan['MW'])}:{even_i(plan['MH'])}:flags=bicubic," if scaled else ""
     parts.append(f"[2:v]{act_scale}tpad=stop_mode=clone:stop_duration={seg_dur + 5:.2f},fps={fps},setpts=N/({fps}*TB),format=rgba,alphaextract[act_a]")
     band_w = even_i(plan["MW"]) if scaled else plan["MW"]
     band_h = even_i(plan["MH"]) if scaled else plan["MH"]
