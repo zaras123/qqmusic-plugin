@@ -18,6 +18,7 @@
   "miguQuality": "auto",
   "youtubeQuality": "auto",
   "appleQuality": "auto",
+  "spotifyQuality": "auto",
   "jiosaavnQuality": "auto",
   "audiusQuality": "auto",
   "qualityFallback": true,

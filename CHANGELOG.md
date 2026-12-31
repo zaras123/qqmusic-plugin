@@ -2,6 +2,15 @@
 
 各分支共用版本号，本文件记录 AstrBot 与 NoneBot 分支的版本变化；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.37
+
+- 新增 Spotify 音源（账号协议 sidecar）：`#qqmSpotify登录`（浏览器 OAuth 授权，发链接+二维码；支持 Google/Facebook 账号、长期免登）、`#qqmSpotify回调 <链接>`（手机扫码后交回地址栏完整链接）、`#qqmSpotify清ck`、`#qqmSpotify状态`、`#qqmSpotify点歌`、`#qqmSpotify音质`；`primaryProvider`/`enabledSources` 支持 `spotify`（`sp` 别名）。Premium 按曲目能拿多高取多高（24-bit FLAC 优先 → 16-bit FLAC → 320K OGG → 160K），免费最高 160K OGG。需要 API 侧配置 `SPOTIFY_DL_URL`（`tools/spotify-dl`）。
+
+## v2.2.36
+
+- 点歌媒体临时文件在发送成功后立即清理，不再默认等 60 秒；失败文件仍按 `keepFileSec` 延迟删除。
+- 歌词视频 MP4 在发送成功后立即释放；每 5 分钟兜底清理一次超过 10 分钟的临时残留。
+
 ## v2.2.35
 
 - 清晰度优先：视频输出默认恢复全分辨率 1.0（不再默认 0.7 / 0.75 缩小手机输出），自适应探针最多只降到 0.9 → 0.85 下限（绝不降到 0.85 以下导致歌词文字模糊），预算放宽到 140s；必要缩放改用 bicubic 保文字边缘。

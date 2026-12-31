@@ -305,7 +305,6 @@ class ExternalLyricTests(unittest.TestCase):
         trans = q.parse_trans_lrc_plain("[by:译者]\n[00:02.50]你好世界")
         self.assertEqual(len(trans), 1)
         pages = list(ll.player_pages({"songName": "Test", "duration": "3:00"}, dirty))
-        rows = [r for page in pages for col in (page.get("columns") or [page.get("left") or []]) for r in (col or [])]
         ll.attach_translations(pages, trans)
         rows = [r for page in pages for col in (page.get("columns") or [page.get("left") or []]) for r in (col or [])]
         self.assertTrue(any(r.get("trans") == "你好世界" for r in rows))

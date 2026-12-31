@@ -89,6 +89,7 @@ def _plugin_settings_schema():
                 _field("qishuiQuality", "select", "汽水音乐音质", "", options=quality("qishui")),
                 _field("miguQuality", "select", "咪咕音乐音质", "", options=quality("migu")),
                 _field("appleQuality", "select", "Apple Music 音质", "", options=quality("apple")),
+                _field("spotifyQuality", "select", "Spotify 音质", "Premium 最高 FLAC 无损（24-bit 优先）；免费账号最高 160K OGG", options=quality("spotify")),
                 _field("youtubeQuality", "select", "YouTube 音质", "", options=quality("youtube")),
                 _field("jiosaavnQuality", "select", "JioSaavn 音质", "", options=quality("jiosaavn")),
                 _field("audiusQuality", "select", "Audius 音质", "", options=quality("audius")),

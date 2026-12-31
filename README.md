@@ -114,7 +114,7 @@ OneBot V11：
 | 键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `unlockV2` | `false` | 对应「？？？」开关，解锁多平台音源与更多界面 |
-| `enabledSources` | `[]` | 开启多平台后启用的音源，如 `netease`、`kugou`、`bilibili`、`subsonic` |
+| `enabledSources` | `[]` | 开启多平台后启用的音源，如 `netease`、`kugou`、`bilibili`、`spotify`、`subsonic` |
 | `primaryProvider` | `""` | 全局主音源，如 `qq`、`netease`、`kugou`、`subsonic`；留空兼容旧偏好 |
 | `renderListCard` | `true` | 是否生成图片卡；失败自动回退文本 |
 | `cardOutputMode` | `false` | 卡片输出方式：`false` 静态图片；`"video"` / `"mp4"` 渲染为 MP4 视频（旧值 `"motion"` / `true` 自动按视频处理）。管理员可发送 `#qqm界面 静态`、`#qqm界面 视频`（或 `#qqm界面 卡片 MP4`），也可在 WebUI「插件设置」中选择；`#qqm设置` 查看当前值。视频歌词卡片包含循环唱片/磁带动画（黑胶、CD 盒开合持续转盘、磁带）、1:1 实时同步的进度条与播放时间、QRC 逐字高亮、情绪标签（歌词行标题左侧五柱标签）、情绪色进度条与全曲副歌段高亮带、外语歌小字翻译，并混流整首原曲音频（整首上限 600 秒）；默认使用「浏览器预烘焙精灵 + FFmpeg 合成」快速引擎（失败自动回退浏览器逐帧渲染）；需要 `renderEngine: "html"`、Chromium 与支持 libx264/aac 的 FFmpeg，失败回退静态图；该设置只影响歌词播放器卡，其他卡片（点歌列表、解析卡、状态卡等）始终为静态图片 |
@@ -206,7 +206,7 @@ OneBot V11：
 | 热搜、发现 | `#qqm热搜`、`#qqm排行`、`#qqm新歌`、`#qqm推荐`、`#qqm电台`、`#qqm日推`、`#qqm收藏` |
 | 歌手 / 专辑 / 歌单 / 评论 | `#qqm歌手 周杰伦`、`#qqm专辑 叶惠美`、`#qqm歌单 华语`、`#qqm评论 晴天` |
 | MV | `#qqmMV 搜索 周杰伦`、`#qqmMV 播放1`、`#qqmMV 下载1` |
-| 多音源与主音源 | `#qqm源`、`#qqm源 网易云`、`#qqm平台`、`#qqm网易云点歌 晴天`、`#qqm网易云排行` |
+| 多音源与主音源 | `#qqm源`、`#qqm源 网易云`、`#qqm平台`、`#qqm网易云点歌 晴天`、`#qqm网易云排行`、`#qqmSpotify登录`（浏览器授权）、`#qqmSpotify回调 <链接>`、`#qqmSpotify点歌 晴天` |
 | 自建音乐 | `#qqm自建 状态`、`#qqm自建 专辑 关键词`、`#qqm自建 随机`、`#qqmNavidrome点歌 关键词` |
 | 分享解析 | QQ 音乐链接与分享卡片；Spotify / Apple Music 链接由 API 匹配可播放歌曲 |
 | 登录与账号 | 超级用户私聊 `#qqm登录`、`#qqm登录微信`、`#qqm登录qq`、`#qqm状态`、`#qqm登录帮助` |

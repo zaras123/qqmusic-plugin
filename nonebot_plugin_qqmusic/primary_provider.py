@@ -16,6 +16,7 @@ PLATFORMS = {
     "migu": ("咪咕音乐", "咪咕", "migu", "mg"),
     "youtube": ("YouTube", "油管", "yt"),
     "apple": ("Apple Music", "apple", "苹果音乐", "苹果", "am"),
+    "spotify": ("Spotify", "spotify", "spot", "sp"),
     "jiosaavn": ("JioSaavn", "saavn"),
     "audius": ("Audius",),
 }
@@ -24,7 +25,7 @@ PREFIX = "|".join(re.escape(a) for a in sorted(ALIAS, key=len, reverse=True))
 LABELS = {key: names[0] for key, names in PLATFORMS.items() if key not in {"audius", "jiosaavn"}}
 LABELS["subsonic"] = "自建音乐（Navidrome/OpenSubsonic）"
 ALIASES = {name: key for name, key in ALIAS.items() if key in LABELS}
-CHOICES = "QQ / 网易云(wyy) / 酷狗(kg) / B站(b) / 汽水(qs) / 酷我(kw) / 咪咕(mg) / yt / am / 自建(ss)"
+CHOICES = "QQ / 网易云(wyy) / 酷狗(kg) / B站(b) / 汽水(qs) / 酷我(kw) / 咪咕(mg) / yt / am / Spotify(sp) / 自建(ss)"
 QUALITY_COMMAND = re.compile(rf"^#?qqm\s*(?:({PREFIX})\s*)?音质\s*(\S*)$", re.I)
 COMMAND = r"^#?(?:qq|QQ)m\s*(?:源(?:音源)?|(?:切换)?音源(?!状态)|切换源|主提供商|主平台)\s*(.*)$"
 CHART = r"^#?(?:qq|QQ)m\s*(?:(?P<provider>QQ音乐|QQ|网易云音乐|网易云|网易|netease|163|酷狗音乐|酷狗|kugou)\s*)?(?:排行榜|排行|榜单)\s*(?P<keyword>.*)$"

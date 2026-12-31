@@ -61,10 +61,11 @@ def quality_choices(source):
 def quality_value(source, text):
     raw = re.sub(r"^(\d+)k$", r"\1", str(text).strip().casefold()).replace("hi-res", "hires")
     aliases = {
-        "自动": ("auto",), "最高": ("auto",), "标准": ("128", "standard"),
-        "极高": ("320", "exhigh"), "128": ("standard",), "320": ("exhigh",),
+        "自动": ("auto",), "最高": ("auto",), "标准": ("128", "standard", "96"),
+        "较高": ("160", "m4a"), "极高": ("320", "exhigh"),
+        "128": ("standard",), "160": ("160",), "320": ("exhigh",),
         "无损": ("flac", "lossless"), "flac": ("lossless",), "lossless": ("flac",),
-        "母带": ("master",), "杜比": ("dolby",),
+        "母带": ("master", "hires"), "杜比": ("dolby",),
     }
     values = {v.casefold(): v for v in quality_choices(source)}
     return next((values[k] for k in (raw, *aliases.get(raw, ())) if k in values), "")
@@ -76,7 +77,8 @@ def quality_preference(cfg, source):
 
 def song_source(song):
     prefixes = {"ne": "netease", "ku": "kugou", "kw": "kuwo", "qs": "qishui",
-                "bi": "bilibili", "mg": "migu", "ap": "apple", "yt": "youtube", "ss": "subsonic"}
+                "bi": "bilibili", "mg": "migu", "ap": "apple", "sp": "spotify",
+                "yt": "youtube", "ss": "subsonic"}
     prefix, sep, _ = str(song.get("songmid") or "").partition("_")
     return (prefixes.get(prefix) if sep else None) or song.get("source") or "qq"
 
@@ -90,7 +92,8 @@ def status_quality(cfg, source, row):
     if not logged and source == "kugou":
         return f"偏好：{current} · 登录后可选"
     available = {r.get("value"): r.get("available") for r in row.get("qualityOptions") or [] if isinstance(r, dict)}
-    free = {"netease": {"standard"}, "qishui": {"highest"}, "bilibili": {"64", "132", "192"}}
+    free = {"netease": {"standard"}, "qishui": {"highest"}, "bilibili": {"64", "132", "192"},
+            "spotify": {"96", "160"}}
     tiers = [label for value, label in choices.items() if value == "auto" or
              available.get(value, logged or source not in free or value in free[source])]
     return f"偏好：{current} · 候选：" + " / ".join(tiers)

@@ -68,7 +68,7 @@ EXTRA_RE = re.compile(
     rf"^#?qqm\s*(?:{TICKET}|(?:平台状态|音源状态|平台(?!任务)|海报|试听|界面|主题|ui|默认点歌|补充曲|卡片|输出|"
     r"汽水(?:音乐)?\s*车机(?:扫码)?(?:登录|登陆)|一起听|订阅列表|订阅|退订|定时列表|定时|取消定时|听歌榜|听歌状态|官方时长|听歌|"
     rf"勋章|成就进度|账号操作|登录帮助|{WRITE_NAMES})(?:\s*[\s\S]*)|"
-    rf"(?!(?:{PREFIX})\s*音质)(?:{PREFIX})(?:点歌|播放|歌词|状态|登录|登陆|清ck|ck|cookie|\s)[\s\S]*|(?:{PREFIX}))$",
+    rf"(?!(?:{PREFIX})\s*音质)(?:{PREFIX})(?:点歌|播放|歌词|状态|登录|登陆|扫码|回调|清ck|ck|cookie|\s)[\s\S]*|(?:{PREFIX}))$",
     re.I,
 )
 
@@ -411,7 +411,7 @@ class FeatureCommands:
             from .primary_provider import command
             return await command(self, event)
         if "状态" in text:
-            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=self._user_key(event)))
+            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1, "spotifyStatus": 1}, user_key=self._user_key(event)))
             rows = [self._status_row(p) for p in status.get("list", []) if isinstance(p, dict)]
             return await self._summary(event, "音源状态", rows or ["API 未报告音源状态"])
         return await self._summary(event, "可用音源", [PLATFORMS[p][0] for p in ["qq", *self._enabled_sources()]
@@ -425,21 +425,23 @@ class FeatureCommands:
             "免登录可用" if row.get("optional") or row.get("kind") == "anonymous" else "未报告登录凭据")
         if source == "apple":
             state = row.get("stateText") or ("已登录" if row.get("loggedIn") else "待校验" if row.get("configured") else "未部署")
+        elif source == "spotify":
+            state = row.get("stateText") or ("已登录" if row.get("loggedIn") else "待校验" if row.get("configured") else "未部署")
         return " · ".join(filter(None, (label, state, status_quality(self._cfg(), source, row))))
 
     async def _platform_command(self, event, text):
-        match = re.fullmatch(rf"({PREFIX})\s*(点歌|播放|歌词|状态|登录|登陆|清ck|ck|cookie)?(?:\s*([\s\S]+))?", text, re.I)
+        match = re.fullmatch(rf"({PREFIX})\s*(点歌|播放|歌词|状态|登录|登陆|扫码|回调|清ck|ck|cookie)?(?:\s*([\s\S]+))?", text, re.I)
         if not match:
             return False
         source, verb, arg = ALIAS[match[1].casefold()], (match[2] or "点歌").lower(), (match[3] or "").strip()
         if verb == "状态":
-            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=self._user_key(event)))
+            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1, "spotifyStatus": 1}, user_key=self._user_key(event)))
             rows = [self._status_row(p) for p in status.get("list", []) if isinstance(p, dict)
                     and source in {p.get("name"), p.get("id"), p.get("source")}]
             await self._summary(event, f"{PLATFORMS[source][0]}状态", rows or ["API 未报告该音源状态"],
                                 f"#qqm{PLATFORMS[source][0]}音质 · 实际音质取决于账号权益和曲目")
             return True
-        if verb in {"登录", "登陆", "ck", "cookie", "清ck"}:
+        if verb in {"登录", "登陆", "扫码", "回调", "ck", "cookie", "清ck"}:
             await self._provider_credentials(event, source, verb, arg)
             return True
         if not arg or not self._cfg().get("enableSongRequest", True):
@@ -456,19 +458,145 @@ class FeatureCommands:
             await self._play_song(event, songs[0], "跨平台播放")
         return True
 
+    async def _spotify_oauth_login(self, event, uid):
+        """浏览器 OAuth（PKCE）授权登录：发链接 + 二维码，后台轮询结果。"""
+        record = {"platform": "spotify-oauth"}
+        self._register_task(uid, record)
+        started = time.monotonic()
+        try:
+            data = api.unwrap_data(await self._api.request("/spotify/oauth/start", {}, "post", uid, timeout_s=30))
+            url = str(data.get("url") or "")
+            qr = str(data.get("qr") or "")
+            if not url:
+                raise ValueError("缺少授权链接")
+            minutes = max(1, int(((float(data.get("expiresIn") or 600)) + 59) // 60))
+            if qr and "base64," in qr:
+                try:
+                    await self._send_chain(event, Image.fromBase64(qr.split(";base64,")[-1]))
+                except Exception:
+                    pass
+            if record.get("stopped"):
+                return
+            await self._reply(event, "\n".join([
+                f"Spotify 授权登录（{minutes} 分钟内有效）",
+                "① 推荐：在跑 API/sidecar 的电脑浏览器打开下面链接登录（支持 Google/Facebook 账号）：",
+                url,
+                "② 手机扫码也行；手机登录后回调打不到本机，请把手机地址栏完整链接（含 ?code=）发我：",
+                "#qqmSpotify回调 <完整链接>",
+                "授权成功后长期免登（自动保存可复用凭据 + refresh_token 续期）",
+            ]))
+            if record.get("stopped"):
+                return
+            deadline = started + min(300, float(data.get("expiresIn") or 300))
+            record["task"] = self._run_login_task(self._poll_spotify_oauth(event, uid, record, deadline))
+        except api.ApiError as exc:
+            if getattr(exc, "code", 0) == 409:
+                await self._reply(event, "另一个账号正在等待 Spotify 授权，请稍后再试。")
+            else:
+                await self._reply(event, "发起 Spotify 授权失败，请检查 API 是否已配置 SPOTIFY_DL_URL 与 sidecar 版本。")
+        except Exception as exc:
+            self._log_warn(f"Spotify 授权发起失败（{type(exc).__name__}）")
+            await self._reply(event, "发起 Spotify 授权失败，请检查后端配置。")
+        finally:
+            if "task" not in record:
+                self._pop_task_if_current(uid, record)
+
+    async def _poll_spotify_oauth(self, event, uid, record, deadline):
+        try:
+            while not record.get("stopped") and time.monotonic() < deadline:
+                await asyncio.sleep(2)
+                if record.get("stopped") or time.monotonic() >= deadline:
+                    break
+                try:
+                    st = api.unwrap_data(await self._api.request("/spotify/oauth/status", user_key=uid))
+                except api.ApiError:
+                    await self._reply(event, "Spotify 授权状态查询失败，请稍后用 #qqmSpotify状态 查看。")
+                    return
+                state = str(st.get("state") or "").lower()
+                if state == "success":
+                    premium = st.get("premium") is True
+                    who = str(st.get("username") or "")
+                    quality = str(st.get("quality") or "")
+                    await self._reply(event, "Spotify 授权成功" + (f"（{who}）" if who else "") + "：" + (
+                        f"Premium，按曲目能拿多高取多高（{quality or 'flac'}）。" if premium
+                        else f"免费账号，最高 {quality or '160k'} OGG。") + "\n之后长期免登，token 过期会自动续期。")
+                    return
+                if state in ("error", "expired", "cancelled"):
+                    reason = str(st.get("error") or "")
+                    await self._reply(event, "Spotify 授权未完成" + (f"：{reason}" if reason else "") + "；可重新发 #qqmSpotify登录。")
+                    return
+            if not record.get("stopped"):
+                await self._reply(event, "Spotify 授权等待超时，可重新发 #qqmSpotify登录 获取新链接。")
+        finally:
+            self._pop_task_if_current(uid, record)
+
+    async def _spotify_oauth_complete(self, event, uid, arg):
+        value = str(arg or "").strip()
+        if not value:
+            return await self._reply(event, "用法：#qqmSpotify回调 <手机授权后地址栏的完整链接 或 code>")
+        payload = {"url": value} if (value.startswith("http") or "code=" in value) else {"code": value}
+        try:
+            data = api.unwrap_data(await self._api.request("/spotify/oauth/complete", payload, "post", uid, timeout_s=70))
+        except api.ApiError as exc:
+            msg = str(exc)
+            if "没有等待" in msg:
+                return await self._reply(event, "当前没有等待完成的授权，请先发 #qqmSpotify登录。")
+            return await self._reply(event, "Spotify 授权未完成" + (f"：{msg[:120]}" if msg else "，请重新发 #qqmSpotify登录。"))
+        self._stop_poll(uid)
+        premium = data.get("premium") is True
+        who = str(data.get("username") or "")
+        quality = str(data.get("quality") or "")
+        await self._reply(event, "Spotify 授权成功" + (f"（{who}）" if who else "") + "：" + (
+            f"Premium，按曲目能拿多高取多高（{quality or 'flac'}）。" if premium
+            else f"免费账号，最高 {quality or '160k'} OGG。") + "\n之后长期免登，token 过期会自动续期。")
+
     async def _provider_credentials(self, event, source, verb, arg):
         uid = self._user_key(event)
         if not event.is_private_chat():
             return await self._reply(event, "凭据和扫码仅在私聊使用。")
-        if source not in {"netease", "kugou", "qishui"} and source not in self._enabled_sources():
+        if source not in {"netease", "kugou", "qishui"} and source not in self._enabled_sources() \
+                and not (source == "spotify" and configured_primary(self._cfg()) == "spotify"):
             return await self._reply(event, "此音源未启用或不在启用列表：请在配置面板的 enabledSources 里勾选它。QQ 音乐请使用 #qqm登录。")
         if source == "apple" and verb in ("登录", "登陆"):
-            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1}, user_key=uid))
+            status = api.unwrap_data(await self._api.request("/platforms", {"appleStatus": 1, "spotifyStatus": 1}, user_key=uid))
             row = next((x for x in status.get("list", []) if x.get("name") == "apple"), {})
             state = row.get("stateText") or ("待校验，请更新 API" if row.get("configured") else "请在 API 目录一键部署并启用 Apple Music")
             guide = not row.get("loggedIn") and (not row.get("stateText") or state in ("未登录", "校验未通过"))
             return await self._reply(event, "\n".join(filter(None, [
                 "Apple Music · " + state, row.get("note"), "本插件不支持 Apple 扫码。请先在 music.apple.com 登录，私聊可信机器人用 #qqm苹果ck 绑定自己的凭据，勿发送密码或验证码。" if guide else "", "#qqm苹果状态 查看订阅"])))
+        if source == "spotify" and verb in ("登录", "登陆", "扫码"):
+            text_arg = arg.strip()
+            # 无参数（或写 扫码/qr/oauth/授权）→ 浏览器 OAuth 授权；带「账号 密码」→ 账号密码登录
+            if verb in ("登录", "登陆") and text_arg and text_arg.lower() not in ("扫码", "qr", "oauth", "授权"):
+                parts = text_arg.split(None, 1)
+                if len(parts) != 2 or not 0 < len(parts[0]) < 128 or not 0 < len(parts[1]) < 256:
+                    return await self._reply(event, "用法：\n#qqmSpotify登录  ← 浏览器授权（推荐，支持 Google/Facebook 账号，长期免登）\n#qqmSpotify登录 账号 密码  ← 密码登录（仅私聊，发送后建议撤回消息）")
+                try:
+                    result = api.unwrap_data(await self._api.request("/spotify/account", {"username": parts[0], "password": parts[1]}, "post", uid, timeout_s=70))
+                except api.ApiError:
+                    return await self._reply(event, "绑定失败，请检查 API 是否已配置 SPOTIFY_DL_URL（tools/spotify-dl sidecar）与版本。")
+                if result.get("error"):
+                    return await self._reply(event, "Spotify 账号已保存，但登录校验没通过，请检查账号密码、网络（取流需 TUN/透明代理）或稍后 #qqmSpotify状态。")
+                quality = str(result.get("quality") or "")
+                if result.get("premium"):
+                    return await self._reply(event, "Spotify 账号已绑定（Premium，按账号/曲目能拿多高取多高：24-bit FLAC 优先 → 16-bit FLAC → 320K OGG）。")
+                return await self._reply(event, f"Spotify 账号已绑定（免费账号，最高 {quality or '160k'} OGG；320K 要 Premium）。")
+            return await self._spotify_oauth_login(event, uid)
+        if source == "spotify" and verb == "回调":
+            return await self._spotify_oauth_complete(event, uid, arg)
+        if source == "spotify" and verb in ("ck", "cookie", "清ck"):
+            if verb != "清ck":
+                return await self._reply(event, "Spotify 请用 #qqmSpotify登录（浏览器授权）或 #qqmSpotify登录 账号 密码 绑定（不需要发 cookie）。")
+            self._stop_poll(uid)
+            try:
+                await self._api.request("/spotify/oauth/cancel", {}, "post", uid)
+            except Exception:
+                pass
+            try:
+                await self._api.request("/spotify/account", method="delete", user_key=uid)
+            except api.ApiError:
+                return await self._reply(event, "撤销失败，请检查 API 版本。")
+            return await self._reply(event, "已撤销你自己的 Spotify 账号绑定（含授权凭据）。")
         cookies = {"netease", "kugou", "kuwo", "bilibili", "qishui", "apple"}
         if verb in ("ck", "cookie", "清ck"):
             if source not in cookies or (verb != "清ck" and not 0 < len(arg) < 65536):

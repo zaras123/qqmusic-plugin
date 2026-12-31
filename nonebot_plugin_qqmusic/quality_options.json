@@ -57,6 +57,14 @@
   "appleQuality": {
     "auto": "自动适配"
   },
+  "spotifyQuality": {
+    "auto": "自动适配",
+    "hires": "FLAC 24-bit",
+    "flac": "FLAC 无损",
+    "320": "320K OGG",
+    "160": "160K OGG",
+    "96": "96K OGG"
+  },
   "jiosaavnQuality": {
     "auto": "自动适配"
   },
