@@ -16,7 +16,7 @@ import { logoUrl } from './path.js';
 import { qualityView } from './source-quality.js';
 import { enabledPlatforms } from './v2.js';
 // 凭据通道（能扫码 / 只能粘贴）的事实来自注册表 —— 帮助卡里不许再手抄一份平台名单
-import { platformCanQrLogin, platformCanCookie, platformQrOf, platformCookieOf, platformAuthTag } from './platforms.js';
+import { platformCanQrLogin, platformCanOauthLogin, platformCanCookie, platformQrOf, platformCookieOf, platformOauthOf, platformAuthTag } from './platforms.js';
 import { QUALITY_LABEL } from './quality.js';
 import { LISTENING_TIP } from './listening.js';
 /** 全部帮助条目；master: true = 仅主人渲染（与 rule 的 permission: 'master' 对应） */
@@ -106,6 +106,7 @@ export function buildGuideCardData(e, { currentSource = '', full = false } = {})
     const plats = enabledPlatforms(cfg);
     // 凭据通道：这家能扫码吗、只能粘贴吗 —— 全按注册表算（别再手抄"网易云/酷狗/汽水"）
     const qrPlats = plats.filter((p) => platformCanQrLogin(p.id));
+    const oauthPlats = plats.filter((p) => platformCanOauthLogin(p.id));
     const ckPlats = plats.filter((p) => platformCanCookie(p.id));
     // "自动" 别再 toUpperCase 成 "AUTO"（用户看到的应该是一个看得懂的档位）
     const q = String(cfg.quality || 'auto').toLowerCase();
@@ -169,6 +170,15 @@ export function buildGuideCardData(e, { currentSource = '', full = false } = {})
                 },
             ]
             : []),
+        ...(oauthPlats.length
+            ? [
+                {
+                    name: '浏览器授权登录（私聊）',
+                    desc: `没有扫码直登，走浏览器授权（支持 Google/Facebook 账号、长期免登）。支持：${oauthPlats.map((p) => p.label).join(' / ')}`,
+                    example: platformOauthOf(oauthPlats[0].id).command,
+                },
+            ]
+            : []),
         ...(ckPlats.length
             ? [
                 {
@@ -182,7 +192,7 @@ export function buildGuideCardData(e, { currentSource = '', full = false } = {})
     const credentialSection = {
         title: '平台凭据',
         // tag 由注册表计数拼：几家的凭据是"扫出来的"、几家只能"粘"
-        tag: [qrPlats.length ? `${qrPlats.length} 家可扫` : '', ckPlats.length ? `${ckPlats.length} 家可粘` : '']
+        tag: [qrPlats.length ? `${qrPlats.length} 家可扫` : '', oauthPlats.length ? `${oauthPlats.length} 家可授权` : '', ckPlats.length ? `${ckPlats.length} 家可粘` : '']
             .filter(Boolean)
             .join(' / '),
         /**

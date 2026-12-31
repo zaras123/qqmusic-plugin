@@ -57,11 +57,12 @@ export declare const PLATFORMS: readonly ({
         };
         deeplink: boolean;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     prefix?: undefined;
     hidden?: undefined;
 } | {
@@ -79,6 +80,7 @@ export declare const PLATFORMS: readonly ({
         mode: string;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -110,6 +112,7 @@ export declare const PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -139,6 +142,7 @@ export declare const PLATFORMS: readonly ({
             clear?: undefined;
         };
         qr?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -175,6 +179,7 @@ export declare const PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     hidden?: undefined;
@@ -201,6 +206,7 @@ export declare const PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -212,7 +218,6 @@ export declare const PLATFORMS: readonly ({
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -226,13 +231,14 @@ export declare const PLATFORMS: readonly ({
         mode: string;
         note: string;
         cookie?: undefined;
+        oauth?: undefined;
     };
     needsCredential?: undefined;
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -264,12 +270,13 @@ export declare const PLATFORMS: readonly ({
             clear?: undefined;
         };
         note: string;
+        oauth?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -292,15 +299,48 @@ export declare const PLATFORMS: readonly ({
                 method: string;
             };
         };
+        oauth?: undefined;
         note?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    color: string;
+    quality: string;
+    needsCredential: boolean;
+    auth: {
+        deeplink?: undefined;
+        qr?: undefined;
+        cookie?: undefined;
+        mode: string;
+        oauth: {
+            command: string;
+            callbackCommand: string;
+            clear: {
+                path: string;
+                method: string;
+            };
+        };
+        note: string;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    icon?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -312,6 +352,7 @@ export declare const PLATFORMS: readonly ({
         deeplink?: undefined;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         mode: string;
         note: string;
     };
@@ -333,11 +374,12 @@ export declare const PLATFORM_MAP: Readonly<{
             };
             deeplink: boolean;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         prefix?: undefined;
         hidden?: undefined;
     } | {
@@ -355,6 +397,7 @@ export declare const PLATFORM_MAP: Readonly<{
             mode: string;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -386,6 +429,7 @@ export declare const PLATFORM_MAP: Readonly<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -415,6 +459,7 @@ export declare const PLATFORM_MAP: Readonly<{
                 clear?: undefined;
             };
             qr?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -451,6 +496,7 @@ export declare const PLATFORM_MAP: Readonly<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         hidden?: undefined;
@@ -477,6 +523,7 @@ export declare const PLATFORM_MAP: Readonly<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -488,7 +535,6 @@ export declare const PLATFORM_MAP: Readonly<{
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -502,13 +548,14 @@ export declare const PLATFORM_MAP: Readonly<{
             mode: string;
             note: string;
             cookie?: undefined;
+            oauth?: undefined;
         };
         needsCredential?: undefined;
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -540,12 +587,13 @@ export declare const PLATFORM_MAP: Readonly<{
                 clear?: undefined;
             };
             note: string;
+            oauth?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -568,15 +616,48 @@ export declare const PLATFORM_MAP: Readonly<{
                     method: string;
                 };
             };
+            oauth?: undefined;
             note?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        color: string;
+        quality: string;
+        needsCredential: boolean;
+        auth: {
+            deeplink?: undefined;
+            qr?: undefined;
+            cookie?: undefined;
+            mode: string;
+            oauth: {
+                command: string;
+                callbackCommand: string;
+                clear: {
+                    path: string;
+                    method: string;
+                };
+            };
+            note: string;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        icon?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -588,6 +669,7 @@ export declare const PLATFORM_MAP: Readonly<{
             deeplink?: undefined;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             mode: string;
             note: string;
         };
@@ -609,11 +691,12 @@ export declare const VISIBLE_PLATFORMS: readonly ({
         };
         deeplink: boolean;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     prefix?: undefined;
     hidden?: undefined;
 } | {
@@ -631,6 +714,7 @@ export declare const VISIBLE_PLATFORMS: readonly ({
         mode: string;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -662,6 +746,7 @@ export declare const VISIBLE_PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -691,6 +776,7 @@ export declare const VISIBLE_PLATFORMS: readonly ({
             clear?: undefined;
         };
         qr?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -727,6 +813,7 @@ export declare const VISIBLE_PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     hidden?: undefined;
@@ -753,6 +840,7 @@ export declare const VISIBLE_PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -764,7 +852,6 @@ export declare const VISIBLE_PLATFORMS: readonly ({
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -778,13 +865,14 @@ export declare const VISIBLE_PLATFORMS: readonly ({
         mode: string;
         note: string;
         cookie?: undefined;
+        oauth?: undefined;
     };
     needsCredential?: undefined;
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -816,12 +904,13 @@ export declare const VISIBLE_PLATFORMS: readonly ({
             clear?: undefined;
         };
         note: string;
+        oauth?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -844,15 +933,48 @@ export declare const VISIBLE_PLATFORMS: readonly ({
                 method: string;
             };
         };
+        oauth?: undefined;
         note?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    color: string;
+    quality: string;
+    needsCredential: boolean;
+    auth: {
+        deeplink?: undefined;
+        qr?: undefined;
+        cookie?: undefined;
+        mode: string;
+        oauth: {
+            command: string;
+            callbackCommand: string;
+            clear: {
+                path: string;
+                method: string;
+            };
+        };
+        note: string;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    icon?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -864,6 +986,7 @@ export declare const VISIBLE_PLATFORMS: readonly ({
         deeplink?: undefined;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         mode: string;
         note: string;
     };
@@ -884,11 +1007,12 @@ export declare const SEARCH_PLATFORMS: readonly ({
         };
         deeplink: boolean;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     prefix?: undefined;
     hidden?: undefined;
 } | {
@@ -906,6 +1030,7 @@ export declare const SEARCH_PLATFORMS: readonly ({
         mode: string;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -937,6 +1062,7 @@ export declare const SEARCH_PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -966,6 +1092,7 @@ export declare const SEARCH_PLATFORMS: readonly ({
             clear?: undefined;
         };
         qr?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1002,6 +1129,7 @@ export declare const SEARCH_PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     hidden?: undefined;
@@ -1028,6 +1156,7 @@ export declare const SEARCH_PLATFORMS: readonly ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1039,7 +1168,6 @@ export declare const SEARCH_PLATFORMS: readonly ({
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1053,13 +1181,14 @@ export declare const SEARCH_PLATFORMS: readonly ({
         mode: string;
         note: string;
         cookie?: undefined;
+        oauth?: undefined;
     };
     needsCredential?: undefined;
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1091,12 +1220,13 @@ export declare const SEARCH_PLATFORMS: readonly ({
             clear?: undefined;
         };
         note: string;
+        oauth?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1119,15 +1249,48 @@ export declare const SEARCH_PLATFORMS: readonly ({
                 method: string;
             };
         };
+        oauth?: undefined;
         note?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    color: string;
+    quality: string;
+    needsCredential: boolean;
+    auth: {
+        deeplink?: undefined;
+        qr?: undefined;
+        cookie?: undefined;
+        mode: string;
+        oauth: {
+            command: string;
+            callbackCommand: string;
+            clear: {
+                path: string;
+                method: string;
+            };
+        };
+        note: string;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    icon?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1139,6 +1302,7 @@ export declare const SEARCH_PLATFORMS: readonly ({
         deeplink?: undefined;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         mode: string;
         note: string;
     };
@@ -1161,11 +1325,12 @@ export declare function platformOf(name?: string): {
         };
         deeplink: boolean;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     prefix?: undefined;
     hidden?: undefined;
 } | {
@@ -1183,6 +1348,7 @@ export declare function platformOf(name?: string): {
         mode: string;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1214,6 +1380,7 @@ export declare function platformOf(name?: string): {
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1243,6 +1410,7 @@ export declare function platformOf(name?: string): {
             clear?: undefined;
         };
         qr?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1279,6 +1447,7 @@ export declare function platformOf(name?: string): {
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     hidden?: undefined;
@@ -1305,6 +1474,7 @@ export declare function platformOf(name?: string): {
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1316,7 +1486,6 @@ export declare function platformOf(name?: string): {
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1330,13 +1499,14 @@ export declare function platformOf(name?: string): {
         mode: string;
         note: string;
         cookie?: undefined;
+        oauth?: undefined;
     };
     needsCredential?: undefined;
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1368,12 +1538,13 @@ export declare function platformOf(name?: string): {
             clear?: undefined;
         };
         note: string;
+        oauth?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1396,15 +1567,48 @@ export declare function platformOf(name?: string): {
                 method: string;
             };
         };
+        oauth?: undefined;
         note?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    color: string;
+    quality: string;
+    needsCredential: boolean;
+    auth: {
+        deeplink?: undefined;
+        qr?: undefined;
+        cookie?: undefined;
+        mode: string;
+        oauth: {
+            command: string;
+            callbackCommand: string;
+            clear: {
+                path: string;
+                method: string;
+            };
+        };
+        note: string;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    icon?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1416,6 +1620,7 @@ export declare function platformOf(name?: string): {
         deeplink?: undefined;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         mode: string;
         note: string;
     };
@@ -1442,11 +1647,12 @@ export declare function platformOfMid(songmid?: string): {
         };
         deeplink: boolean;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     prefix?: undefined;
     hidden?: undefined;
 } | {
@@ -1464,6 +1670,7 @@ export declare function platformOfMid(songmid?: string): {
         mode: string;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1495,6 +1702,7 @@ export declare function platformOfMid(songmid?: string): {
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1524,6 +1732,7 @@ export declare function platformOfMid(songmid?: string): {
             clear?: undefined;
         };
         qr?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1560,6 +1769,7 @@ export declare function platformOfMid(songmid?: string): {
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     hidden?: undefined;
@@ -1586,6 +1796,7 @@ export declare function platformOfMid(songmid?: string): {
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1597,7 +1808,6 @@ export declare function platformOfMid(songmid?: string): {
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1611,13 +1821,14 @@ export declare function platformOfMid(songmid?: string): {
         mode: string;
         note: string;
         cookie?: undefined;
+        oauth?: undefined;
     };
     needsCredential?: undefined;
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1649,12 +1860,13 @@ export declare function platformOfMid(songmid?: string): {
             clear?: undefined;
         };
         note: string;
+        oauth?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1677,15 +1889,48 @@ export declare function platformOfMid(songmid?: string): {
                 method: string;
             };
         };
+        oauth?: undefined;
         note?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    color: string;
+    quality: string;
+    needsCredential: boolean;
+    auth: {
+        deeplink?: undefined;
+        qr?: undefined;
+        cookie?: undefined;
+        mode: string;
+        oauth: {
+            command: string;
+            callbackCommand: string;
+            clear: {
+                path: string;
+                method: string;
+            };
+        };
+        note: string;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    icon?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -1697,6 +1942,7 @@ export declare function platformOfMid(songmid?: string): {
         deeplink?: undefined;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         mode: string;
         note: string;
     };
@@ -1735,6 +1981,7 @@ export declare function platformAuthOf(name?: string): {
     mode: any;
     qr: any;
     cookie: any;
+    oauth: any;
     deeplink: boolean;
     note: any;
     anonymous: boolean;
@@ -1743,6 +1990,17 @@ export declare function platformAuthOf(name?: string): {
 export declare function platformCanQrLogin(name?: string): boolean;
 /** 这家支持粘贴 cookie 吗（`#qqm<平台>ck <cookie>`） */
 export declare function platformCanCookie(name?: string): boolean;
+/** 这家支持**浏览器授权登录**吗（`#qqm<平台>登录` 走 OAuth，而不是扫码） */
+export declare function platformCanOauthLogin(name?: string): boolean;
+/** 浏览器授权通道的元信息（命令/回调/清除），认不出回 null */
+export declare function platformOauthOf(name?: string): {
+    command: string;
+    callbackCommand: string;
+    clear: {
+        path: string;
+        method: string;
+    };
+};
 /**
  * 这家**没配凭据就用不了**吗（`needsCredential`）
  *
@@ -1834,11 +2092,12 @@ export declare function qrPlatforms(): ({
         };
         deeplink: boolean;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     prefix?: undefined;
     hidden?: undefined;
 } | {
@@ -1856,6 +2115,7 @@ export declare function qrPlatforms(): ({
         mode: string;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1887,6 +2147,7 @@ export declare function qrPlatforms(): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1916,6 +2177,7 @@ export declare function qrPlatforms(): ({
             clear?: undefined;
         };
         qr?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1952,6 +2214,7 @@ export declare function qrPlatforms(): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     hidden?: undefined;
@@ -1978,6 +2241,7 @@ export declare function qrPlatforms(): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -1989,7 +2253,6 @@ export declare function qrPlatforms(): ({
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -2003,13 +2266,14 @@ export declare function qrPlatforms(): ({
         mode: string;
         note: string;
         cookie?: undefined;
+        oauth?: undefined;
     };
     needsCredential?: undefined;
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -2041,12 +2305,13 @@ export declare function qrPlatforms(): ({
             clear?: undefined;
         };
         note: string;
+        oauth?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -2069,15 +2334,48 @@ export declare function qrPlatforms(): ({
                 method: string;
             };
         };
+        oauth?: undefined;
         note?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    color: string;
+    quality: string;
+    needsCredential: boolean;
+    auth: {
+        deeplink?: undefined;
+        qr?: undefined;
+        cookie?: undefined;
+        mode: string;
+        oauth: {
+            command: string;
+            callbackCommand: string;
+            clear: {
+                path: string;
+                method: string;
+            };
+        };
+        note: string;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    icon?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -2089,6 +2387,7 @@ export declare function qrPlatforms(): ({
         deeplink?: undefined;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         mode: string;
         note: string;
     };
@@ -2109,11 +2408,12 @@ export declare function cookiePlatforms(): ({
         };
         deeplink: boolean;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     prefix?: undefined;
     hidden?: undefined;
 } | {
@@ -2131,6 +2431,7 @@ export declare function cookiePlatforms(): ({
         mode: string;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -2162,6 +2463,7 @@ export declare function cookiePlatforms(): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -2191,6 +2493,7 @@ export declare function cookiePlatforms(): ({
             clear?: undefined;
         };
         qr?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -2227,6 +2530,7 @@ export declare function cookiePlatforms(): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     hidden?: undefined;
@@ -2253,6 +2557,7 @@ export declare function cookiePlatforms(): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -2264,7 +2569,6 @@ export declare function cookiePlatforms(): ({
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -2278,13 +2582,14 @@ export declare function cookiePlatforms(): ({
         mode: string;
         note: string;
         cookie?: undefined;
+        oauth?: undefined;
     };
     needsCredential?: undefined;
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -2316,12 +2621,13 @@ export declare function cookiePlatforms(): ({
             clear?: undefined;
         };
         note: string;
+        oauth?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -2344,15 +2650,48 @@ export declare function cookiePlatforms(): ({
                 method: string;
             };
         };
+        oauth?: undefined;
         note?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    color: string;
+    quality: string;
+    needsCredential: boolean;
+    auth: {
+        deeplink?: undefined;
+        qr?: undefined;
+        cookie?: undefined;
+        mode: string;
+        oauth: {
+            command: string;
+            callbackCommand: string;
+            clear: {
+                path: string;
+                method: string;
+            };
+        };
+        note: string;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    icon?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -2364,6 +2703,7 @@ export declare function cookiePlatforms(): ({
         deeplink?: undefined;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         mode: string;
         note: string;
     };
@@ -2405,11 +2745,12 @@ declare const _default: {
             };
             deeplink: boolean;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         prefix?: undefined;
         hidden?: undefined;
     } | {
@@ -2427,6 +2768,7 @@ declare const _default: {
             mode: string;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -2458,6 +2800,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -2487,6 +2830,7 @@ declare const _default: {
                 clear?: undefined;
             };
             qr?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -2523,6 +2867,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         hidden?: undefined;
@@ -2549,6 +2894,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -2560,7 +2906,6 @@ declare const _default: {
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -2574,13 +2919,14 @@ declare const _default: {
             mode: string;
             note: string;
             cookie?: undefined;
+            oauth?: undefined;
         };
         needsCredential?: undefined;
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -2612,12 +2958,13 @@ declare const _default: {
                 clear?: undefined;
             };
             note: string;
+            oauth?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -2640,15 +2987,48 @@ declare const _default: {
                     method: string;
                 };
             };
+            oauth?: undefined;
             note?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        color: string;
+        quality: string;
+        needsCredential: boolean;
+        auth: {
+            deeplink?: undefined;
+            qr?: undefined;
+            cookie?: undefined;
+            mode: string;
+            oauth: {
+                command: string;
+                callbackCommand: string;
+                clear: {
+                    path: string;
+                    method: string;
+                };
+            };
+            note: string;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        icon?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -2660,6 +3040,7 @@ declare const _default: {
             deeplink?: undefined;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             mode: string;
             note: string;
         };
@@ -2680,11 +3061,12 @@ declare const _default: {
                 };
                 deeplink: boolean;
                 cookie?: undefined;
+                oauth?: undefined;
                 note?: undefined;
             };
-            qualities?: undefined;
             short?: undefined;
             needsCredential?: undefined;
+            qualities?: undefined;
             prefix?: undefined;
             hidden?: undefined;
         } | {
@@ -2702,6 +3084,7 @@ declare const _default: {
                 mode: string;
                 qr?: undefined;
                 cookie?: undefined;
+                oauth?: undefined;
                 note?: undefined;
             };
             qualities: {
@@ -2733,6 +3116,7 @@ declare const _default: {
                     field?: undefined;
                     clear?: undefined;
                 };
+                oauth?: undefined;
                 note?: undefined;
             };
             qualities: {
@@ -2762,6 +3146,7 @@ declare const _default: {
                     clear?: undefined;
                 };
                 qr?: undefined;
+                oauth?: undefined;
                 note?: undefined;
             };
             qualities: {
@@ -2798,6 +3183,7 @@ declare const _default: {
                     field?: undefined;
                     clear?: undefined;
                 };
+                oauth?: undefined;
                 note?: undefined;
             };
             hidden?: undefined;
@@ -2824,6 +3210,7 @@ declare const _default: {
                     field?: undefined;
                     clear?: undefined;
                 };
+                oauth?: undefined;
                 note?: undefined;
             };
             qualities: {
@@ -2835,7 +3222,6 @@ declare const _default: {
         } | {
             own?: undefined;
             icon?: undefined;
-            qualities?: undefined;
             id: string;
             prefix: string;
             label: string;
@@ -2849,13 +3235,14 @@ declare const _default: {
                 mode: string;
                 note: string;
                 cookie?: undefined;
+                oauth?: undefined;
             };
             needsCredential?: undefined;
+            qualities?: undefined;
             hidden?: undefined;
         } | {
             own?: undefined;
             icon?: undefined;
-            qualities?: undefined;
             id: string;
             prefix: string;
             label: string;
@@ -2887,12 +3274,13 @@ declare const _default: {
                     clear?: undefined;
                 };
                 note: string;
+                oauth?: undefined;
             };
+            qualities?: undefined;
             hidden?: undefined;
         } | {
             own?: undefined;
             icon?: undefined;
-            qualities?: undefined;
             id: string;
             prefix: string;
             label: string;
@@ -2915,15 +3303,48 @@ declare const _default: {
                         method: string;
                     };
                 };
+                oauth?: undefined;
                 note?: undefined;
             };
+            qualities?: undefined;
             hidden?: undefined;
         } | {
             own?: undefined;
             icon?: undefined;
-            qualities?: undefined;
+            id: string;
+            prefix: string;
+            label: string;
+            aliases: string[];
+            short: string;
+            color: string;
+            quality: string;
+            needsCredential: boolean;
+            auth: {
+                deeplink?: undefined;
+                qr?: undefined;
+                cookie?: undefined;
+                mode: string;
+                oauth: {
+                    command: string;
+                    callbackCommand: string;
+                    clear: {
+                        path: string;
+                        method: string;
+                    };
+                };
+                note: string;
+            };
+            qualities: {
+                value: string;
+                label: string;
+            }[];
+            hidden?: undefined;
+        } | {
+            own?: undefined;
+            icon?: undefined;
             short?: undefined;
             needsCredential?: undefined;
+            qualities?: undefined;
             id: string;
             prefix: string;
             label: string;
@@ -2935,6 +3356,7 @@ declare const _default: {
                 deeplink?: undefined;
                 qr?: undefined;
                 cookie?: undefined;
+                oauth?: undefined;
                 mode: string;
                 note: string;
             };
@@ -2955,11 +3377,12 @@ declare const _default: {
             };
             deeplink: boolean;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         prefix?: undefined;
         hidden?: undefined;
     } | {
@@ -2977,6 +3400,7 @@ declare const _default: {
             mode: string;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -3008,6 +3432,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -3037,6 +3462,7 @@ declare const _default: {
                 clear?: undefined;
             };
             qr?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -3073,6 +3499,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         hidden?: undefined;
@@ -3099,6 +3526,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -3110,7 +3538,6 @@ declare const _default: {
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -3124,13 +3551,14 @@ declare const _default: {
             mode: string;
             note: string;
             cookie?: undefined;
+            oauth?: undefined;
         };
         needsCredential?: undefined;
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -3162,12 +3590,13 @@ declare const _default: {
                 clear?: undefined;
             };
             note: string;
+            oauth?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -3190,15 +3619,48 @@ declare const _default: {
                     method: string;
                 };
             };
+            oauth?: undefined;
             note?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        color: string;
+        quality: string;
+        needsCredential: boolean;
+        auth: {
+            deeplink?: undefined;
+            qr?: undefined;
+            cookie?: undefined;
+            mode: string;
+            oauth: {
+                command: string;
+                callbackCommand: string;
+                clear: {
+                    path: string;
+                    method: string;
+                };
+            };
+            note: string;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        icon?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -3210,6 +3672,7 @@ declare const _default: {
             deeplink?: undefined;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             mode: string;
             note: string;
         };
@@ -3229,11 +3692,12 @@ declare const _default: {
             };
             deeplink: boolean;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         prefix?: undefined;
         hidden?: undefined;
     } | {
@@ -3251,6 +3715,7 @@ declare const _default: {
             mode: string;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -3282,6 +3747,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -3311,6 +3777,7 @@ declare const _default: {
                 clear?: undefined;
             };
             qr?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -3347,6 +3814,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         hidden?: undefined;
@@ -3373,6 +3841,7 @@ declare const _default: {
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -3384,7 +3853,6 @@ declare const _default: {
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -3398,13 +3866,14 @@ declare const _default: {
             mode: string;
             note: string;
             cookie?: undefined;
+            oauth?: undefined;
         };
         needsCredential?: undefined;
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -3436,12 +3905,13 @@ declare const _default: {
                 clear?: undefined;
             };
             note: string;
+            oauth?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -3464,15 +3934,48 @@ declare const _default: {
                     method: string;
                 };
             };
+            oauth?: undefined;
             note?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        color: string;
+        quality: string;
+        needsCredential: boolean;
+        auth: {
+            deeplink?: undefined;
+            qr?: undefined;
+            cookie?: undefined;
+            mode: string;
+            oauth: {
+                command: string;
+                callbackCommand: string;
+                clear: {
+                    path: string;
+                    method: string;
+                };
+            };
+            note: string;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        icon?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -3484,6 +3987,7 @@ declare const _default: {
             deeplink?: undefined;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             mode: string;
             note: string;
         };

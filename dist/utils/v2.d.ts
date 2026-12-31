@@ -72,11 +72,12 @@ export declare function enabledPlatforms(cfg: any): ({
         };
         deeplink: boolean;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
-    qualities?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     prefix?: undefined;
     hidden?: undefined;
 } | {
@@ -94,6 +95,7 @@ export declare function enabledPlatforms(cfg: any): ({
         mode: string;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -125,6 +127,7 @@ export declare function enabledPlatforms(cfg: any): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -154,6 +157,7 @@ export declare function enabledPlatforms(cfg: any): ({
             clear?: undefined;
         };
         qr?: undefined;
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -190,6 +194,7 @@ export declare function enabledPlatforms(cfg: any): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     hidden?: undefined;
@@ -216,6 +221,7 @@ export declare function enabledPlatforms(cfg: any): ({
             field?: undefined;
             clear?: undefined;
         };
+        oauth?: undefined;
         note?: undefined;
     };
     qualities: {
@@ -227,7 +233,6 @@ export declare function enabledPlatforms(cfg: any): ({
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -241,13 +246,14 @@ export declare function enabledPlatforms(cfg: any): ({
         mode: string;
         note: string;
         cookie?: undefined;
+        oauth?: undefined;
     };
     needsCredential?: undefined;
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -268,12 +274,13 @@ export declare function enabledPlatforms(cfg: any): ({
             clear?: undefined;
         };
         note: string;
+        oauth?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -296,15 +303,48 @@ export declare function enabledPlatforms(cfg: any): ({
                 method: string;
             };
         };
+        oauth?: undefined;
         note?: undefined;
     };
+    qualities?: undefined;
     hidden?: undefined;
 } | {
     own?: undefined;
     icon?: undefined;
-    qualities?: undefined;
+    id: string;
+    prefix: string;
+    label: string;
+    aliases: string[];
+    short: string;
+    color: string;
+    quality: string;
+    needsCredential: boolean;
+    auth: {
+        deeplink?: undefined;
+        qr?: undefined;
+        cookie?: undefined;
+        mode: string;
+        oauth: {
+            command: string;
+            callbackCommand: string;
+            clear: {
+                path: string;
+                method: string;
+            };
+        };
+        note: string;
+    };
+    qualities: {
+        value: string;
+        label: string;
+    }[];
+    hidden?: undefined;
+} | {
+    own?: undefined;
+    icon?: undefined;
     short?: undefined;
     needsCredential?: undefined;
+    qualities?: undefined;
     id: string;
     prefix: string;
     label: string;
@@ -316,6 +356,7 @@ export declare function enabledPlatforms(cfg: any): ({
         deeplink?: undefined;
         qr?: undefined;
         cookie?: undefined;
+        oauth?: undefined;
         mode: string;
         note: string;
     };

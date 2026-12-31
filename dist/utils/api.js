@@ -411,7 +411,7 @@ export async function listAccounts() {
  * 返回值里**没有凭据内容**，只有"配没配、从哪来、能不能扫码"。
  */
 export async function platformsStatus(userKey = '') {
-    const body = await request('/platforms', { appleStatus: 1 }, 'get', userKey);
+    const body = await request('/platforms', { appleStatus: 1, spotifyStatus: 1 }, 'get', userKey);
     return body?.data || { list: [], counts: {} };
 }
 export async function searchSongs(keyword, { pageNo = 1, pageSize = 10, userKey = '', fill = false, fillLimit = 5, fillSources = null, local = true } = {}) {

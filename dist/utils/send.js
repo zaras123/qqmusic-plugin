@@ -636,6 +636,42 @@ export function getTempDir() {
     const norm = rel.replace(/^[\\/]*temp[\\/]/i, '') || 'qqmusic-plugin';
     return path.join(tempPath, norm);
 }
+/**
+ * 定时清理崩溃/重启留下的媒体文件；正常发送成功后的文件走 0 秒清理。
+ * 只碰本插件专属目录，不扫 Karin 宿主的 temp 根目录。
+ */
+export function cleanupTempDirs({ maxAgeSec = 600 } = {}) {
+    const dirs = [
+        getTempDir(),
+        path.join(tempPath, 'qqmusic-video'),
+    ];
+    const cutoff = Date.now() - Math.max(0, Number(maxAgeSec) || 0) * 1000;
+    let removed = 0;
+    const walk = (dir) => {
+        let entries;
+        try {
+            entries = fs.readdirSync(dir, { withFileTypes: true });
+        }
+        catch {
+            return;
+        }
+        for (const entry of entries) {
+            const file = path.join(dir, entry.name);
+            try {
+                if (!entry.isFile() || fs.statSync(file).mtimeMs > cutoff)
+                    continue;
+                fs.unlinkSync(file);
+                removed++;
+            }
+            catch {
+                /* Windows 文件占用 / 权限问题时等下一轮 */
+            }
+        }
+    };
+    for (const dir of dirs)
+        walk(dir);
+    return removed;
+}
 export function formatSize(bytes) {
     const n = Number(bytes);
     if (!n || n < 0)
@@ -1524,7 +1560,8 @@ export async function deliverSong(e, song, play, options = {}) {
             logWarn('官方同曲已发送；本地文件正常或缺少曲库写权限，保留原文件');
     }
     const keep = Number(cfg.keepFileSec);
-    const delay = Number.isFinite(keep) ? Math.max(0, keep) * 1000 : 60_000;
+    const delivered = voiceDelivered || fileDelivered;
+    const delay = delivered ? 0 : Number.isFinite(keep) ? Math.max(0, keep) * 1000 : 60_000;
     for (const p of cleanupPaths) {
         if (!p)
             continue;

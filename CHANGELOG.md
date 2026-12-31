@@ -2,6 +2,10 @@
 
 这里只记录本框架分支的近期改动，不复制其他框架的历史。
 
+## v2.2.37
+
+- 新增 Spotify 音源（账号协议 sidecar）：`#qqmSpotify登录`（浏览器 OAuth 授权，发链接+二维码；支持 Google/Facebook 账号、长期免登）、`#qqmSpotify回调 <链接>`（手机扫码后交回地址栏完整链接）、`#qqmSpotify清ck`、`#qqmSpotify状态`、`#qqmSpotify点歌`、`#qqmSpotify音质`；`primaryProvider`/`enabledSources` 支持 `spotify`（`sp` 别名）。Premium 按曲目能拿多高取多高（24-bit FLAC 优先 → 16-bit FLAC → 320K OGG → 160K），免费最高 160K OGG。需要 API 侧配置 `SPOTIFY_DL_URL`（`tools/spotify-dl`）。
+
 ## v2.2.36
 
 - 点歌媒体临时文件在发送成功后立即清理，不再默认等 60 秒；失败文件仍按 `keepFileSec` 延迟删除。

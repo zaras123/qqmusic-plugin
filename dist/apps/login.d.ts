@@ -35,6 +35,16 @@ export declare class qqmusicLogin extends qqmusicLogin_base {
      *
      * 未解锁（？？？关着）时静默放行：1.9 里没有这条命令。
      */
+    /**
+     * Spotify 浏览器 OAuth 授权登录（`#qqmSpotify登录`）
+     *
+     * POST /spotify/oauth/start 拿授权链接+二维码 → 私聊发链接/图 →
+     * 轮询 GET /spotify/oauth/status（2s 一次，最长 5 分钟）→ 成功/失败回执。
+     * 手机扫码后回调打不到本机时，用户把地址栏完整链接发 `#qqmSpotify回调 <链接>` 完成。
+     */
+    platformOauthLogin(e: any): Promise<boolean>;
+    /** Spotify 手机扫码后的回调：`#qqmSpotify回调 <完整链接|code>` */
+    platformOauthComplete(e: any): Promise<boolean>;
     platformSetCookie(e: any): Promise<boolean>;
     /** 2.0：清掉**自己那份**凭据（`#qqm网易清ck`）—— 共享那份与别人的都不动 */
     platformClearCookie(e: any): Promise<boolean>;

@@ -284,6 +284,36 @@ export const PLATFORMS = Object.freeze([
     },
   },
   {
+    // Spotify：账号协议音源（API 侧 sidecar）。凭据走**浏览器 OAuth 授权**（PKCE）：
+    //   `#qqmSpotify登录` 发起授权（发链接+二维码，私聊），`#qqmSpotify回调 <链接>` 完成手机扫码后的授权。
+    //   Premium 按曲目能拿多高取多高：24-bit FLAC 优先 → 16-bit FLAC → 320K OGG → 160K；免费最高 160K OGG。
+    id: 'spotify',
+    prefix: 'sp_',
+    label: 'Spotify',
+    aliases: ['spotify', 'spot', 'sp'],
+    short: 'sp',
+    color: '#1db954',
+    quality: '160k',
+    needsCredential: true,
+    auth: {
+      mode: 'oauth',
+      oauth: {
+        command: '#qqmSpotify登录',
+        callbackCommand: '#qqmSpotify回调 <完整链接>',
+        clear: { path: '/spotify/account', method: 'delete' },
+      },
+      note: '浏览器授权（支持 Google/Facebook 账号，长期免登）',
+    },
+    qualities: [
+      { value: 'auto', label: '自动（Premium 最高无损）' },
+      { value: 'hires', label: 'FLAC 24-bit（有则优先，要 Premium）' },
+      { value: 'flac', label: 'FLAC 无损（要 Premium）' },
+      { value: '320', label: '320K OGG（要 Premium）' },
+      { value: '160', label: '160K OGG（免费账号最高档）' },
+      { value: '96', label: '96K OGG' },
+    ],
+  },
+  {
     // 印度/宝莱坞强，中文基本没有 —— 默认不在帮助里露脸，但 `#qqmjiosaavn点歌` 仍可用
     id: 'jiosaavn',
     prefix: 'js_',
@@ -416,6 +446,7 @@ export function platformAuthOf(name = '') {
     mode: a.mode || 'none',
     qr: a.qr || null,
     cookie: a.cookie || null,
+    oauth: a.oauth || null,
     deeplink: a.deeplink === true,
     note: a.note || '',
     anonymous: (a.mode || 'none') === 'none',
@@ -430,6 +461,23 @@ export function platformCanQrLogin(name = '') {
 /** 这家支持粘贴 cookie 吗（`#qqm<平台>ck <cookie>`） */
 export function platformCanCookie(name = '') {
   return Boolean(platformOf(name)?.auth?.cookie)
+}
+
+/** 这家支持**浏览器授权登录**吗（`#qqm<平台>登录` 走 OAuth，而不是扫码） */
+export function platformCanOauthLogin(name = '') {
+  return platformOf(name)?.auth?.mode === 'oauth'
+}
+
+/** 浏览器授权通道的元信息（命令/回调/清除），认不出回 null */
+export function platformOauthOf(name = '') {
+  const p = platformOf(name)
+  const o = p?.auth?.oauth
+  if (!p || !o) return null
+  return {
+    command: o.command || `#qqm${platformShort(p.id)}登录`,
+    callbackCommand: o.callbackCommand || `#qqm${platformShort(p.id)}回调 <链接>`,
+    clear: o.clear || { path: `/${p.id}/account`, method: 'delete' },
+  }
 }
 
 /**
@@ -462,6 +510,7 @@ export function platformAuthTag(name = '') {
   const id = platformOf(name)?.id
   if (!id) return { tag: '', tone: 'none', toneColor: '#8a8a8e' }
   if (platformCanQrLogin(id)) return { tag: '可扫码', tone: 'qr', toneColor: '#31c27c' }
+  if (platformCanOauthLogin(id)) return { tag: '授权登录', tone: 'oauth', toneColor: '#1db954' }
   const ck = platformCookieOf(id)
   if (ck) return { tag: ck.file ? '仅粘贴文件' : '仅粘贴', tone: 'cookie', toneColor: '#e6a23c' }
   return { tag: '免凭据', tone: 'none', toneColor: '#8a8a8e' }

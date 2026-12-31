@@ -22,11 +22,12 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             };
             deeplink: boolean;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         prefix?: undefined;
         hidden?: undefined;
     } | {
@@ -44,6 +45,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             mode: string;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -75,6 +77,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -104,6 +107,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 clear?: undefined;
             };
             qr?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -140,6 +144,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         hidden?: undefined;
@@ -166,6 +171,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -177,7 +183,6 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -191,13 +196,14 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             mode: string;
             note: string;
             cookie?: undefined;
+            oauth?: undefined;
         };
         needsCredential?: undefined;
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -218,12 +224,13 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 clear?: undefined;
             };
             note: string;
+            oauth?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -246,15 +253,48 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                     method: string;
                 };
             };
+            oauth?: undefined;
             note?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        color: string;
+        quality: string;
+        needsCredential: boolean;
+        auth: {
+            deeplink?: undefined;
+            qr?: undefined;
+            cookie?: undefined;
+            mode: string;
+            oauth: {
+                command: string;
+                callbackCommand: string;
+                clear: {
+                    path: string;
+                    method: string;
+                };
+            };
+            note: string;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        icon?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -266,6 +306,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             deeplink?: undefined;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             mode: string;
             note: string;
         };
@@ -290,11 +331,12 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             };
             deeplink: boolean;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
-        qualities?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         prefix?: undefined;
         hidden?: undefined;
     } | {
@@ -312,6 +354,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             mode: string;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -343,6 +386,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -372,6 +416,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 clear?: undefined;
             };
             qr?: undefined;
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -408,6 +453,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         hidden?: undefined;
@@ -434,6 +480,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 field?: undefined;
                 clear?: undefined;
             };
+            oauth?: undefined;
             note?: undefined;
         };
         qualities: {
@@ -445,7 +492,6 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -459,13 +505,14 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             mode: string;
             note: string;
             cookie?: undefined;
+            oauth?: undefined;
         };
         needsCredential?: undefined;
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -486,12 +533,13 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                 clear?: undefined;
             };
             note: string;
+            oauth?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -514,15 +562,48 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
                     method: string;
                 };
             };
+            oauth?: undefined;
             note?: undefined;
         };
+        qualities?: undefined;
         hidden?: undefined;
     } | {
         own?: undefined;
         icon?: undefined;
-        qualities?: undefined;
+        id: string;
+        prefix: string;
+        label: string;
+        aliases: string[];
+        short: string;
+        color: string;
+        quality: string;
+        needsCredential: boolean;
+        auth: {
+            deeplink?: undefined;
+            qr?: undefined;
+            cookie?: undefined;
+            mode: string;
+            oauth: {
+                command: string;
+                callbackCommand: string;
+                clear: {
+                    path: string;
+                    method: string;
+                };
+            };
+            note: string;
+        };
+        qualities: {
+            value: string;
+            label: string;
+        }[];
+        hidden?: undefined;
+    } | {
+        own?: undefined;
+        icon?: undefined;
         short?: undefined;
         needsCredential?: undefined;
+        qualities?: undefined;
         id: string;
         prefix: string;
         label: string;
@@ -534,6 +615,7 @@ export declare function currentSourceOf(e: any, cfg: any): Promise<{
             deeplink?: undefined;
             qr?: undefined;
             cookie?: undefined;
+            oauth?: undefined;
             mode: string;
             note: string;
         };
@@ -551,8 +633,8 @@ export declare function switchProvider(e: any, cfg: any, provider: string, confi
     }>;
     can_switch: boolean;
     changed?: undefined;
-    message?: undefined;
     code?: undefined;
+    message?: undefined;
 } | {
     available?: undefined;
     can_switch?: undefined;

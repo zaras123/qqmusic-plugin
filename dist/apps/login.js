@@ -76,6 +76,8 @@ const QR_POLL_MAX_MS = 20000; // 上限跟着 API 的退避上限（已从 60s �
  * 规则里的那条 `reg`（下面的 Rule 定义）与这里**共用同一个实例**，免得两处各编一份。
  */
 const RE_PLATFORM_QR_LOGIN = new RegExp(`^#?(?:qq|QQ)m\\s*(?:(${platformAliasPattern()}))\\s*(?:登录|登陆)$`, 'i');
+/** Spotify 手机扫码后的回调：`#qqmSpotify回调 <完整链接|code>`（授权链接里含 ?code=） */
+const RE_SPOTIFY_OAUTH_COMPLETE = /^#?(?:qq|QQ)m\s*(?:spotify|spot|sp)\s*(?:回调|oauth)\s*([\s\S]+)$/i;
 /**
  * 汽水「车机授权」扫码（抖音 OAuth + 票证自动续期，API `/qishui/car/login/*`）
  * 与 PC Cookie 的 `#qqm汽水登录` 并存：车机票证用于全库搜索、我的喜欢/最近播放、喜欢写操作与歌单管理；
@@ -291,6 +293,11 @@ export class qqmusicLogin extends (await loadPluginBase()) {
                     authFailMsg: '扫码登录仅限主人操作；成员可私聊发送 #qqm<平台>ck <cookie> 配置自己的账号',
                 },
                 {
+                    // Spotify 手机扫码后把地址栏完整链接发回来完成授权（私聊，按人存）
+                    reg: RE_SPOTIFY_OAUTH_COMPLETE,
+                    fnc: 'platformOauthComplete',
+                },
+                {
                     /**
                      * 2.0：**粘贴 cookie**（扫码之外唯一的凭据通道）
                      *
@@ -426,6 +433,8 @@ export class qqmusicLogin extends (await loadPluginBase()) {
             }
             return true;
         }
+        if (p.id === 'spotify')
+            return this.platformOauthLogin(e);
         if (!qr || !spec) {
             const ck = platformCookieOf(p.id);
             await e.reply([
@@ -697,6 +706,146 @@ export class qqmusicLogin extends (await loadPluginBase()) {
      *
      * 未解锁（？？？关着）时静默放行：1.9 里没有这条命令。
      */
+    /**
+     * Spotify 浏览器 OAuth 授权登录（`#qqmSpotify登录`）
+     *
+     * POST /spotify/oauth/start 拿授权链接+二维码 → 私聊发链接/图 →
+     * 轮询 GET /spotify/oauth/status（2s 一次，最长 5 分钟）→ 成功/失败回执。
+     * 手机扫码后回调打不到本机时，用户把地址栏完整链接发 `#qqmSpotify回调 <链接>` 完成。
+     */
+    async platformOauthLogin(e) {
+        const cfg = Config.getConfig('qqmusic') || {};
+        if (!cfg.enable)
+            return false;
+        const p = platformOf('spotify');
+        if (!p)
+            return false;
+        if (e.isGroup || e.group_id) {
+            await e.reply('请私聊 #qqmSpotify登录，切勿在群里发送凭据。');
+            return true;
+        }
+        if (!platformEnabled(cfg, p.id)) {
+            await e.reply('Spotify 音源已被停用，可在 Karin WebUI「音源平台」里重新开启');
+            return true;
+        }
+        const userKey = String(e.user_id || '');
+        this.stopPoll(userKey);
+        const task = { stopped: false, timer: null };
+        activeLogins.set(userKey, task);
+        const startedAt = Date.now();
+        let data;
+        try {
+            const body = await request('/spotify/oauth/start', {}, 'post', userKey);
+            if (task.stopped)
+                return true;
+            data = body?.data || body || {};
+        }
+        catch (err) {
+            if (task.stopped)
+                return true;
+            activeLogins.delete(userKey);
+            await e.reply(`发起 Spotify 授权失败：${err.message}${err.tip ? '\n' + err.tip : ''}`);
+            return true;
+        }
+        const url = String(data.url || '');
+        const qr = String(data.qr || '');
+        if (!url) {
+            activeLogins.delete(userKey);
+            await e.reply('发起 Spotify 授权失败：上游没有返回授权链接');
+            return true;
+        }
+        const minutes = Math.max(1, Math.ceil((Number(data.expiresIn) || 600) / 60));
+        if (qr && qr.includes('base64,')) {
+            try {
+                const base64 = qr.replace(/^data:image\/\w+;base64,/, '');
+                const file = await saveQrImage(base64);
+                await sendImage(e, file);
+            }
+            catch {
+                /* 二维码只是便利，失败不影响链接 */
+            }
+        }
+        if (task.stopped)
+            return true;
+        await e.reply([
+            `Spotify 授权登录（${minutes} 分钟内有效）`,
+            '① 推荐：在跑 API/sidecar 的电脑浏览器打开下面链接登录（支持 Google/Facebook 账号）：',
+            url,
+            '② 手机扫码也行；手机登录后回调打不到本机，请把手机地址栏完整链接（含 ?code=）发我：',
+            '#qqmSpotify回调 <完整链接>',
+            '授权成功后长期免登（自动保存可复用凭据 + refresh_token 续期）',
+        ].join('\n'));
+        if (task.stopped)
+            return true;
+        const deadline = startedAt + Math.min(300000, (Number(data.expiresIn) || 300) * 1000);
+        try {
+            while (!task.stopped && Date.now() < deadline) {
+                await sleep(2000);
+                if (task.stopped || Date.now() >= deadline)
+                    break;
+                let st;
+                try {
+                    const body = await request('/spotify/oauth/status', {}, 'get', userKey);
+                    st = body?.data || body || {};
+                }
+                catch {
+                    continue;
+                }
+                const state = String(st.state || '').toLowerCase();
+                if (state === 'success') {
+                    const who = String(st.username || '');
+                    const quality = String(st.quality || '');
+                    const premium = st.premium === true;
+                    await e.reply(`Spotify 授权成功${who ? `（${who}）` : ''}：${premium ? `Premium，按曲目能拿多高取多高（${quality || 'flac'}）。` : `免费账号，最高 ${quality || '160k'} OGG。`}\n之后长期免登，token 过期会自动续期。`);
+                    return true;
+                }
+                if (['error', 'expired', 'cancelled'].includes(state)) {
+                    await e.reply(`Spotify 授权未完成${st.error ? `：${st.error}` : ''}；可重新发 #qqmSpotify登录。`);
+                    return true;
+                }
+            }
+            if (!task.stopped)
+                await e.reply('Spotify 授权等待超时，可重新发 #qqmSpotify登录 获取新链接。');
+            return true;
+        }
+        finally {
+            if (activeLogins.get(userKey) === task)
+                activeLogins.delete(userKey);
+        }
+    }
+    /** Spotify 手机扫码后的回调：`#qqmSpotify回调 <完整链接|code>` */
+    async platformOauthComplete(e) {
+        const cfg = Config.getConfig('qqmusic') || {};
+        if (!cfg.enable)
+            return false;
+        const m = String(e.msg || '').trim().match(RE_SPOTIFY_OAUTH_COMPLETE);
+        if (!m)
+            return false;
+        if (e.isGroup || e.group_id) {
+            await e.reply('请私聊 #qqmSpotify回调 <完整链接>，切勿在群里发送凭据。');
+            return true;
+        }
+        const value = String(m[1] || '').trim();
+        if (!value) {
+            await e.reply('用法：#qqmSpotify回调 <手机授权后地址栏的完整链接 或 code>');
+            return true;
+        }
+        const userKey = String(e.user_id || '');
+        const payload = value.startsWith('http') || value.includes('code=') ? { url: value } : { code: value };
+        try {
+            const body = await request('/spotify/oauth/complete', payload, 'post', userKey);
+            const d = body?.data || body || {};
+            this.stopPoll(userKey);
+            const who = String(d.username || '');
+            const quality = String(d.quality || '');
+            const premium = d.premium === true;
+            await e.reply(`Spotify 授权成功${who ? `（${who}）` : ''}：${premium ? `Premium，按曲目能拿多高取多高（${quality || 'flac'}）。` : `免费账号，最高 ${quality || '160k'} OGG。`}\n之后长期免登，token 过期会自动续期。`);
+        }
+        catch (err) {
+            await e.reply(`Spotify 授权未完成：${err.message}${err.tip ? '\n' + err.tip : ''}`);
+        }
+        return true;
+    }
     async platformSetCookie(e) {
         const cfg = Config.getConfig('qqmusic') || {};
         if (!cfg.enable)
@@ -778,6 +927,29 @@ export class qqmusicLogin extends (await loadPluginBase()) {
         const p = platformOf(plat);
         if (!p)
             return false;
+        if (p.id === 'spotify') {
+            if (e.isGroup || e.group_id) {
+                await e.reply('凭据按人存，清也是在私聊里清 —— 请私聊我发：#qqmSpotify清ck');
+                return true;
+            }
+            const userKey = String(e.user_id || '');
+            this.stopPoll(userKey);
+            try {
+                await request('/spotify/oauth/cancel', {}, 'post', userKey);
+            }
+            catch {
+                /* 取消等待中的授权失败不影响清除 */
+            }
+            try {
+                const body = await request('/spotify/account', {}, 'delete', userKey);
+                const d = body?.data || body || {};
+                await e.reply(d.note ? `✅ ${d.note}` : '✅ 已撤销你自己的 Spotify 账号绑定（含授权凭据）。');
+            }
+            catch (err) {
+                await e.reply(`撤销 Spotify 绑定失败：${err.message}`);
+            }
+            return true;
+        }
         const ck = platformCookieOf(p.id);
         if (!ck) {
             await e.reply(`${p.label} 没有可清的凭据：${platformAuthOf(p.id).note || '它不需要账号（匿名音源）'}`);

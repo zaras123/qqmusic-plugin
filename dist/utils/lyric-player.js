@@ -1,4 +1,5 @@
 import { lyric } from './api.js';
+import fs from 'node:fs';
 import { renderCard } from './render.js';
 import { logInfo, logWarn } from './log.js';
 import { cardOutputModeOf } from './theme.js';
@@ -8,6 +9,19 @@ const META = /\[(?:ar|al|ti|by|qq|source|from|provider|url|offset|length|re|ve|v
 const WATERMARK = /^(?:QQ音乐|网易云音乐|酷狗音乐|酷我音乐|汽水音乐|LRCLib|歌词由[^\n]{0,40}提供)$/i;
 const WIDTHS = [920, 1120, 1440];
 const TWO_COLUMN_LIMIT = 88;
+/** 视频卡发出后立刻释放 MP4；失败留给周期清理兜底 */
+function cleanupSentCardMedia(segment) {
+    const file = segment?.file;
+    if (typeof file !== 'string' || !file)
+        return;
+    try {
+        if (fs.existsSync(file))
+            fs.unlinkSync(file);
+    }
+    catch {
+        /* Windows 占用时等定时清理 */
+    }
+}
 function decodeEntities(raw) {
     const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', hellip: '…', mdash: '—', ndash: '–', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”' };
     return raw.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, key) => {
@@ -382,7 +396,9 @@ export async function sendLyricPlayer(e, song, cfg, { sendGate = null } = {}) {
                 if (image) {
                     if (sendGate)
                         await sendGate;
-                    await e.reply(image);
+                    const sent = await e.reply(image);
+                    if (sent !== false)
+                        cleanupSentCardMedia(image);
                     lap('send');
                 }
             }

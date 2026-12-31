@@ -82,6 +82,13 @@ export declare function downloadAudio(url: any, saveDir: any, filename?: string,
 /** 同一 vkey 在不同 QQ 音乐 CDN 域名间尝试 */
 export declare function buildDownloadCandidates(url: any): any[];
 export declare function getTempDir(): string;
+/**
+ * 定时清理崩溃/重启留下的媒体文件；正常发送成功后的文件走 0 秒清理。
+ * 只碰本插件专属目录，不扫 Karin 宿主的 temp 根目录。
+ */
+export declare function cleanupTempDirs({ maxAgeSec }?: {
+    maxAgeSec?: number;
+}): number;
 export declare function formatSize(bytes: any): string;
 /**
  * 规整曲名/歌手：去掉括号备注、非法路径字符、压缩空白

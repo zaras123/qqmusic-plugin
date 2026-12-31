@@ -7,9 +7,10 @@ export function songQuality(cfg, song) {
     return id && id !== 'qq' ? platformQualityPref(cfg, id) : cfg.quality || 'flac';
 }
 const aliases = {
-    '自动': ['auto'], '最高': ['auto'], '标准': ['128', 'standard'], '极高': ['320', 'exhigh'],
-    '128': ['standard'], '320': ['exhigh'], '无损': ['flac', 'lossless'],
-    flac: ['lossless'], lossless: ['flac'], '杜比': ['dolby'], '母带': ['master'],
+    '自动': ['auto'], '最高': ['auto'], '标准': ['128', 'standard', '96'],
+    '较高': ['160', 'm4a'], '极高': ['320', 'exhigh'],
+    '128': ['standard'], '160': ['160'], '320': ['exhigh'], '无损': ['flac', 'lossless'],
+    flac: ['lossless'], lossless: ['flac'], '杜比': ['dolby'], '母带': ['master', 'hires'],
 };
 export function qualityView(cfg, id, loggedIn, options = []) {
     const qq = id === 'qq';

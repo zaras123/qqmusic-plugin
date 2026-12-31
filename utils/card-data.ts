@@ -15,8 +15,10 @@ import {
   platformIdOf,
   platformQualities,
   platformCanQrLogin,
+  platformCanOauthLogin,
   platformQrOf,
   platformCookieOf,
+  platformOauthOf,
   platformNeedsCredential,
 } from './platforms.js'
 import { maskApiBase, apiHintFor } from './privacy.js'
@@ -322,7 +324,7 @@ export function buildPosterCardData({
  */
 function nextActionOf(name, ready) {
   if (ready) return ''
-  return platformQrOf(name)?.command || platformCookieOf(name)?.command || ''
+  return platformQrOf(name)?.command || platformOauthOf(name)?.command || platformCookieOf(name)?.command || ''
 }
 
 /**
@@ -335,6 +337,7 @@ function platformStatusRow(p, cfg) {
   const color = known ? platformColor(p.name) : p.name === 'qq' ? '#31c27c' : '#8a8a8e'
   const anonymous = p.kind === 'anonymous'
   const apple = p.kind === 'apple'
+  const spotify = p.kind === 'spotify'
   /**
    * "配了更强"的那一类（B站）：**不配也能用**，所以 ready 为真、状态词是"免登录可用"。
    *
@@ -348,10 +351,10 @@ function platformStatusRow(p, cfg) {
   // 而注册表里它明明是 needsCredential（没配就用不了），以注册表为准 —— 宁可显示得保守，
   // 也别把一个真需要凭据的音源画成"免登录可用"
   const optionalCred = p.kind === 'credential' && p.optional === true && !platformNeedsCredential(p.name)
-  const ready = anonymous ? true : apple ? Boolean(p.loggedIn) : optionalCred ? true : Boolean(p.loggedIn)
+  const ready = anonymous ? true : (apple || spotify) ? Boolean(p.loggedIn) : optionalCred ? true : Boolean(p.loggedIn)
   const stateText = anonymous
     ? '匿名可用'
-    : apple
+    : (apple || spotify)
       ? (p.stateText || (p.loggedIn ? '已登录' : p.configured ? '待校验' : '未部署'))
       : p.loggedIn
         ? '已登录'
@@ -371,7 +374,7 @@ function platformStatusRow(p, cfg) {
     label: p.label || p.name,
     short,
     color,
-    kindText: { account: '账号', credential: '凭据', apple: '音源', anonymous: '匿名' }[p.kind] || p.kind || '',
+    kindText: { account: '账号', credential: '凭据', apple: '音源', spotify: '音源', anonymous: '匿名' }[p.kind] || p.kind || '',
     ready,
     stateText,
     sourceText: p.sourceText || '',
@@ -417,9 +420,13 @@ export function buildPlatformCardData(status = {}, platformId = '') {
   // ⚠️ QQ 排除在外 —— 它的登录命令是 #qqm登录/#qqm登录app，不是 `#qqm<平台>登录`
   //   （以前这里按 API 的 canQr 拼出过 `#qqmQQ音乐登录` 这种不存在的命令）
   const qrOf = isQq ? null : platformQrOf(id)
+  const oauthOf = isQq ? null : platformOauthOf(id)
   const ckOf = isQq ? null : platformCookieOf(id)
   if (qrOf) {
     commands.push({ name: '扫码登录', example: qrOf.command, desc: '主人扫码；凭据按主人槽位存（想全站共用 → 开「一律走主人账号」）' })
+  } else if (oauthOf) {
+    commands.push({ name: '浏览器授权登录', example: oauthOf.command, desc: '私聊发起；电脑打开链接自动完成，手机扫码后把地址栏完整链接发回' })
+    commands.push({ name: '回调完成（手机扫码后）', example: oauthOf.callbackCommand, desc: '把含 ?code= 的完整链接发回完成授权；授权后长期免登' })
   } else if (ckOf) {
     commands.push({ name: '粘贴凭据', example: ckOf.command, desc: '私聊发（这家不能扫码）；从哪拿见帮助卡' })
   }
@@ -459,7 +466,7 @@ export function formatPlatformCardText(data) {
 export function buildPlatformsCardData(status = {}) {
   const cfg = Config.getConfig('qqmusic') || {}
   const list = Array.isArray(status.list) ? status.list : []
-  const kindText = { account: '账号', credential: '凭据', apple: '音源', anonymous: '匿名' }
+  const kindText = { account: '账号', credential: '凭据', apple: '音源', spotify: '音源', anonymous: '匿名' }
 
   const rows = list.map(p => platformStatusRow(p, cfg))
 
@@ -472,6 +479,8 @@ export function buildPlatformsCardData(status = {}) {
     .map((r) => {
       const qr = platformQrOf(r.name)
       if (qr) return `${r.label} 扫码 ${qr.command}`
+      const oauth = platformOauthOf(r.name)
+      if (oauth) return `${r.label} 私聊 ${oauth.command}`
       const ck = platformCookieOf(r.name)
       return ck ? `${r.label} 私聊 ${ck.command}` : `${r.label} 见 API 配置`
     })
