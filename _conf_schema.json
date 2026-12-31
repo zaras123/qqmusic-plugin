@@ -56,6 +56,7 @@
       "migu",
       "youtube",
       "apple",
+      "spotify",
       "subsonic"
     ],
     "hint": "主音源直接可用，无需开启隐藏开关；QQ / 网易云 / 酷狗等均可设为默认，补全用哪些平台在下方 enabledSources 勾选。"
@@ -225,6 +226,27 @@
     ],
     "labels": [
       "auto 自动适配"
+    ]
+  },
+  "spotifyQuality": {
+    "type": "string",
+    "description": "Spotify 音质（账号协议：Premium 按能拿多高取多高——24-bit FLAC 优先→16-bit FLAC→320K OGG→160K；免费账号最高 160K OGG）",
+    "default": "auto",
+    "options": [
+      "auto",
+      "hires",
+      "flac",
+      "320",
+      "160",
+      "96"
+    ],
+    "labels": [
+      "auto 自动适配（Premium 最高无损）",
+      "hires FLAC 24-bit（有则优先，要 Premium）",
+      "flac FLAC 无损（要 Premium）",
+      "320 320K OGG（要 Premium）",
+      "160 160K OGG（免费账号最高档）",
+      "96 96K OGG"
     ]
   },
   "jiosaavnQuality": {

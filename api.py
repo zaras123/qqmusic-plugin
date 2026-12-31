@@ -206,9 +206,9 @@ def _empty_url_result(type_: str, media_id: str, extra: dict | None = None) -> d
 # 不能被「一律走主人账号」改写成主人槽位（否则某人的登录态会对不上 → 搜不到）。
 _EXTERNAL_PLATFORM_IDS = (
     "netease", "kugou", "kuwo", "bilibili", "qishui", "migu",
-    "youtube", "apple", "subsonic", "jiosaavn", "audius",
+    "youtube", "apple", "spotify", "subsonic", "jiosaavn", "audius",
 )
-_EXTERNAL_PREFIXES = ("ne_", "ku_", "kw_", "bi_", "qs_", "mg_", "yt_", "ap_", "ss_", "js_", "au_")
+_EXTERNAL_PREFIXES = ("ne_", "ku_", "kw_", "bi_", "qs_", "mg_", "yt_", "ap_", "sp_", "ss_", "js_", "au_")
 
 
 def _is_external_request(pathname: str, params: dict | None) -> bool:
@@ -408,7 +408,7 @@ async def refresh_login(user_key: str = ""):
 _PLATFORM_LABELS = {
     "netease": "网易云", "kugou": "酷狗", "kuwo": "酷我", "bilibili": "B站",
     "qishui": "汽水", "migu": "咪咕", "youtube": "YouTube", "apple": "Apple Music",
-    "subsonic": "自建音乐",
+    "spotify": "Spotify", "subsonic": "自建音乐",
 }
 
 
@@ -422,7 +422,7 @@ def _normalize_local_item(item, idx=0):
     if not library_id.startswith("lib_") and item.get("filePresent") is None and not item.get("file"):
         return None
     source = str(item.get("source") or "library")
-    if source.lower() in {"apple", "subsonic"}:
+    if source.lower() in {"apple", "spotify", "subsonic"}:
         return None
     # 旧条目 duration 可能是 0（未验收时长），API 现在会带 expectedSeconds（原曲时长）兜底
     raw_dur = float(item.get("interval") or item.get("duration") or item.get("expectedSeconds") or 0)
@@ -522,7 +522,7 @@ async def search_songs(
             params,
             "get",
             user_key,
-            shared=source != "apple",
+            shared=source not in {"apple", "spotify"},
         )
     except Exception:
         # 主音源在线搜索失败时仍返回本地曲库命中，别把本地结果一起吞掉
@@ -711,7 +711,7 @@ async def song_url(
              **({"archive": 0, "fresh": 1} if official_only else {})},
             "get",
             user_key,
-            shared=source != "apple",
+            shared=source not in {"apple", "spotify"},
         )
         return _map_song_url_body(body or {}, type_, real_media)
     except ApiError as e:

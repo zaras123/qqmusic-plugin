@@ -22,6 +22,7 @@ PLATFORMS = {
     "migu": ("咪咕", "咪咕", "#ff5a5f", "128k"),
     "youtube": ("YouTube", "YouTube", "#ff0033", "128k"),
     "apple": ("Apple Music", "Apple", "#fa2a55", "256k"),
+    "spotify": ("Spotify", "Spotify", "#1db954", "160k"),
     "local": ("本地曲库", "本地", "#6b7280", ""),
 }
 

@@ -2,6 +2,10 @@
 
 这里只记录 AstrBot 分支的版本；Karin 与 Yunzai 的历史不计入。
 
+## v2.2.37
+
+- 新增 Spotify 音源（账号协议 sidecar）：`#qqmSpotify登录`（浏览器 OAuth 授权，发链接+二维码；支持 Google/Facebook 账号）、`#qqmSpotify登录 账号 密码`、`#qqmSpotify扫码`、`#qqmSpotify回调 <链接>`、`#qqmSpotify清ck`、`#qqmSpotify状态`、`#qqmSpotify点歌`、`#qqmSpotify音质`；`primaryProvider` 与 `enabledSources` 支持 `spotify`（`sp` 别名）。两种登录方式均长期免登（可复用凭据 + refresh_token 自动续期）。Premium 按账号/曲目能拿多高取多高（24-bit FLAC 优先 → 16-bit FLAC → 320K OGG → 160K，默认 auto 即最高档并如实回报实际档位），免费账号最高 160K OGG；启用后 Spotify 分享链接优先走 Spotify 自己的音源，未启用时仍走跨平台匹配。需要 API 侧配置 `SPOTIFY_DL_URL`（`tools/spotify-dl`）。
+
 ## v2.2.36
 
 - 点歌媒体临时文件在发送成功后立即清理，不再默认等 60 秒；失败文件仍按 `keepFileSec` 延迟删除。

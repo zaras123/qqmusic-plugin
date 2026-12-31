@@ -55,7 +55,7 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 
 | 目标 | 要改什么 |
 | --- | --- |
-| 开启第三方音源 | 打开 `unlockV2`，并在 `enabledSources` 中加入所需来源，例如 `netease`；具体可用性取决于 API 和账号。 |
+| 开启第三方音源 | 打开 `unlockV2`，并在 `enabledSources` 中加入所需来源，例如 `netease`、`spotify`；具体可用性取决于 API 和账号。 |
 | 控制图片卡 | `renderListCard` 控制出图，`imageFormat` 选 PNG/JPEG，`uiTheme`（classic / apple / nebula / multi）和 `uiDark` 切换主题与明暗。`renderEngine=html` 使用与 Yunzai/Karin 同源的模板，`pillow` 强制本地简化绘图。绘制或图片投递失败时可降级为文本。 |
 | 封面和生僻字 | HTML 主题与 Yunzai/Karin 共用 Noto Sans SC 子集和四套模板；回退 Pillow 时使用内置 `QQM-CJK-Regular.otf`。`renderCover` 只影响 Pillow 回退路径。 |
 | 控制媒体投递 | `sendVocal`、`uploadFile` 分别控制语音和文件；`sendNativeCard` 只在 OneBot V11 有对应路径。 |
@@ -75,8 +75,8 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 | 热搜、发现 | #qqm热搜、#qqm排行、#qqm新歌、#qqm推荐、#qqm电台、#qqm日推、#qqm收藏 |
 | 歌手/专辑/歌单/评论 | #qqm歌手 周杰伦、#qqm专辑 范特西、#qqm歌单 关键词、#qqm评论 晴天 |
 | MV | #qqmMV 搜索 周杰伦、#qqmMV 播放1、#qqmMV 下载1 |
-| 多音源 | 配置启用后，#qqm平台、#qqm平台状态、#qqm源 网易、#qqm酷狗播放 晴天 |
-| 分享解析 | QQ 音乐链接和分享卡；Spotify / Apple Music 分享由 API 匹配可播放歌曲 |
+| 多音源 | 配置启用后，#qqm平台、#qqm平台状态、#qqm源 网易、#qqm酷狗播放 晴天、#qqmSpotify点歌 晴天 |
+| 分享解析 | QQ 音乐链接和分享卡；Spotify / Apple Music 分享由 API 匹配可播放歌曲（启用 Spotify 音源且 API 配好 sidecar 时，Spotify 链接直接走 Spotify 自己的音源） |
 | QQ 音乐登录 | 管理员私聊 `#qqm登录` 获取 QQ 码；`#qqm登录微信`、`#qqm登录qq`、`#qqm登录app` 走 QQ 音乐 App 通道；`#qqm状态` 查看状态 |
 | 平台凭据 | #qqm登录帮助；第三方扫码或凭据仅私聊；不要在群里发送凭据 |
 | 账号操作 | #qqm账号操作；写操作需要管理员私聊，并以「确认」结尾 |
@@ -129,3 +129,13 @@ AstrBot 原生 Python 插件，提供多音源点歌、歌词、MV、分享解�
 ## 多音源功能接入
 
 网易云、酷狗浏览与三音源 MV 的指令和边界见 [功能说明](docs/platform-features.md)。需同步更新配套 API。
+
+### Spotify（账号协议音源）
+
+- 前置：API 侧启动 `tools/spotify-dl` sidecar 并配置 `SPOTIFY_DL_URL`（见 API 仓库 `tools/spotify-dl/README.md`）；本插件在 `enabledSources` 勾选 Spotify（或把 `primaryProvider` 设为 `spotify`）。
+- 绑定账号（两种任选，均长期免登：保存可复用凭据 + token 过期自动续期）：
+  - 浏览器授权（推荐，支持 Google/Facebook 注册、没有密码的账号）：私聊发 `#qqmSpotify登录`（或 `#qqmSpotify扫码`）→ 机器人发授权链接与二维码；在跑 API/sidecar 的电脑浏览器打开链接自动完成；手机扫码后若页面打不开，把地址栏完整链接（含 `?code=`）发 `#qqmSpotify回调 <完整链接>` 完成。
+  - 密码登录：`#qqmSpotify登录 账号 密码`（凭据只转发给本机 sidecar，不进插件存储；发送后建议撤回消息）。
+  - `#qqmSpotify清ck` 撤销自己的绑定（含授权凭据）；`#qqmSpotify状态` 查看登录/Premium/档位/登录方式。
+  - Premium 按账号/曲目能拿多高取多高：**24-bit FLAC 优先 → 16-bit FLAC → 320K OGG → 160K**（默认 `auto` 即最高档，响应如实报实际档位）；免费账号最高 160K OGG；`#qqmSpotify音质` 可选 auto/hires/flac/320/160/96。
+- 点歌与播放：`#qqmSpotify点歌 关键词`、`#qqm源 spotify` 设为全局主音源；Spotify 分享链接在启用后直接走 Spotify 自己的音源（未启用时仍按跨平台匹配到其它音源）。
