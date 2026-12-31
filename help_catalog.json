@@ -735,6 +735,21 @@
           "name": "指定平台点歌",
           "desc": "单次请求覆盖全局默认，旧列表不被改写",
           "example": "#qqm网易云点歌 晴天"
+        },
+        {
+          "name": "Spotify 授权登录",
+          "desc": "浏览器授权（支持 Google/Facebook 账号，长期免登）",
+          "example": "#qqmSpotify登录"
+        },
+        {
+          "name": "Spotify 回调",
+          "desc": "手机扫码后把地址栏完整链接交回完成授权",
+          "example": "#qqmSpotify回调 <链接>"
+        },
+        {
+          "name": "Spotify 状态与点歌",
+          "desc": "查看登录/档位；指定平台点歌（需启用并绑定账号）",
+          "example": "#qqmSpotify点歌 晴天"
         }
       ]
     },
